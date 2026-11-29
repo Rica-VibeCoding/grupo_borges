@@ -28,7 +28,7 @@ _CACHE_TTL_S = 60
 _CACHE_VELHO_MAX_S = 600
 _SONDAS = ThreadPoolExecutor(max_workers=4, thread_name_prefix="contas-sonda")
 _TROCA_TRAVA = threading.Lock()
-Cota = tuple[float | None, float | None, float | None, float | None]
+Cota = tuple[float | None, float | None, float | None, float | None, float | None, float | None]
 _cota_cache: dict[str, tuple[float, Cota]] = {}
 _revalidando: set[str] = set()
 _revalidando_trava = threading.Lock()
@@ -68,16 +68,17 @@ def _ler_cota(headers) -> Cota:
     # Ausência de janela (woodpro não manda 5h) é normal: volta null.
     prefixo = "anthropic-ratelimit-unified-"
     return tuple(_fracao(headers.get(prefixo + campo)) for campo in (
-        "5h-utilization", "7d-utilization", "5h-reset", "7d-reset"))
+        "5h-utilization", "7d-utilization", "5h-reset", "7d-reset",
+        "7d_oi-utilization", "7d_oi-reset"))
 
 
-def _inferir(chave: str) -> tuple[int, Cota]:
+def _inferir_modelo(chave: str, modelo: str) -> tuple[int, Cota]:
     pedido = Request(_API_URL, method="POST", headers={
         "authorization": f"Bearer {chave}",
         "anthropic-beta": "oauth-2025-04-20", "anthropic-version": "2023-06-01",
         "content-type": "application/json",
     }, data=json.dumps({
-        "model": "claude-haiku-4-5-20251001", "max_tokens": 4,
+        "model": modelo, "max_tokens": 4,
         "system": "You are Claude Code, Anthropic's official CLI for Claude.",
         "messages": [{"role": "user", "content": "oi"}],
     }).encode("utf-8"))
@@ -88,6 +89,16 @@ def _inferir(chave: str) -> tuple[int, Cota]:
         resposta = erro
     with resposta:
         return resposta.code, _ler_cota(resposta.headers)
+
+
+def _inferir(chave: str) -> tuple[int, Cota]:
+    status, cota = _inferir_modelo(chave, "claude-fable-5-2")
+    if cota[1] is not None:
+        return status, cota
+    # Contas sem Fable podem responder 429 sem cota. Haiku recupera as
+    # janelas gerais, mas não informa a janela semanal do Fable (7d_oi).
+    status, cota = _inferir_modelo(chave, "claude-haiku-4-5-20251001")
+    return status, (*cota[:4], None, None)
 
 
 def _sondar(chave: str) -> Cota:
@@ -121,7 +132,7 @@ def _cota_com_cache(conta_id: str, chave: str) -> tuple[Cota, bool]:
     try:
         cota = _sondar(chave)
     except (OSError, HTTPException, ValueError):
-        return (None, None, None, None), False
+        return (None, None, None, None, None, None), False
     _cota_cache[conta_id] = (time.monotonic(), cota)
     return cota, False
 
@@ -157,7 +168,8 @@ def listar_contas() -> dict:
         contas.append({
             "id": conta_id, "email": _EMAIL_POR_ID.get(conta_id, conta_id),
             "rotulo": _EMAIL_POR_ID.get(conta_id, conta_id),
-            **dict(zip(("cota_5h", "cota_7d", "reset_5h", "reset_7d"), cota, strict=True)),
+            **dict(zip(("cota_5h", "cota_7d", "reset_5h", "reset_7d",
+                        "cota_fable", "reset_fable"), cota, strict=True)),
         })
     return {"ativa": _ler_conta_ativa(), "contas": contas,
             "revalidando": any(velha for _, velha in cotas)}

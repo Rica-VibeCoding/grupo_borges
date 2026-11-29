@@ -1262,17 +1262,19 @@ def test_http_conta_autentica_antes_de_qualquer_leitura(http_painel, linux, monk
 def test_http_conta_get_e_troca_reais_com_sonda_falsa(http_painel, monkeypatch):
     contas_claude._SECRETS_DIR.mkdir()
     (contas_claude._SECRETS_DIR / "cc-oauth-token-woodpro-2026-08-18.txt").write_text("teste")
-    monkeypatch.setattr(contas_claude, "_inferir", lambda _: (200, (None, 0.3, None, 123.0)))
+    monkeypatch.setattr(contas_claude, "_inferir", lambda _: (200, (None, 0.3, None, 123.0, 0.09, 456.0)))
     status, antes = http_painel("GET", "/api/maquina/conta")
     assert status == 200 and antes["ativa"] is None
     assert antes["contas"][0]["cota_5h"] is None
+    assert antes["contas"][0]["cota_fable"] == 0.09
+    assert antes["contas"][0]["reset_fable"] == 456.0
     status, depois = http_painel("POST", "/api/maquina/conta/ativa", '{"conta_id":"woodpro"}',
                                  headers={"Origin": "https://cockpit"})
     assert status == 200 and depois["ativa"]["email"] == "woodpromais@gmail.com"
     assert depois["contas"] == antes["contas"] and depois["revalidando"] is False
     assert http_painel("GET", "/api/maquina/conta")[1] == depois
     assert http_painel("POST", "/api/maquina/conta/ativa", '{"conta_id":"desconhecida"}')[0] == 404
-    monkeypatch.setattr(contas_claude, "_inferir", lambda _: (401, (None,) * 4))
+    monkeypatch.setattr(contas_claude, "_inferir", lambda _: (401, (None,) * 6))
     status, erro = http_painel("POST", "/api/maquina/conta/ativa", '{"conta_id":"woodpro"}')
     assert status == 409 and set(erro) == {"mensagem"}
 

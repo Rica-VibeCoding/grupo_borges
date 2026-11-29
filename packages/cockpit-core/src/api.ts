@@ -739,6 +739,9 @@ export type ContaDaMaquina = {
   /** Quando cada janela volta, em epoch segundos. Ausente = back anterior. */
   reset_5h?: number | null;
   reset_7d?: number | null;
+  /** A semana do Fable: só vem na conta com acesso a ele. Ausente = sem Fable ou back anterior. */
+  cota_fable?: number | null;
+  reset_fable?: number | null;
 };
 
 export type ContasResponse = {

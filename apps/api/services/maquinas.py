@@ -104,6 +104,8 @@ class ContaDisponivel(RespostaPainel):
     cota_7d: float | None = None
     reset_5h: float | None = None
     reset_7d: float | None = None
+    cota_fable: float | None = None
+    reset_fable: float | None = None
 
 
 class ContasResposta(RespostaPainel):

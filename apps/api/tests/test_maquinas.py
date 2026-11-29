@@ -64,7 +64,8 @@ CONTAS = {
     "ativa": {"email": "woodpromais@gmail.com", "display_name": "Woodpro"},
     "contas": [{"id": "woodpro", "email": "woodpromais@gmail.com", "rotulo": "Woodpro",
                 "cota_5h": None, "cota_7d": 0.2,
-                "reset_5h": None, "reset_7d": 1791172800.0}],
+                "reset_5h": None, "reset_7d": 1791172800.0,
+                "cota_fable": 0.09, "reset_fable": 1791172900.0}],
     "revalidando": True,
 }
 
@@ -455,3 +456,13 @@ async def test_conta_sem_contas_nem_ativa(cliente, painel):
     corpo = {"ativa": None, "contas": [], "revalidando": False}
     painel[0](lambda _: httpx.Response(200, json=corpo))
     assert (await pedir_conta(cliente)).json() == corpo
+
+
+@pytest.mark.parametrize("trocar", [False, True])
+async def test_conta_painel_sem_campos_fable_devolve_null(cliente, painel, trocar):
+    conta = {campo: valor for campo, valor in CONTAS["contas"][0].items()
+             if campo not in ("cota_fable", "reset_fable")}
+    painel[0](lambda _: httpx.Response(200, json={**CONTAS, "contas": [conta]}))
+    resposta = await pedir_conta(cliente, trocar=trocar)
+    assert resposta.status_code == 200
+    assert resposta.json()["contas"] == [{**conta, "cota_fable": None, "reset_fable": None}]

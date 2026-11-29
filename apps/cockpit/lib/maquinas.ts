@@ -133,7 +133,7 @@ export async function postContaDaMaquina(maquina: string, contaId: string): Prom
 
 /** Uma janela de cota como o cartão da conta desenha. `semJanela`: a conta lida não tem essa janela. */
 export type JanelaDaConta = {
-  rotulo: '7d' | '5h';
+  rotulo: '7d' | '5h' | 'Fable';
   nome: string;
   pct: number | null;
   detalhe: string;
@@ -157,13 +157,13 @@ export function textoDaVolta(resetEm: number | null | undefined, agora: number):
  * (`contaLida`) é a conta sem essa janela — a woodpro sem 5h —, não falta de leitura.
  */
 export function leituraDaJanela(
-  rotulo: '7d' | '5h',
+  rotulo: '7d' | '5h' | 'Fable',
   cota: number | null | undefined,
   resetEm: number | null | undefined,
   agora: number,
   contaLida = true,
 ): JanelaDaConta {
-  const nome = rotulo === '7d' ? 'Uso da semana' : 'Uso das 5 horas';
+  const nome = rotulo === '7d' ? 'Uso da semana' : rotulo === '5h' ? 'Uso das 5 horas' : 'Uso do Fable na semana';
   if (typeof cota !== 'number' || !Number.isFinite(cota)) {
     const semJanela = rotulo === '5h' && contaLida;
     const detalhe = semJanela ? 'não tem nesta conta' : 'sem leitura';

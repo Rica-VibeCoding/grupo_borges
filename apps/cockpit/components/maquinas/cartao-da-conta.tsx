@@ -3,10 +3,11 @@
  * máquina — o `.credentials.json` é do usuário, não da sessão —, então ela mora
  * aqui e não na gaveta do agente, que só tem a porta para cá.
  *
- * Um bloco por conta, a ativa primeiro. A semana (7d) é a medida principal: o
- * número grande à direita e a barra larga. A de 5h vem embaixo, fina, e fica
- * apagada na conta que não tem essa janela (a woodpro deixou de mandar em
- * 29/11 — o desenho do plano sem limite de 5h). Trocar pede o segundo toque,
+ * Um bloco só (Rica, 29/11: "uma tela só, eu escolher entre elas"): a pastilha
+ * em cima escolhe qual conta se vê, e abre na que está em uso. A semana (7d) é
+ * a medida principal: o número grande e a barra larga. Embaixo, finas, a de 5h
+ * — apagada na conta que não tem essa janela (a woodpro deixou de mandar em
+ * 29/11) — e a do Fable, só onde a conta tem. Trocar pede o segundo toque,
  * mesma régua do Fechar: a troca vale para todo agente da máquina.
  *
  * Dono: Daniel (pele).
@@ -18,6 +19,7 @@ import type { ContaDaMaquina, ContasResponse } from '@grupo_borges/cockpit-core/
 
 import { corDaCota } from '@/components/shell/cota';
 import { IconeVisto } from '@/components/shell/icones';
+import { MIOLO_ACESO, MIOLO_DA_PASTILHA, TRILHO_DA_PASTILHA } from '@/components/shell/pastilha-do-chrome';
 import { leituraDaJanela, ordemDasContas, type JanelaDaConta } from '@/lib/maquinas';
 
 import { PilulaDaMaquina } from './linha-aberta';
@@ -39,6 +41,8 @@ export function CartaoDaConta({
 }) {
   const [leitura, setLeitura] = useState<Leitura>(null);
   const [rodada, setRodada] = useState(0);
+  // A conta que se está olhando; `null` = a que está em uso.
+  const [vista, setVista] = useState<string | null>(null);
   const [agora, setAgora] = useState(() => Date.now() / 1000);
   // Pedido de leitura que saiu antes de uma troca terminar traria a conta de
   // antes como ativa: só vale a resposta da geração em que saiu.
@@ -80,6 +84,7 @@ export function CartaoDaConta({
     geracao.current += 1;
     try {
       await trocar(contaId);
+      setVista(null);
     } finally {
       geracao.current += 1;
       setRodada((r) => r + 1);
@@ -88,6 +93,7 @@ export function CartaoDaConta({
 
   const resposta = leitura && 'contas' in leitura ? leitura.contas : null;
   const contas = resposta ? ordemDasContas(resposta) : [];
+  const aberta = contas.find((c) => c.conta.id === vista) ?? contas[0] ?? null;
 
   return (
     <section
@@ -106,8 +112,8 @@ export function CartaoDaConta({
       </div>
 
       {leitura === null ? (
-        // Reserva a altura de duas contas: o cartão não pula quando o dado chega.
-        <div aria-hidden style={{ minHeight: '232px' }} />
+        // Reserva a altura da pastilha e de um bloco: o cartão não pula quando o dado chega.
+        <div aria-hidden style={{ minHeight: '200px' }} />
       ) : 'falha' in leitura ? (
         <p style={{ padding: '0 var(--ck-space-1) var(--ck-space-1)', fontSize: 'var(--ck-text-sm)', color: 'var(--ck-text-secondary)' }}>
           {leitura.falha}
@@ -117,18 +123,46 @@ export function CartaoDaConta({
           Nenhuma conta guardada nesta máquina.
         </p>
       ) : (
-        <ul className="flex flex-col" style={{ gap: 'var(--ck-space-2)' }}>
-          {contas.map(({ conta, ativa }) => (
+        <>
+          {contas.length > 1 ? (
+            <div role="radiogroup" aria-label="Ver a conta" className="flex self-start" style={{ ...TRILHO_DA_PASTILHA, gap: '2px' }}>
+              {contas.map(({ conta, ativa }) => {
+                const marcada = conta.id === aberta?.conta.id;
+                return (
+                  <button
+                    key={conta.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={marcada}
+                    aria-label={ativa ? `${conta.id}, em uso` : conta.id}
+                    onClick={() => setVista(conta.id)}
+                    className="flex items-center"
+                    style={{
+                      ...MIOLO_DA_PASTILHA,
+                      gap: '4px',
+                      background: marcada ? MIOLO_ACESO : 'transparent',
+                      color: marcada ? 'var(--ck-text-primary)' : 'var(--ck-text-secondary)',
+                    }}
+                  >
+                    {conta.id}
+                    {ativa ? <IconeVisto tamanho={14} className="shrink-0" /> : null}
+                  </button>
+                );
+              })}
+            </div>
+          ) : null}
+          {aberta ? (
+            // `key`: trocar de conta na pastilha zera a confirmação que estava aberta na outra.
             <BlocoDaConta
-              key={conta.id}
-              conta={conta}
-              ativa={ativa}
+              key={aberta.conta.id}
+              conta={aberta.conta}
+              ativa={aberta.ativa}
               agora={agora}
               nomeDaMaquina={nomeDaMaquina}
-              aoTrocar={() => trocarPara(conta.id)}
+              aoTrocar={() => trocarPara(aberta.conta.id)}
             />
-          ))}
-        </ul>
+          ) : null}
+        </>
       )}
     </section>
   );
@@ -155,6 +189,7 @@ function BlocoDaConta({
   const semana = leituraDaJanela('7d', conta.cota_7d, conta.reset_7d, agora);
   // Sem a semana, a conta nunca foi lida: a falta de 5h aí não quer dizer nada.
   const cinco = leituraDaJanela('5h', conta.cota_5h, conta.reset_5h, agora, semana.pct !== null);
+  const fable = leituraDaJanela('Fable', conta.cota_fable, conta.reset_fable, agora, false);
 
   async function confirma() {
     setFase('trocando');
@@ -169,8 +204,7 @@ function BlocoDaConta({
   }
 
   return (
-    <li
-      aria-current={ativa ? 'true' : undefined}
+    <div
       className={`flex flex-col${ativa ? ' ck-lit' : ''}`}
       style={{
         gap: 'var(--ck-space-2)',
@@ -212,6 +246,8 @@ function BlocoDaConta({
 
       <Janela janela={semana} grossa />
       <Janela janela={cinco} />
+      {/* O Fable tem semana própria, e só vem na conta que tem acesso a ele. */}
+      {fable.pct === null ? null : <Janela janela={fable} />}
 
       {ativa ? null : (
         <div className="flex items-center justify-end" style={{ gap: 'var(--ck-space-2)', minHeight: 'var(--ck-touch-min)' }}>
@@ -258,7 +294,7 @@ function BlocoDaConta({
           Não trocou: {falha}
         </p>
       ) : null}
-    </li>
+    </div>
   );
 }
 
@@ -274,7 +310,7 @@ function Janela({ janela, grossa = false }: { janela: JanelaDaConta; grossa?: bo
       aria-valuetext={janela.falado}
       className="grid items-center"
       style={{
-        gridTemplateColumns: '2.5ch minmax(0, 1fr) auto',
+        gridTemplateColumns: '5ch minmax(0, 1fr) auto',
         gap: 'var(--ck-space-2)',
         opacity: janela.semJanela ? 0.5 : undefined,
       }}
