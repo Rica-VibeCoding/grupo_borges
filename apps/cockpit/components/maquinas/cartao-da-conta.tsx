@@ -126,7 +126,8 @@ export function CartaoDaConta({
         <>
           {contas.length > 1 ? (
             <div role="radiogroup" aria-label="Ver a conta" className="flex self-start" style={{ ...TRILHO_DA_PASTILHA, gap: '2px' }}>
-              {contas.map(({ conta, ativa }) => {
+              {/* Ordem fixa pelo nome: o botão não muda de lugar quando a conta em uso troca. */}
+              {[...contas].sort((a, b) => a.conta.id.localeCompare(b.conta.id)).map(({ conta, ativa }) => {
                 const marcada = conta.id === aberta?.conta.id;
                 return (
                   <button
@@ -310,7 +311,7 @@ function Janela({ janela, grossa = false }: { janela: JanelaDaConta; grossa?: bo
       aria-valuetext={janela.falado}
       className="grid items-center"
       style={{
-        gridTemplateColumns: '5ch minmax(0, 1fr) auto',
+        gridTemplateColumns: grossa ? '5ch minmax(0, 1fr) auto' : '5ch minmax(0, 1fr) 4ch auto',
         gap: 'var(--ck-space-2)',
         opacity: janela.semJanela ? 0.5 : undefined,
       }}
@@ -335,6 +336,12 @@ function Janela({ janela, grossa = false }: { janela: JanelaDaConta; grossa?: bo
           }}
         />
       </span>
+      {/* Na semana o número grande já está no topo do bloco; nas finas ele vem ao lado da barra. */}
+      {grossa ? null : (
+        <span aria-hidden className="ck-tabular text-right" style={{ fontSize: 'var(--ck-text-xs)', fontWeight: 500, color: 'var(--ck-text-primary)' }}>
+          {janela.semJanela ? '' : apagada ? '—' : `${janela.pct}%`}
+        </span>
+      )}
       <span aria-hidden className="ck-tabular truncate text-right" style={{ fontSize: 'var(--ck-text-xs)', color: 'var(--ck-text-secondary)' }}>
         {janela.detalhe}
       </span>
