@@ -32,7 +32,17 @@ export function PortaDaConta({ quotas }: { quotas: PainelQuotas | null | undefin
         borderRadius: 'var(--ck-gv-raio-bloco)',
       }}
     >
-      <span style={{ fontSize: 'var(--ck-text-sm)', color: 'var(--ck-text-primary)' }}>Conta</span>
+      {/* O mesmo rótulo do Motor logo acima: as duas linhas leem como um bloco só. */}
+      <span
+        style={{
+          fontSize: 'var(--ck-text-xs)',
+          textTransform: 'uppercase',
+          letterSpacing: 'var(--ck-track-overline)',
+          color: 'var(--ck-text-secondary)',
+        }}
+      >
+        Conta
+      </span>
       <span className="ml-auto min-w-0 truncate" style={{ fontSize: 'var(--ck-text-sm)', color: 'var(--ck-text-secondary)' }}>
         {conta ?? 'ver na máquina'}
       </span>

@@ -97,9 +97,12 @@ export function CartaoDaConta({
     >
       <div className="flex items-baseline" style={{ gap: 'var(--ck-space-3)', padding: '0 var(--ck-space-1)', minHeight: '24px' }}>
         <h3 style={{ fontSize: 'var(--ck-text-sm)', fontWeight: 600, color: 'var(--ck-text-primary)' }}>Conta Claude</h3>
-        <span className="ml-auto min-w-0 truncate" style={{ fontSize: 'var(--ck-text-xs)', color: 'var(--ck-text-secondary)' }}>
-          Vale para todos os agentes
-        </span>
+        {/* Sem conta para escolher, a frase não tem do que falar. */}
+        {contas.length > 0 ? (
+          <span className="ml-auto min-w-0 truncate" style={{ fontSize: 'var(--ck-text-xs)', color: 'var(--ck-text-secondary)' }}>
+            Vale para todos os agentes
+          </span>
+        ) : null}
       </div>
 
       {leitura === null ? (
