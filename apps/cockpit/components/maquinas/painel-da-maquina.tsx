@@ -15,14 +15,16 @@
  */
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 
 import { BarraDeMedida } from '@/components/shell/barra-de-medida';
 import { IconeCursor } from '@/components/shell/icones';
 import { emAlerta, formataTamanho, fracaoDaBarra } from '@/components/shell/recursos-da-vps';
 import {
   fetchAbertos,
+  fetchContaDaMaquina,
   fetchResumo,
+  postContaDaMaquina,
   FalhaDaMaquina,
   temperaturaEmAlerta,
   textoDaTela,
@@ -32,6 +34,7 @@ import {
   type ResumoOnline,
 } from '@/lib/maquinas';
 
+import { CartaoDaConta } from './cartao-da-conta';
 import { ListaDeAbertos } from './lista-de-abertos';
 
 const INTERVALO_MS = 10_000;
@@ -85,6 +88,9 @@ export function PainelDaMaquina({
     };
   }, [id]);
 
+  const lerConta = useCallback((signal: AbortSignal) => fetchContaDaMaquina(id, signal), [id]);
+  const trocarConta = useCallback((contaId: string) => postContaDaMaquina(id, contaId), [id]);
+
   const online = resumo?.online ? resumo : null;
   const fora = resumo && !resumo.online ? resumo : null;
 
@@ -136,6 +142,9 @@ export function PainelDaMaquina({
           )}
         </p>
       </section>
+
+      {/* A máquina fora do ar não tem conta para ler: o cartão some com ela. */}
+      {fora ? null : <CartaoDaConta nomeDaMaquina={nome} ler={lerConta} trocar={trocarConta} />}
 
       <ListaDeAbertos
         maquina={id}

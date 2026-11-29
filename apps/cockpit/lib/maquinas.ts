@@ -4,6 +4,8 @@
 // estado mostra. Sem React: a lógica que decide o que a tela diz é testável em
 // `node --test`.
 
+import type { ContasResponse } from '@grupo_borges/cockpit-core/api';
+
 import { formataTamanho, type Recurso } from '../components/shell/recursos-da-vps.ts';
 
 export type Maquina = { id: string; nome: string };
@@ -110,6 +112,73 @@ export async function postFechar(maquina: string, item: string): Promise<{ liber
   });
   if (!res.ok) throw new FalhaDaMaquina(await mensagemDe(res), res.status);
   return res.json();
+}
+
+/** As contas Claude da máquina e qual está ativa — mesmo contrato do `/api/contas`. */
+export async function fetchContaDaMaquina(maquina: string, signal?: AbortSignal): Promise<ContasResponse> {
+  const res = await fetch(`/api/maquinas/${maquina}/conta`, { cache: 'no-store', signal });
+  if (!res.ok) throw new FalhaDaMaquina(await mensagemDe(res), res.status);
+  return res.json();
+}
+
+/** Troca a conta da máquina INTEIRA: todo agente dela passa a usar a nova. */
+export async function postContaDaMaquina(maquina: string, contaId: string): Promise<void> {
+  const res = await fetch(`/api/maquinas/${maquina}/conta/ativa`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ conta_id: contaId }),
+  });
+  if (!res.ok) throw new FalhaDaMaquina(await mensagemDe(res), res.status);
+}
+
+/** Uma janela de cota como o cartão da conta desenha. `semJanela`: a conta lida não tem essa janela. */
+export type JanelaDaConta = {
+  rotulo: '7d' | '5h';
+  nome: string;
+  pct: number | null;
+  detalhe: string;
+  falado: string;
+  semJanela: boolean;
+};
+
+/** "volta em 2d 3h", "volta em 3h 20min", "volta em 40 min"; vazio sem o instante. */
+export function textoDaVolta(resetEm: number | null | undefined, agora: number): string {
+  if (typeof resetEm !== 'number' || !Number.isFinite(resetEm) || resetEm <= agora) return '';
+  const min = Math.ceil((resetEm - agora) / 60);
+  const dias = Math.floor(min / 1440);
+  const horas = Math.floor((min % 1440) / 60);
+  if (dias > 0) return horas > 0 ? `volta em ${dias}d ${horas}h` : `volta em ${dias}d`;
+  if (horas > 0) return min % 60 > 0 ? `volta em ${horas}h ${min % 60}min` : `volta em ${horas}h`;
+  return `volta em ${min} min`;
+}
+
+/**
+ * `cota` é a fração 0..1 do back. Uma janela ausente numa conta JÁ lida
+ * (`contaLida`) é a conta sem essa janela — a woodpro sem 5h —, não falta de leitura.
+ */
+export function leituraDaJanela(
+  rotulo: '7d' | '5h',
+  cota: number | null | undefined,
+  resetEm: number | null | undefined,
+  agora: number,
+  contaLida = true,
+): JanelaDaConta {
+  const nome = rotulo === '7d' ? 'Uso da semana' : 'Uso das 5 horas';
+  if (typeof cota !== 'number' || !Number.isFinite(cota)) {
+    const semJanela = rotulo === '5h' && contaLida;
+    const detalhe = semJanela ? 'não tem nesta conta' : 'sem leitura';
+    return { rotulo, nome, pct: null, detalhe, falado: detalhe, semJanela };
+  }
+  const pct = Math.min(100, Math.max(0, Math.round(cota * 100)));
+  const volta = textoDaVolta(resetEm, agora);
+  return { rotulo, nome, pct, detalhe: volta, falado: volta ? `${pct}%, ${volta}` : `${pct}%`, semJanela: false };
+}
+
+/** A ativa primeiro (casada pelo e-mail), as outras na ordem do back. */
+export function ordemDasContas(resposta: ContasResponse): { conta: ContasResponse['contas'][number]; ativa: boolean }[] {
+  const email = resposta.ativa?.email.trim().toLowerCase() ?? null;
+  const marcadas = resposta.contas.map((conta) => ({ conta, ativa: email !== null && conta.email.trim().toLowerCase() === email }));
+  return [...marcadas.filter((c) => c.ativa), ...marcadas.filter((c) => !c.ativa)];
 }
 
 /**

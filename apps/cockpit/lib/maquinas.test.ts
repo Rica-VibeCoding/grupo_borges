@@ -203,3 +203,35 @@ test('Fora da lista tem grupo próprio sem somar abertos ou RAM em Protegido, in
 test('CPU negativa ou não finita nunca aparece como consumo', () => {
   for (const cpu of [-2, -0.1, NaN, Infinity]) assert.equal(textoDaCpu(cpu), '—');
 });
+
+test('textoDaVolta: dias e horas, horas e minutos, só minutos, nada sem instante', async () => {
+  const { textoDaVolta } = await import('./maquinas.ts');
+  const agora = 1_000_000;
+  assert.equal(textoDaVolta(agora + 2 * 86_400 + 3 * 3_600, agora), 'volta em 2d 3h');
+  assert.equal(textoDaVolta(agora + 3 * 3_600 + 20 * 60, agora), 'volta em 3h 20min');
+  assert.equal(textoDaVolta(agora + 40 * 60, agora), 'volta em 40 min');
+  assert.equal(textoDaVolta(null, agora), '');
+  assert.equal(textoDaVolta(agora - 10, agora), '');
+});
+
+test('leituraDaJanela: conta lida sem 5h é "não tem", conta sem leitura é "sem leitura"', async () => {
+  const { leituraDaJanela } = await import('./maquinas.ts');
+  const semCinco = leituraDaJanela('5h', null, null, 0, true);
+  assert.equal(semCinco.semJanela, true);
+  assert.equal(semCinco.detalhe, 'não tem nesta conta');
+  const naoLida = leituraDaJanela('5h', null, null, 0, false);
+  assert.equal(naoLida.semJanela, false);
+  assert.equal(naoLida.detalhe, 'sem leitura');
+  const semana = leituraDaJanela('7d', 0.636, 86_400, 0);
+  assert.equal(semana.pct, 64);
+  assert.equal(semana.detalhe, 'volta em 1d');
+});
+
+test('ordemDasContas: a ativa primeiro, casada pelo e-mail sem caixa', async () => {
+  const { ordemDasContas } = await import('./maquinas.ts');
+  const conta = (id: string) => ({ id, email: `${id}@x.com`, rotulo: id, cota_5h: null, cota_7d: null });
+  const ordem = ordemDasContas({ ativa: { email: 'INCASA@x.com', display_name: null }, contas: [conta('woodpro'), conta('incasa')] });
+  assert.deepEqual(ordem.map((c) => [c.conta.id, c.ativa]), [['incasa', true], ['woodpro', false]]);
+  const semAtiva = ordemDasContas({ ativa: null, contas: [conta('woodpro')] });
+  assert.equal(semAtiva[0].ativa, false);
+});

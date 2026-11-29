@@ -34,6 +34,7 @@ import { descreveAcaoBruta, descreveLigar } from '../shell/acoes-rapidas';
 import { BlocoDeComandos } from '../shell/bloco-de-comandos';
 import { BlocoDeCota } from '../shell/bloco-de-cota';
 import { BlocoDeMotor } from '../shell/bloco-de-motor';
+import { PortaDaConta } from './porta-da-conta';
 import { FaixaDoPulso } from '../shell/faixa-do-pulso';
 import { rotulaModelo } from '../shell/motor';
 import { IconeBusca, IconeDescartar } from '../shell/icones';
@@ -221,9 +222,16 @@ export function GavetaNova({ agente, fecharHref, agora }: { agente: Agent; fecha
               <BlocoDeMotor agentSlug={agente.slug} agentName={agente.name} motor={v.painel.motor} aoAtualizar={v.buscar} />
             </Bloco>
           ) : null}
-          <Bloco cru style={{ paddingTop: 'var(--ck-space-2)' }}>
-            <BlocoDeCota quotas={v.painel?.quotas} agentSlug={agente.slug} aoAtualizar={v.buscar} modelo={v.painel?.model?.value ? rotulaModelo(v.painel.model.value, v.painel.model.labels) : null} />
-          </Bloco>
+          {/* A conta Claude é da máquina: no motor Anthropic a gaveta só leva até ela (Rica, 29/11). */}
+          {v.painel?.motor?.familia === 'anthropic' ? (
+            <Bloco cru>
+              <PortaDaConta quotas={v.painel?.quotas} />
+            </Bloco>
+          ) : (
+            <Bloco cru style={{ paddingTop: 'var(--ck-space-2)' }}>
+              <BlocoDeCota quotas={v.painel?.quotas} agentSlug={agente.slug} aoAtualizar={v.buscar} modelo={v.painel?.model?.value ? rotulaModelo(v.painel.model.value, v.painel.model.labels) : null} />
+            </Bloco>
+          )}
         </Cartao>
       ) : null}
 

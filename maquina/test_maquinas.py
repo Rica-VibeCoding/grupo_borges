@@ -19,11 +19,12 @@ import types
 import pytest
 
 import maquinas
+import contas_claude
 from maquinas import Falha, Maquinas
 
 
 @pytest.fixture(autouse=True)
-def sem_efeitos_reais(monkeypatch):
+def sem_efeitos_reais(monkeypatch, tmp_path):
     def proibido(*args, **kwargs):
         raise AssertionError("Operação real proibida no teste")
 
@@ -32,6 +33,11 @@ def sem_efeitos_reais(monkeypatch):
     monkeypatch.setattr(os, "kill", proibido)
     monkeypatch.setattr(maquinas.subprocess, "run", proibido)
     monkeypatch.setattr(maquinas, "json_cdp", proibido)
+    monkeypatch.setattr(contas_claude, "_inferir", proibido)
+    monkeypatch.setattr(contas_claude, "_SECRETS_DIR", tmp_path / "secrets")
+    monkeypatch.setattr(contas_claude, "_CREDENTIALS_PATH", tmp_path / ".credentials.json")
+    monkeypatch.setattr(contas_claude, "_CLAUDE_CONFIG_PATH", tmp_path / ".claude.json")
+    monkeypatch.setattr(contas_claude, "_cota_cache", {})
 
 
 @pytest.fixture
@@ -1236,6 +1242,46 @@ def test_http_acao_autentica_antes_de_ler_corpo(http_painel, linux, autenticacao
                                   '{"id":"ok","pid":1}', 'null', '{'])
 def test_http_fechar_json_invalido(http_painel, corpo):
     assert http_painel("POST", "/api/maquina/fechar", corpo)[0] == 400
+
+
+@pytest.mark.parametrize("metodo,rota", [("GET", "conta"), ("POST", "conta/ativa")])
+def test_http_conta_autentica_antes_de_qualquer_leitura(http_painel, linux, monkeypatch, metodo, rota):
+    def proibido(*args):
+        raise AssertionError("Não pode consultar conta sem autenticação")
+
+    monkeypatch.setattr(contas_claude, "listar_contas", proibido)
+    monkeypatch.setattr(contas_claude, "trocar_conta", proibido)
+    path, corpo = "/api/maquina/" + rota, '{"conta_id":"woodpro"}'
+    assert http_painel(metodo, path, corpo, chave=False)[0] == 401
+    assert http_painel(metodo, path, corpo, headers={"Authorization": "Bearer errada"})[0] == 401
+    assert http_painel(metodo, path, corpo, headers={"Host": "externo"})[0] == 403
+    linux.m.chave.unlink()
+    assert http_painel(metodo, path, corpo)[0] == 503
+
+
+def test_http_conta_get_e_troca_reais_com_sonda_falsa(http_painel, monkeypatch):
+    contas_claude._SECRETS_DIR.mkdir()
+    (contas_claude._SECRETS_DIR / "cc-oauth-token-woodpro-2026-08-18.txt").write_text("teste")
+    monkeypatch.setattr(contas_claude, "_inferir", lambda _: (200, (None, 0.3, None, 123.0)))
+    status, antes = http_painel("GET", "/api/maquina/conta")
+    assert status == 200 and antes["ativa"] is None
+    assert antes["contas"][0]["cota_5h"] is None
+    status, depois = http_painel("POST", "/api/maquina/conta/ativa", '{"conta_id":"woodpro"}',
+                                 headers={"Origin": "https://cockpit"})
+    assert status == 200 and depois["ativa"]["email"] == "woodpromais@gmail.com"
+    assert depois["contas"] == antes["contas"] and depois["revalidando"] is False
+    assert http_painel("GET", "/api/maquina/conta")[1] == depois
+    assert http_painel("POST", "/api/maquina/conta/ativa", '{"conta_id":"desconhecida"}')[0] == 404
+    monkeypatch.setattr(contas_claude, "_inferir", lambda _: (401, (None,) * 4))
+    status, erro = http_painel("POST", "/api/maquina/conta/ativa", '{"conta_id":"woodpro"}')
+    assert status == 409 and set(erro) == {"mensagem"}
+
+
+@pytest.mark.parametrize("corpo", ["{", "[]", "null", '{}', '{"id":"woodpro"}',
+    '{"conta_id":null}', '{"conta_id":1}', '{"conta_id":"../woodpro"}',
+    '{"conta_id":""}', '{"conta_id":"woodpro","extra":true}'])
+def test_http_conta_recusa_corpo_invalido(http_painel, corpo):
+    assert http_painel("POST", "/api/maquina/conta/ativa", corpo)[0] == 400
 
 
 def test_rotulo_religando_agente(linux):

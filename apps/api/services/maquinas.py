@@ -91,6 +91,27 @@ class Fechado(RespostaPainel):
     liberou_mb: float | None
 
 
+class ContaAtiva(RespostaPainel):
+    email: str
+    display_name: str | None = None
+
+
+class ContaDisponivel(RespostaPainel):
+    id: str
+    email: str
+    rotulo: str
+    cota_5h: float | None = None
+    cota_7d: float | None = None
+    reset_5h: float | None = None
+    reset_7d: float | None = None
+
+
+class ContasResposta(RespostaPainel):
+    ativa: ContaAtiva | None = None
+    contas: list[ContaDisponivel]
+    revalidando: bool = False
+
+
 class Mensagem(RespostaPainel):
     mensagem: str
 
@@ -156,7 +177,7 @@ class ServicoMaquinas:
                     headers={"Authorization": f"Bearer {config.chave}"},
                     json=corpo,
                 )
-            if resposta.status_code in (403, 404, 409, 501):
+            if resposta.status_code in (403, 404, 409, 501, 502):
                 mensagem = Mensagem.model_validate(resposta.json())
                 raise FalhaPainel(mensagem.mensagem, resposta.status_code)
             resposta.raise_for_status()
@@ -194,6 +215,16 @@ class ServicoMaquinas:
         )
         self._cache.pop(maquina, None)
         return fechado
+
+    async def conta(self, maquina: str) -> ContasResposta:
+        # A sonda fria pode esperar 20 s; o cache de cota pertence ao painel.
+        return await self._pedir(self._configuracao(maquina), "conta", 30.0, ContasResposta)
+
+    async def trocar_conta(self, maquina: str, conta_id: str) -> ContasResposta:
+        return await self._pedir(
+            self._configuracao(maquina), "conta/ativa", 60.0, ContasResposta,
+            corpo={"conta_id": conta_id},
+        )
 
 
 servico = ServicoMaquinas()

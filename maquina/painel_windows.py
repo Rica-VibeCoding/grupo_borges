@@ -340,12 +340,14 @@ class H(BaseHTTPRequestHandler):
         self.wfile.write(corpo)
 
     def do_GET(self):
-        if self.path not in {"/api/maquina/resumo", "/api/maquina/abertos"}:
+        if self.path not in {"/api/maquina/resumo", "/api/maquina/abertos", "/api/maquina/conta"}:
             return self.responder(404, {"mensagem": "Página não encontrada."})
         if self.headers.get_all("Host", []) != [self.server.autoridade]:
             return self.responder(403, {"mensagem": "Host recusado. Use o IP Tailscale e a porta do painel."})
         try:
             self.server.painel.autorizar(self.headers.get_all("Authorization", []))
+            if self.path == "/api/maquina/conta":
+                return self.responder(501, {"mensagem": "Esta máquina não guarda contas."})
             if self.path == "/api/maquina/abertos":
                 return self.responder(200, self.server.painel.abertos())
             return self.responder(200, self.server.painel.resumo())
@@ -355,6 +357,15 @@ class H(BaseHTTPRequestHandler):
             return self.responder(503, {"mensagem": "Não foi possível consultar a máquina."})
 
     def do_POST(self):
+        if self.path == "/api/maquina/conta/ativa":
+            # Mesma validação de Host e chave do GET, antes de recusar a operação.
+            if self.headers.get_all("Host", []) != [self.server.autoridade]:
+                return self.responder(403, {"mensagem": "Host recusado. Use o IP Tailscale e a porta do painel."})
+            try:
+                self.server.painel.autorizar(self.headers.get_all("Authorization", []))
+                return self.responder(501, {"mensagem": "Esta máquina não guarda contas."})
+            except Falha as exc:
+                return self.responder(exc.status, {"mensagem": exc.mensagem})
         return self.responder(404, {"mensagem": "Página não encontrada."})
 
     def log_message(self, *_):

@@ -60,6 +60,13 @@ ABERTOS = {
         "acao_rotulo": "Fechar cadeira",
     }],
 }
+CONTAS = {
+    "ativa": {"email": "woodpromais@gmail.com", "display_name": "Woodpro"},
+    "contas": [{"id": "woodpro", "email": "woodpromais@gmail.com", "rotulo": "Woodpro",
+                "cota_5h": None, "cota_7d": 0.2,
+                "reset_5h": None, "reset_7d": 1791172800.0}],
+    "revalidando": True,
+}
 
 
 @pytest.fixture
@@ -356,3 +363,95 @@ async def test_residual_tem_grupo_proprio_e_nao_pode_fechar(cliente, painel):
     corpo = {**ABERTOS, 'itens': [{**ABERTOS['itens'][0], 'id': 'fora-da-lista', 'grupo': 'residual', 'acao_rotulo': None}]}
     painel[0](lambda _: httpx.Response(200, json=corpo))
     assert (await cliente.get('/api/maquinas/vps/abertos')).json() == corpo
+
+
+async def pedir_conta(cliente, maquina="arsenal", *, trocar=False, conta_id="woodpro"):
+    caminho = f"/api/maquinas/{maquina}/conta"
+    if trocar:
+        return await cliente.post(caminho + "/ativa", json={"conta_id": conta_id})
+    return await cliente.get(caminho)
+
+
+@pytest.mark.parametrize("maquina", ["arsenal", "note", "pc", "vps"])
+@pytest.mark.parametrize("trocar", [False, True])
+async def test_conta_repasse_por_maquina_sem_cache(cliente, painel, maquina, trocar):
+    painel[0](lambda _: httpx.Response(200, json=CONTAS))
+    for _ in range(2):
+        resposta = await pedir_conta(cliente, maquina, trocar=trocar)
+        assert resposta.status_code == 200 and resposta.json() == CONTAS
+        assert resposta.headers["cache-control"] == "no-store"
+    pedidos = painel[2]
+    assert len(pedidos) == 2
+    for pedido in pedidos:
+        assert pedido.url.host == maquinas.MAQUINAS[maquina]["url_padrao"].split("/")[2].split(":")[0]
+        assert pedido.url.path == "/api/maquina/conta" + ("/ativa" if trocar else "")
+        assert pedido.method == ("POST" if trocar else "GET")
+        assert pedido.headers["Authorization"] == "Bearer chave-de-teste"
+        assert pedido.extensions["timeout"] == dict.fromkeys(
+            ("connect", "read", "write", "pool"), 60 if trocar else 30)
+        if trocar:
+            assert json.loads(pedido.content) == {"conta_id": "woodpro"}
+
+
+@pytest.mark.parametrize("status", [403, 404, 409, 501, 502])
+@pytest.mark.parametrize("trocar", [False, True])
+async def test_conta_erros_preservam_status_e_mensagem(cliente, painel, status, trocar):
+    corpo = {"mensagem": "Esta máquina não guarda contas." if status == 501 else "conta indisponível"}
+    painel[0](lambda _: httpx.Response(status, json=corpo))
+    resposta = await pedir_conta(cliente, "pc", trocar=trocar)
+    assert resposta.status_code == status and resposta.json() == corpo
+    assert resposta.headers["cache-control"] == "no-store"
+
+
+@pytest.mark.parametrize("trocar", [False, True])
+@pytest.mark.parametrize("falha", ["conexao", "timeout", "http", "json", "contrato", "nan", "erro-sem-mensagem"])
+async def test_conta_falha_vira_502_com_mensagem(cliente, painel, trocar, falha):
+    def responder(request):
+        if falha == "conexao":
+            raise httpx.ConnectError("fora", request=request)
+        if falha == "timeout":
+            raise httpx.ReadTimeout("lento", request=request)
+        if falha == "http":
+            return httpx.Response(500)
+        if falha == "json":
+            return httpx.Response(200, text="não é json")
+        if falha == "nan":
+            return httpx.Response(200, text=json.dumps({**CONTAS, "contas": [
+                {**CONTAS["contas"][0], "cota_7d": float("nan")}]}, allow_nan=True))
+        return httpx.Response(409 if falha == "erro-sem-mensagem" else 200, json={})
+
+    painel[0](responder)
+    for _ in range(2):
+        resposta = await pedir_conta(cliente, trocar=trocar)
+        assert resposta.status_code == 502
+        assert set(resposta.json()) == {"mensagem"} and resposta.json()["mensagem"]
+    assert len(painel[2]) == 2
+
+
+@pytest.mark.parametrize("trocar", [False, True])
+async def test_conta_sem_chave_nao_chama_painel(cliente, painel, monkeypatch, trocar):
+    monkeypatch.delenv("MAQUINA_ARSENAL_CHAVE")
+    resposta = await pedir_conta(cliente, trocar=trocar)
+    assert resposta.status_code == 502
+    assert resposta.json() == {"mensagem": "falta configurar a chave no cockpit"}
+    assert painel[2] == []
+
+
+@pytest.mark.parametrize("trocar", [False, True])
+async def test_conta_maquina_desconhecida_tem_mensagem(cliente, painel, trocar):
+    resposta = await pedir_conta(cliente, "desconhecida", trocar=trocar)
+    assert resposta.status_code == 404
+    assert resposta.json() == {"mensagem": "máquina desconhecida"}
+    assert painel[2] == []
+
+
+@pytest.mark.parametrize("conta_id", ["", "a" * 65, "a/b", "a b", "ç", "a\n", 1, None])
+async def test_conta_id_invalido_nao_chega_no_painel(cliente, painel, conta_id):
+    assert (await pedir_conta(cliente, trocar=True, conta_id=conta_id)).status_code == 422
+    assert painel[2] == []
+
+
+async def test_conta_sem_contas_nem_ativa(cliente, painel):
+    corpo = {"ativa": None, "contas": [], "revalidando": False}
+    painel[0](lambda _: httpx.Response(200, json=corpo))
+    assert (await pedir_conta(cliente)).json() == corpo

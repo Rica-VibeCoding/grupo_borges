@@ -11,6 +11,7 @@ import time
 from urllib.parse import parse_qs
 
 from agentes import AGENTES, CONFIG, PASTA, enviar, estado, rodar
+import contas_claude
 from maquinas import Falha, IDENT, Maquinas
 
 INTERVALO = 3
@@ -181,6 +182,8 @@ class H(BaseHTTPRequestHandler):
         try:
             MAQUINAS.autorizar(self.headers.get_all("Authorization", []))
             if self.command == "GET":
+                if self.path == "/api/maquina/conta":
+                    return self.responder(200, contas_claude.listar_contas())
                 if self.path.endswith("/resumo"):
                     return self.responder(200, MAQUINAS.resumo(MAQUINAS.cpu_total(), temperatura()))
                 return self.responder(200, MAQUINAS.abertos())
@@ -196,11 +199,17 @@ class H(BaseHTTPRequestHandler):
             if len(bruto) != tamanho:
                 raise ValueError("Pedido incompleto.")
             dados = json.loads(bruto)
+            if self.path == "/api/maquina/conta/ativa":
+                if (not isinstance(dados, dict) or dados.keys() != {"conta_id"}
+                        or not isinstance(dados["conta_id"], str)
+                        or not IDENT.fullmatch(dados["conta_id"])):
+                    raise ValueError("Informe somente um conta_id válido.")
+                return self.responder(200, contas_claude.trocar_conta(dados["conta_id"]))
             if (not isinstance(dados, dict) or dados.keys() != {"id"}
                     or not isinstance(dados["id"], str) or not IDENT.fullmatch(dados["id"])):
                 raise ValueError("Informe somente um id válido.")
             return self.responder(200, MAQUINAS.fechar(dados["id"]))
-        except Falha as exc:
+        except (Falha, contas_claude.FalhaConta) as exc:
             return self.responder(exc.status, {"mensagem": exc.mensagem})
         except (ValueError, UnicodeError) as exc:
             return self.responder(400, {"mensagem": str(exc)})
@@ -210,7 +219,7 @@ class H(BaseHTTPRequestHandler):
     def do_GET(self):
         if not self.host_valido():
             return self.responder(403, {"mensagem": "Host recusado. Use o IP Tailscale e a porta do painel."})
-        if self.path in {"/api/maquina/resumo", "/api/maquina/abertos"}:
+        if self.path in {"/api/maquina/resumo", "/api/maquina/abertos", "/api/maquina/conta"}:
             return self.maquina_api()
         if self.path == "/":
             return self.responder(200, (PASTA / "painel.html").read_text(), "text/html; charset=utf-8")
@@ -221,7 +230,7 @@ class H(BaseHTTPRequestHandler):
         self.responder(404, {"mensagem": "Página não encontrada."})
 
     def do_POST(self):
-        if self.path == "/api/maquina/fechar":
+        if self.path in {"/api/maquina/fechar", "/api/maquina/conta/ativa"}:
             if not self.host_valido():
                 return self.responder(403, {"mensagem": "Host recusado. Use o IP Tailscale e a porta do painel."})
             return self.maquina_api()

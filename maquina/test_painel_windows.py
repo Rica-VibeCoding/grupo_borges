@@ -442,3 +442,16 @@ def test_abertos_agrupa_pid_sem_duplicar_ram_e_preserva_acesso_negado(pc):
 def test_abertos_exige_chave_antes_de_enumerar(servidor, pc, headers):
     assert servidor("/api/maquina/abertos", headers=headers)[0] == 401
     pc.windows.janelas.assert_not_called()
+
+
+@pytest.mark.parametrize("metodo,rota", [("GET", "conta"), ("POST", "conta/ativa")])
+def test_contas_501_so_depois_de_autenticar(servidor, pc, metodo, rota):
+    caminho = "/api/maquina/" + rota
+    assert servidor(caminho, metodo=metodo) == (501, {"mensagem": "Esta máquina não guarda contas."})
+    assert servidor(caminho, headers={}, metodo=metodo)[0] == 401
+    assert servidor(caminho, headers={"Authorization": "Bearer errada"}, metodo=metodo)[0] == 401
+    assert servidor(caminho, headers={"Host": "externo", "Authorization": "Bearer segredo-de-teste"},
+                    metodo=metodo)[0] == 403
+    pc.chave.unlink()
+    assert servidor(caminho, metodo=metodo)[0] == 503
+    pc.windows.janelas.assert_not_called()

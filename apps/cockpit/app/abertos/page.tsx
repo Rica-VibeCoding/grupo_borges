@@ -32,7 +32,10 @@ export default async function Abertos({ searchParams }: { searchParams: Promise<
       ? null
       : abasDaCasa(maquinasDaCasa(nomeLocal, remotas ?? []), energia);
   const comPainel = (id: string) => remotas?.some((m) => m.id === id) ?? false;
-  const atual = maquinas?.find((m) => m.id === pedida) ?? maquinas?.[0] ?? null;
+  // `?m=aqui` é a máquina onde este cockpit roda — a porta da conta na gaveta do agente.
+  const local = nomeLocal?.trim().toLocaleLowerCase('pt-BR');
+  const daqui = pedida === 'aqui' ? maquinas?.find((m) => m.nome.trim().toLocaleLowerCase('pt-BR') === local) : undefined;
+  const atual = daqui ?? maquinas?.find((m) => m.id === pedida) ?? maquinas?.[0] ?? null;
 
   return (
     <AppShell palco="mesa">
