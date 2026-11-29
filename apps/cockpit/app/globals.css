@@ -186,6 +186,12 @@
    * primary 11.88:1, secondary 6.21:1, attention 7.53:1, fail 5.38:1. Botão ou
    * pílula dentro deste cartão não pode usar o matiz do link. */
   --ck-maquina-tom: color-mix(in oklab, var(--ck-link) 15%, var(--ck-surface-canvas));
+  /* -- cartão da conta Claude, logo abaixo das medidas: o mesmo degrau de luz
+   * e o mesmo croma (≈ 0.014) do `--ck-maquina-tom`, no matiz da argila em vez
+   * da ardósia — frio em cima, quente embaixo, e as duas seções se separam sem
+   * contorno (Rica, 29/11). No croma de superfície ele lê como cinza quente,
+   * não como o âmbar de estado. */
+  --ck-conta-tom: color-mix(in oklab, oklch(0.82 0.09 60) 15%, var(--ck-surface-canvas));
 
   /* -- seleção ------------------------------------------------------------
    * Força fundo E cor: sem forçar, selecionar texto em state-fail ou diff-add
@@ -1913,6 +1919,8 @@ html[data-troca-agente] .ck-palco {
 /* O cartão de medidas da máquina na tela Abertos: o mesmo cartão, com o tom
  * que o separa dos grupos abaixo. */
 .ck-vps-tom { background: var(--ck-maquina-tom); }
+/* O cartão da conta Claude, logo abaixo: o tom quente que o separa das medidas. */
+.ck-vps-conta { background: var(--ck-conta-tom); }
 .ck-vps-trilho { background: var(--ck-surface-canvas); }
 .ck-vps-preenche {
   background: var(--ck-text-secondary);

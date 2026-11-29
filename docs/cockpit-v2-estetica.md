@@ -15,7 +15,7 @@ Medida (espaço, largura, toque, raio, ritmo) é da §B do `globals.css`; aqui s
    de luz de 1px no topo da superfície elevada. Fundo escuro não tem sombra.
 4. **Acromático onde não há significado.** Superfície, texto e borda têm croma zero. Matiz é
    reservado a estado e tons de estado (§2), diff, link, seleção, ouro do pulso, verde dos atalhos
-   de tela, acentos da gaveta (§8), a pílula Mostrar/Esconder e o tom do cartão de medidas da tela Abertos (§8). Foco não tem cor (§9.17).
+   de tela, acentos da gaveta (§8), a pílula Mostrar/Esconder e os tons dos cartões de medidas e da conta Claude da tela Abertos (§8). Foco não tem cor (§9.17).
 5. **A temperatura sobe quando a máquina precisa de você:** violeta (pensando) → dourado do pulso
    (executando, no feed; ciano só fora dele) → **âmbar (espera humano)** → verde (feito) / coral
    (falhou). Âmbar é o único estado que chama o Rica; dourado e âmbar são vizinhos (1,1:1 entre si),
@@ -338,7 +338,7 @@ de luz), com texto `secondary` e cadeado no lugar do Fechar: o que não se alcan
 leva a cor do link, sem sublinhado (`--ck-pilula-mostrar-*`): exceção do Rica (05/11), para não se confundir com o Fechar.
 O cartão de medidas (CPU, RAM, disco, temperatura) veste `--ck-maquina-tom` (`.ck-vps-tom`), uma ardósia que separa as
 medidas da máquina dos grupos abaixo (Rica, 05/11). Quem separa é o matiz do link, em croma ≈ 0.014; a luz quase não muda
-(1.08:1 do `composer`). Só esse cartão leva o tom: "Quem mais consome", na aba local, fica neutro. Pílula ou botão dentro
+(1.08:1 do `composer`). Só esse cartão leva o tom: "Quem mais consome", na aba local, fica neutro. Logo abaixo, o cartão da conta Claude veste `--ck-conta-tom` (`.ck-vps-conta`): mesma luz e mesmo croma, no matiz da argila (Rica, 29/11) — frio em cima, quente embaixo, sem título. Pílula ou botão dentro
 dele não usa o matiz do link.
 
 **Medidores:** contexto neutro → âmbar ≥ 25% → `state-fail` > 30% (`corDoContexto`); cota âmbar ≥ 80% → `state-fail` ≥ 95% (`corDaCota`).

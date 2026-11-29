@@ -98,19 +98,9 @@ export function CartaoDaConta({
   return (
     <section
       aria-label={`Conta Claude: ${nomeDaMaquina}`}
-      className="ck-vps flex flex-col"
+      className="ck-vps ck-vps-conta flex flex-col"
       style={{ gap: 'var(--ck-space-2)', padding: 'var(--ck-space-3) var(--ck-space-3) var(--ck-space-3)' }}
     >
-      <div className="flex items-baseline" style={{ gap: 'var(--ck-space-3)', padding: '0 var(--ck-space-1)', minHeight: '24px' }}>
-        <h3 style={{ fontSize: 'var(--ck-text-sm)', fontWeight: 600, color: 'var(--ck-text-primary)' }}>Conta Claude</h3>
-        {/* Sem conta para escolher, a frase não tem do que falar. */}
-        {contas.length > 0 ? (
-          <span className="ml-auto min-w-0 truncate" style={{ fontSize: 'var(--ck-text-xs)', color: 'var(--ck-text-secondary)' }}>
-            Vale para todos os agentes
-          </span>
-        ) : null}
-      </div>
-
       {leitura === null ? (
         // Reserva a altura da pastilha e de um bloco: o cartão não pula quando o dado chega.
         <div aria-hidden style={{ minHeight: '200px' }} />
@@ -245,10 +235,13 @@ function BlocoDaConta({
         </span>
       </div>
 
-      <Janela janela={semana} grossa />
-      <Janela janela={cinco} />
-      {/* O Fable tem semana própria, e só vem na conta que tem acesso a ele. */}
-      {fable.pct === null ? null : <Janela janela={fable} />}
+      {/* Uma grade só para as três linhas (subgrid): as barras começam e terminam juntas. */}
+      <div className="grid items-center" style={{ gridTemplateColumns: '5ch minmax(0, 1fr) 4ch auto', columnGap: 'var(--ck-space-2)', rowGap: 'var(--ck-space-2)' }}>
+        <Janela janela={semana} grossa />
+        <Janela janela={cinco} />
+        {/* O Fable tem semana própria, e só vem na conta que tem acesso a ele. */}
+        {fable.pct === null ? null : <Janela janela={fable} />}
+      </div>
 
       {ativa ? null : (
         <div className="flex items-center justify-end" style={{ gap: 'var(--ck-space-2)', minHeight: 'var(--ck-touch-min)' }}>
@@ -311,8 +304,8 @@ function Janela({ janela, grossa = false }: { janela: JanelaDaConta; grossa?: bo
       aria-valuetext={janela.falado}
       className="grid items-center"
       style={{
-        gridTemplateColumns: grossa ? '5ch minmax(0, 1fr) auto' : '5ch minmax(0, 1fr) 4ch auto',
-        gap: 'var(--ck-space-2)',
+        gridColumn: '1 / -1',
+        gridTemplateColumns: 'subgrid',
         opacity: janela.semJanela ? 0.5 : undefined,
       }}
     >
@@ -337,11 +330,9 @@ function Janela({ janela, grossa = false }: { janela: JanelaDaConta; grossa?: bo
         />
       </span>
       {/* Na semana o número grande já está no topo do bloco; nas finas ele vem ao lado da barra. */}
-      {grossa ? null : (
-        <span aria-hidden className="ck-tabular text-right" style={{ fontSize: 'var(--ck-text-xs)', fontWeight: 500, color: 'var(--ck-text-primary)' }}>
-          {janela.semJanela ? '' : apagada ? '—' : `${janela.pct}%`}
-        </span>
-      )}
+      <span aria-hidden className="ck-tabular text-right" style={{ fontSize: 'var(--ck-text-xs)', fontWeight: 500, color: 'var(--ck-text-primary)' }}>
+        {grossa || janela.semJanela ? '' : apagada ? '—' : `${janela.pct}%`}
+      </span>
       <span aria-hidden className="ck-tabular truncate text-right" style={{ fontSize: 'var(--ck-text-xs)', color: 'var(--ck-text-secondary)' }}>
         {janela.detalhe}
       </span>
