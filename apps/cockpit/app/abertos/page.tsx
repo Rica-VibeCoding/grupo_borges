@@ -20,6 +20,16 @@ export const dynamic = 'force-dynamic';
 
 export const viewport: Viewport = { themeColor: '#222222' };
 
+// Cada máquina com agentes tem o próprio cockpit na Tailscale (`tailscale serve`,
+// conferido em 29/11). Com outra máquina na aba, o voltar leva ao cockpit DELA:
+// a tela principal passa a ser a dos agentes daquela máquina (Rica, 29/11). O PC
+// não tem cockpit, então volta para este.
+const COCKPIT_DA_MAQUINA: Record<string, string> = {
+  arsenal: 'https://arsenal.tailfe77db.ts.net:3446',
+  note: 'https://omarchy.tailfe77db.ts.net:3446',
+  vps: 'https://borges.tailfe77db.ts.net:3446',
+};
+
 export default async function Abertos({ searchParams }: { searchParams: Promise<{ m?: string }> }) {
   const pedida = (await searchParams).m;
   const [remotas, nomeLocal, energia] = await Promise.all([
@@ -36,6 +46,7 @@ export default async function Abertos({ searchParams }: { searchParams: Promise<
   const local = nomeLocal?.trim().toLocaleLowerCase('pt-BR');
   const daqui = pedida === 'aqui' ? maquinas?.find((m) => m.nome.trim().toLocaleLowerCase('pt-BR') === local) : undefined;
   const atual = daqui ?? maquinas?.find((m) => m.id === pedida) ?? maquinas?.[0] ?? null;
+  const deFora = atual && atual.nome.trim().toLocaleLowerCase('pt-BR') !== local ? COCKPIT_DA_MAQUINA[atual.id] : undefined;
 
   return (
     <AppShell palco="mesa">
@@ -54,7 +65,7 @@ export default async function Abertos({ searchParams }: { searchParams: Promise<
           <header className="flex flex-col" style={{ gap: 'var(--ck-space-2)', padding: '0 var(--ck-space-3)' }}>
             {/* Alvo de 44px com o mesmo desenho do link da Faxina. */}
             <Link
-              href="/"
+              href={deFora ?? '/'}
               className="inline-flex items-center self-start"
               style={{
                 minHeight: 'var(--ck-touch-min)',
@@ -63,7 +74,7 @@ export default async function Abertos({ searchParams }: { searchParams: Promise<
                 color: 'var(--ck-text-secondary)',
               }}
             >
-              ← Cockpit
+              {deFora ? `← Cockpit do ${atual?.nome}` : '← Cockpit'}
             </Link>
             <h1
               style={{
