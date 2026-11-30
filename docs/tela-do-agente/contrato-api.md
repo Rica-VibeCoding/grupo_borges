@@ -125,5 +125,6 @@ prazo. Prazo vencido fecha a sessão associada, solta posse e acorda o agente co
 O aviso tem confirmação de entrega em `aviso_enviado`; falha no envio não apaga o
 pedido e o cliente imprime o problema. Pedidos ficam em memória, com retenção
 limitada; reinício é interrupção (4), nunca sucesso. O evento urgente fica persistido
-no resumo. Subir API nova exige carregar também o `bh.sh` atualizado no ze_claude.
+no resumo até o pedido terminar: devolvido, expirado ou interrompido, ele sai do bom-dia
+(`descartar_por_texto` pelo `?pedido=<id>`). Subir API nova exige carregar também o `bh.sh` atualizado no ze_claude.
 A publicação da API e a implementação da UI ficam pendentes; produção não foi reiniciada.
