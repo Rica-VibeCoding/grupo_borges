@@ -29,6 +29,7 @@ async def bancada(monkeypatch):
     pedidos = tela.PedidosHumanos()
     monkeypatch.setattr(tela, "pedidos", pedidos)
     monkeypatch.setattr(tela, "avisar", AsyncMock(return_value=True))
+    monkeypatch.setattr(tela, "processo", AsyncMock(return_value="1"))
     servico = tela.ServicoTela()
     monkeypatch.setattr(tela, "servico", servico)
     app = FastAPI()
@@ -415,6 +416,62 @@ async def test_aviso_falhou_mas_pedido_esta_registrado(bancada, monkeypatch):
     assert p.status == "interrompido"
 
 
+@pytest.mark.parametrize("status", ["devolvido", "expirado", "interrompido"])
+async def test_concluir_descarta_aviso_com_id_do_pedido(bancada, status):
+    p = await criar_pedido(bancada)
+    tela.pedidos.concluir(p, status)
+    tela.pedidos.concluir(p, status)
+    assert p.terminado.is_set() and p.status == status
+    await tela.pedidos.shutdown()
+    tela.processo.assert_awaited_once()
+    args = tela.processo.call_args.args
+    assert args[-2:] == (p.agente, f"?pedido={p.id}")
+    assert "descartar_por_texto" in args[2] and "'tela-agente'" in args[2]
+    compile(args[2], "<descarte no resumo>", "exec")
+
+
+async def test_descarte_aguarda_registro_sem_atrasar_conclusao(bancada, monkeypatch):
+    iniciou, liberar = asyncio.Event(), asyncio.Event()
+
+    async def aviso_lento(*_):
+        iniciou.set()
+        await liberar.wait()
+        return False
+
+    monkeypatch.setattr(tela, "avisar", aviso_lento)
+    criacao = asyncio.create_task(criar_pedido(bancada))
+    try:
+        await asyncio.wait_for(iniciou.wait(), 1)
+        p = tela.pedidos.pendente("campanha-arsenal")
+        tela.pedidos.concluir(p, "expirado")
+        assert p.terminado.is_set()
+        await asyncio.sleep(0)
+        tela.processo.assert_not_awaited()
+    finally:
+        liberar.set()
+        await criacao
+
+    await tela.pedidos.shutdown()
+    tela.processo.assert_awaited_once()
+
+
+async def test_descarte_tenta_de_novo_uma_vez_com_lote_em_envio(bancada, monkeypatch):
+    p = await criar_pedido(bancada)
+    tela.processo.side_effect = ["None", "None"]
+    pausa = AsyncMock()
+    monkeypatch.setattr(tela.asyncio, "sleep", pausa)
+
+    tela.pedidos.concluir(p, "devolvido")
+    assert p.terminado.is_set()
+    tela.processo.assert_not_awaited()
+    await tela.pedidos.shutdown()
+
+    pausa.assert_awaited_once()
+    assert pausa.call_args.args[0] > 0
+    assert tela.processo.await_count == 2
+    assert tela.processo.await_args_list[0] == tela.processo.await_args_list[1]
+
+
 async def test_pedido_chega_com_tela_ja_assumida(bancada, monkeypatch):
     s = await nova(bancada)
     await assumir_fake(s, monkeypatch)
@@ -504,7 +561,7 @@ async def test_estado_periodico_com_e_sem_quadros(bancada, monkeypatch, animada)
         await gen.aclose()
 
 
-async def test_pedido_teste_pula_so_aviso_e_conclui_igual(bancada, monkeypatch):
+async def test_pedido_teste_pula_aviso_e_descarte_e_conclui_igual(bancada, monkeypatch):
     c, _, _ = bancada
     p = await criar_pedido(bancada, teste=True)
     tela.avisar.assert_not_awaited()
@@ -514,6 +571,8 @@ async def test_pedido_teste_pula_so_aviso_e_conclui_igual(bancada, monkeypatch):
     assert p.status == "em_atendimento"
     r = await c.post(f"/api/tela-agente/sessoes/{s.id}/devolver", headers=headers)
     assert r.status_code == 200 and p.status == "devolvido" and p.terminado.is_set()
+    await tela.pedidos.shutdown()
+    tela.processo.assert_not_awaited()
 
 
 class WireViewport(Wire):

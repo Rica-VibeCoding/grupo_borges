@@ -9,6 +9,7 @@ import io
 import json
 import logging
 import os
+import sys
 import time
 import uuid
 from dataclasses import dataclass, field
@@ -714,8 +715,6 @@ def titulo_aviso(texto):
 
 async def avisar(agente, texto):
     """Resumo persiste o evento e confirma o envio urgente; sem token neste serviço."""
-    import sys
-
     resumo = BH.parents[4] / "scripts" / "resumo"
     codigo = (
         "import sys;sys.path.insert(0,sys.argv[1]);from resumo import registrar_evento;"
@@ -741,6 +740,7 @@ class PedidoHumano:
     aviso_enviado: bool = False
     terminado: asyncio.Event = field(default_factory=asyncio.Event)
     timer: asyncio.Task | None = None
+    aviso_finalizado: asyncio.Event | None = None
 
     def corpo(self):
         maquina = CATALOGO[self.chrome][0]
@@ -760,6 +760,7 @@ class PedidoHumano:
 class PedidosHumanos:
     def __init__(self):
         self.pedidos = {}
+        self._descartes = set()
 
     def pendente(self, chrome):
         return next(
@@ -794,9 +795,13 @@ class PedidosHumanos:
                     p.status = "em_atendimento"
         p.timer = asyncio.create_task(self._prazo(p))
         if not teste:
-            p.aviso_enviado = await avisar(
-                agente, f"{motivo}\nChrome: {chrome}\n{p.corpo()['url']}"
-            )
+            p.aviso_finalizado = asyncio.Event()
+            try:
+                p.aviso_enviado = await avisar(
+                    agente, f"{motivo}\nChrome: {chrome}\n{p.corpo()['url']}"
+                )
+            finally:
+                p.aviso_finalizado.set()
         return p
 
     async def _prazo(self, p):
@@ -819,6 +824,26 @@ class PedidosHumanos:
             return
         p.status = status
         p.terminado.set()
+        if p.aviso_finalizado is not None:
+            tarefa = asyncio.create_task(self._descartar_aviso(p))
+            self._descartes.add(tarefa)
+            tarefa.add_done_callback(self._descartes.discard)
+
+    async def _descartar_aviso(self, p):
+        try:
+            # A conclusão pode chegar enquanto o subprocesso do aviso ainda registra o evento.
+            await p.aviso_finalizado.wait()
+            resumo = BH.parents[4] / "scripts" / "resumo"
+            codigo = (
+                "import sys;sys.path.insert(0,sys.argv[1]);from resumo import descartar_por_texto;"
+                "print(descartar_por_texto(sys.argv[2],'tela-agente',sys.argv[3]))"
+            )
+            args = (sys.executable, "-c", codigo, str(resumo), p.agente, f"?pedido={p.id}")
+            if await processo(*args) == "None":
+                await asyncio.sleep(3)
+                await processo(*args)
+        except Exception as exc:
+            log.warning("falha ao descartar aviso do pedido %s (%s)", p.id, type(exc).__name__)
 
     async def esperar(self, p):
         while not p.terminado.is_set():
@@ -833,7 +858,9 @@ class PedidosHumanos:
         for p in self.pedidos.values():
             self.concluir(p, "interrompido")
         await asyncio.gather(
-            *(p.timer for p in self.pedidos.values() if p.timer), return_exceptions=True
+            *(p.timer for p in self.pedidos.values() if p.timer),
+            *self._descartes,
+            return_exceptions=True,
         )
 
 
