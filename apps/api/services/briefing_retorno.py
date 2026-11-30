@@ -68,7 +68,7 @@ def _git(raiz: Path, *args: str) -> str | None:
     try:
         feito = subprocess.run(
             ["git", "--literal-pathspecs", "-C", str(raiz), *args],
-            capture_output=True, text=True, timeout=_GIT_TIMEOUT_S, env=_GIT_ENV,
+            capture_output=True, text=True, errors="replace", timeout=_GIT_TIMEOUT_S, env=_GIT_ENV,
         )
     except (OSError, subprocess.SubprocessError) as exc:
         logger.warning("briefing: git %s em %s falhou (%s)", args[0], raiz, exc)
