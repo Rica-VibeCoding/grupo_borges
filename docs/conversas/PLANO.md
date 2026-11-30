@@ -165,12 +165,15 @@ persona que mudou desde a conversa; lista geral da frota.
 Base: `/api/agents/{slug}/conversas`.
 
 - A lista e o chat seguem o `sessionId` do Claude interativo no pane que recebe
-  os comandos do card. O último JSONL do banco serve de reserva se o pane
-  estiver sem Claude. A escrita de outro processo na pasta segue no histórico
+  os comandos do card (todos os panes da sessão tmux; tem de haver um só Claude
+  interativo). O último JSONL do banco serve de reserva se o pane estiver sem
+  Claude ou se o registro não confirmar o ID (leitura no meio da regravação).
+  A escrita de outro processo na pasta segue no histórico
   e pode acender o 🔒 pela regra de escrita recente.
 - Hooks e registros JSONL de outra sessão ficam em `task_events`. Lifecycle,
   heartbeat de execução, checkpoints e eventos de atividade no SSE da frota
-  vêm da sessão confirmada no pane.
+  vêm da sessão confirmada no pane; sem ID confirmado, valem pelo `cwd`, como
+  antes. Só se descarta evento com um ID confirmado diferente.
 - Medição na VPS com Claude Code 2.1.332, em tmux descartável: o registro
   `sessions/<pid>.json` já tinha o ID novo no `SessionStart` de `/clear` e
   `--resume`. No `/resume` interativo, o hook viu o ID anterior no registro e
