@@ -27,6 +27,7 @@ from db.store import GrupoBorgesDB
 from orchestrator.jsonl_watcher import encoded_cwd
 from routers import agents as agents_router
 from routers import conversas as conversas_router
+from services import claude_runtime
 from services import conversas as conversas_service
 
 FIXTURES = Path(__file__).parent / "fixtures" / "conversas"
@@ -92,11 +93,10 @@ def bancada(tmp_path: Path, monkeypatch):
     monkeypatch.setattr(
         conversas_router.tmux_driver, "list_session_names", AsyncMock(side_effect=lambda: vivas)
     )
-    #: `sessão → (--resume, largada)` dos Claudes vivos; vazio = ninguém retomado.
-    processos: dict[str, tuple[str, float]] = {}
+    processos: dict[str, claude_runtime.ClaudeRuntime] = {}
     monkeypatch.setattr(
-        conversas_router.tmux_driver, "conversas_dos_processos",
-        AsyncMock(side_effect=lambda: dict(processos)),
+        claude_runtime, "read_runtime",
+        AsyncMock(side_effect=lambda sessao, _: processos.get(sessao)),
     )
 
     app = FastAPI()
@@ -323,3 +323,15 @@ def test_cache_le_so_o_que_cresceu(bancada, monkeypatch) -> None:
     assert item["turnos"] == 2
     assert len(lidas) == 2  # a linha completada + o turno novo
     assert item["bytes"] == caminho.stat().st_size
+
+
+def test_conversa_paralela_com_escrita_mais_nova_fica_travada(bancada) -> None:
+    _instalar(bancada.pasta, "titulo-custom.jsonl", ID_CUSTOM, idade_s=1)
+    _instalar(bancada.pasta, "titulo-prompt.jsonl", ID_PROMPT, idade_s=60)
+    bancada.atuais["pavan"] = ID_CUSTOM
+    bancada.processos["pavan"] = claude_runtime.ClaudeRuntime(ID_PROMPT, "idle")
+
+    itens = _por_id(_get(bancada))
+    assert itens[ID_PROMPT]["atual"] and not itens[ID_PROMPT]["bloqueada"]
+    assert not itens[ID_CUSTOM]["atual"] and itens[ID_CUSTOM]["bloqueada"]
+    assert itens[ID_CUSTOM]["bloqueada_por"] is None

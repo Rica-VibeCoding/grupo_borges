@@ -164,6 +164,18 @@ persona que mudou desde a conversa; lista geral da frota.
 
 Base: `/api/agents/{slug}/conversas`.
 
+- A lista e o chat seguem o `sessionId` do Claude interativo no pane que recebe
+  os comandos do card. O último JSONL do banco serve de reserva se o pane
+  estiver sem Claude. A escrita de outro processo na pasta segue no histórico
+  e pode acender o 🔒 pela regra de escrita recente.
+- Hooks e registros JSONL de outra sessão ficam em `task_events`. Lifecycle,
+  heartbeat de execução, checkpoints e eventos de atividade no SSE da frota
+  vêm da sessão confirmada no pane.
+- Medição na VPS com Claude Code 2.1.332, em tmux descartável: o registro
+  `sessions/<pid>.json` já tinha o ID novo no `SessionStart` de `/clear` e
+  `--resume`. No `/resume` interativo, o hook viu o ID anterior no registro e
+  a atualização veio depois do hook. O chat segue o registro assim que ele muda.
+
 - `GET ?filtro=todas|estrela|pendencia&q=<texto>&curtas=0|1` devolve
   `{suportado, conversas[], escondidas_curtas}`.
   - Cada item da lista: `id`, `titulo`, `titulo_origem`, `nota`, `atualizada_em`, `turnos`,

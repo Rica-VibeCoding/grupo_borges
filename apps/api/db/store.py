@@ -1866,14 +1866,18 @@ class GrupoBorgesDB:
             )
 
     async def anterior_do_agente(self, agent_slug: str) -> str | None:
-        return await asyncio.to_thread(self._anterior_do_agente, agent_slug)
+        anterior = await self.anterior_com_data(agent_slug)
+        return anterior[0] if anterior is not None else None
 
-    def _anterior_do_agente(self, agent_slug: str) -> str | None:
+    async def anterior_com_data(self, agent_slug: str) -> tuple[str, int] | None:
+        return await asyncio.to_thread(self._anterior_com_data, agent_slug)
+
+    def _anterior_com_data(self, agent_slug: str) -> tuple[str, int] | None:
         with self._connect() as conn:
             row = conn.execute(
-                "SELECT session_id FROM conversa_anterior WHERE slug = ?", (agent_slug,)
+                "SELECT session_id, deixada_em FROM conversa_anterior WHERE slug = ?", (agent_slug,)
             ).fetchone()
-            return row["session_id"] if row is not None else None
+            return (row["session_id"], row["deixada_em"]) if row is not None else None
 
     async def apagar_conversa_meta(self, agent_slug: str, session_id: str) -> None:
         await asyncio.to_thread(self._apagar_conversa_meta, agent_slug, session_id)
@@ -3734,11 +3738,16 @@ class GrupoBorgesDB:
             )
             if agent.get("lifecycle_status") is None:
                 latest_lifecycle = latest_lifecycle_by_slug.get(slug)
-                if latest_lifecycle is not None and latest_lifecycle["status"] in {
-                    "ocioso",
-                    "trabalhando",
-                    "aguardando",
-                }:
+                if (
+                    latest_lifecycle is not None
+                    and latest_lifecycle["status"] in {"ocioso", "trabalhando", "aguardando"}
+                    # Hooks e JSONLs crus incluem sessões paralelas. Para Claude
+                    # Code, o lifecycle dessas fontes só vem de agent_state.
+                    and not (
+                        agent.get("cli_default") == "claude_code"
+                        and latest_lifecycle["event"].startswith(("hook:", "jsonl:"))
+                    )
+                ):
                     agent["lifecycle_status"] = latest_lifecycle["status"]
                     agent["lifecycle_detail"] = latest_lifecycle["detail"]
                     agent["lifecycle_event"] = latest_lifecycle["event"]

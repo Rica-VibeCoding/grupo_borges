@@ -26,6 +26,7 @@ from test_messages_stream import (
 )
 
 from routers import conversas as conversas_router
+from services import claude_runtime
 from services import operacao_conversa as operacao
 from services import tmux_driver
 
@@ -35,7 +36,7 @@ PEDIDO = operacao.mensagem_de_estacionar("http://127.0.0.1:8000", "daniel", "ret
 @pytest.fixture(autouse=True)
 def _sem_tmux_de_verdade(monkeypatch):
     operacao.esquecer("daniel")
-    monkeypatch.setattr(tmux_driver, "conversas_dos_processos", AsyncMock(return_value={}))
+    monkeypatch.setattr(claude_runtime, "read_runtime", AsyncMock(return_value=None))
     yield
     operacao.esquecer("daniel")
 
@@ -383,3 +384,34 @@ async def test_clear_da_nova_no_banco_antes_da_troca_nao_vira_session_reset(tmp_
     nomes = [n for n, _ in events]
     assert "conversa-trocada" in nomes
     assert "session-reset" not in nomes
+
+
+async def test_chat_so_troca_quando_muda_o_id_do_pane(tmp_path, monkeypatch) -> None:
+    app, db = _build_app(tmp_path)
+    _insert_jsonl(db, session_id="sess-painel", uuid="painel")
+    _insert_jsonl(db, session_id="sess-paralela", uuid="paralela-1")
+    atual = "sess-painel"
+    passo = 0
+    real_sleep = asyncio.sleep
+
+    async def dormir(_: float) -> None:
+        nonlocal atual, passo
+        passo += 1
+        if passo == 1:
+            _insert_jsonl(db, session_id="sess-paralela", uuid="paralela-2")
+        elif passo == 4:
+            atual = "sess-pos-clear"  # a nova sessão ainda nem gravou JSONL
+        await real_sleep(0)
+
+    monkeypatch.setattr(
+        claude_runtime, "read_runtime",
+        AsyncMock(side_effect=lambda *_: claude_runtime.ClaudeRuntime(atual, "idle")),
+    )
+    with patch("routers.agents._MESSAGES_STREAM_SESSION_SCAN_S", 0), patch(
+        "routers.agents.asyncio.sleep", new=dormir
+    ):
+        _, _, events = await _drive_stream(app, stop_after="session-reset")
+
+    assert events[0][1]["session_id"] == "sess-painel"
+    assert [data["uuid"] for event, data in events if event == "message"] == ["painel"]
+    assert events[-1][1]["session_id"] == "sess-pos-clear"

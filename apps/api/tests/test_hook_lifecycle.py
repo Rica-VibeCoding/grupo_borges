@@ -282,3 +282,76 @@ def test_jsonl_watcher_assistant_end_turn_beats_tool_use() -> None:
     status, detail = _jsonl_lifecycle(payload, "assistant")
     assert status == "ocioso"
     assert detail == "passou a bola"
+
+
+async def test_hook_e_jsonl_paralelos_so_entram_na_auditoria(tmp_path, monkeypatch) -> None:
+    import json
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from fastapi import FastAPI
+    from httpx import ASGITransport, AsyncClient
+
+    from orchestrator.jsonl_watcher import JsonlWatcher, encoded_cwd
+    from routers import hooks, stream
+    from services import claude_runtime
+
+    atual = "11111111-1111-4111-8111-111111111111"
+    paralela = "22222222-2222-4222-8222-222222222222"
+    monkeypatch.setattr(
+        claude_runtime, "read_runtime",
+        AsyncMock(return_value=claude_runtime.ClaudeRuntime(atual, "idle")),
+    )
+    db = _setup_db(tmp_path)
+    app = FastAPI()
+    app.state.db = db
+    app.state.agents_config = {"agents": [AGENT]}
+    app.include_router(hooks.router, prefix="/hooks")
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://cockpit") as client:
+        for kind, sid, esperado in (
+            ("UserPromptSubmit", paralela, None),
+            ("UserPromptSubmit", atual, "trabalhando"),
+            ("Stop", paralela, "trabalhando"),
+        ):
+            resposta = await client.post(f"/hooks/{kind}", json={
+                "hook_event_name": kind, "session_id": sid, "cwd": AGENT["workspace_path"],
+            })
+            assert resposta.status_code == 200
+            agent = await db.get_agent(AGENT["slug"])
+            assert agent["lifecycle_status"] == esperado
+            frota = await db.fleet_snapshot(
+                sparkline_hours=1, active_tmux_sessions={"daniel"},
+                active_claude_process_sessions={"daniel"},
+            )
+            assert frota["agents"][0]["status"] == (esperado or "ocioso")
+
+    watcher = JsonlWatcher(claude_projects_dir=str(tmp_path), agents=[AGENT], db=db)
+    pasta = tmp_path / encoded_cwd(AGENT["workspace_path"])
+    pasta.mkdir()
+    for sid in (paralela, atual):
+        path = pasta / f"{sid}.jsonl"
+        path.write_text(json.dumps({
+            "type": "assistant", "uuid": sid, "sessionId": sid,
+            "message": {"stop_reason": "end_turn", "content": []},
+        }) + "\n")
+        await watcher._process_jsonl(path)
+        agent = await db.get_agent(AGENT["slug"])
+        assert agent["lifecycle_status"] == ("ocioso" if sid == atual else "trabalhando")
+
+    events = await db.list_events_after(0)
+    assert [(e["kind"], e["payload"].get("session_id", e["payload"].get("sessionId"))) for e in events] == [
+        ("hook:UserPromptSubmit", paralela),
+        ("hook:UserPromptSubmit", atual),
+        ("hook:Stop", paralela),
+        ("jsonl:assistant", paralela),
+        ("jsonl:assistant", atual),
+    ]
+
+    app.state.settings = SimpleNamespace(poll_interval_ms=0)
+    request = SimpleNamespace(
+        app=app, headers={}, query_params={"since_id": "0"},
+        is_disconnected=AsyncMock(side_effect=[False, True]),
+    )
+    publicados = [event["id"] async for event in stream._event_generator(request)]
+    assert publicados == [str(events[1]["id"]), str(events[4]["id"])]

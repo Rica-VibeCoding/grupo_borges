@@ -24,6 +24,7 @@ from test_conversas_lista import (  # noqa: F401 — `bancada` é fixture
 )
 
 from routers import conversas as conversas_router
+from services import claude_runtime
 from services import operacao_conversa as operacao
 from services import tmux_driver
 
@@ -65,8 +66,8 @@ class AgenteFalso:
         elif texto.startswith("/clear"):
             assert not self.ocupado, "/clear mandado com o agente no meio do turno"
             self.passos.append(f"clear:{operacao.estado('pavan').fase}")
-            self.bancada.atuais["pavan"] = ID_NOVA
             if self.clear_pega:
+                self.conversa_no_pane(ID_NOVA)
                 (self.bancada.pasta / f"{ID_NOVA}.jsonl").write_text("")
         if self.incerto and texto.startswith(self.incerto):
             return tmux_driver.DeliveryResult(outcome="uncertain", reason=self.motivo_incerto)
@@ -79,11 +80,14 @@ class AgenteFalso:
         for _ in range(self.demora):
             await operacao.dormir(operacao.PASSO_S)
         if self.conversa_ao_estacionar is not None:
-            self.bancada.atuais["pavan"] = self.conversa_ao_estacionar
+            self.conversa_no_pane(self.conversa_ao_estacionar)
         r = await self.cliente.post("/api/agents/pavan/conversas/estacionar", json=self.resposta)
         assert r.status_code == 200, r.text
         await operacao.dormir(operacao.PASSO_S)
         self.ocupado = self.preso
+
+    def conversa_no_pane(self, sid: str | None) -> None:
+        self.bancada.processos["pavan"] = claude_runtime.ClaudeRuntime(sid, None)
 
     async def interrupt(self, sessao: str) -> dict:
         self.interrupcoes += 1
@@ -109,6 +113,7 @@ async def palco(bancada, monkeypatch):
     transporte = httpx.ASGITransport(app=bancada.app)
     async with httpx.AsyncClient(transport=transporte, base_url="http://cockpit") as cliente:
         agente = AgenteFalso(bancada, cliente)
+        agente.conversa_no_pane(ID_CUSTOM)
         monkeypatch.setattr(tmux_driver, "send_message", agente.send_message)
         monkeypatch.setattr(tmux_driver, "interrupt", agente.interrupt)
         monkeypatch.setattr(conversas_router, "_esta_ocupado", lambda _a: agente.ocupado)
@@ -149,7 +154,7 @@ async def test_estacionar_grava_na_conversa_atual_e_preserva_a_estrela(palco) ->
 
 
 async def test_estacionar_sem_conversa_atual_e_409(palco) -> None:
-    palco.bancada.atuais["pavan"] = None
+    palco.agente.conversa_no_pane(None)
     r = await palco.cliente.post(
         "/api/agents/pavan/conversas/estacionar", json={"titulo": "x", "nota": "y"}
     )
@@ -192,7 +197,7 @@ async def test_nova_com_agente_ocioso_estaciona_limpa_e_renomeia(palco) -> None:
 
 
 async def test_nova_com_atual_corrigida_ao_estacionar_nao_espera_o_prazo(palco) -> None:
-    palco.bancada.atuais["pavan"] = ID_NOME
+    palco.agente.conversa_no_pane(ID_NOME)
     palco.agente.conversa_ao_estacionar = ID_CUSTOM
 
     r = await palco.cliente.post("/api/agents/pavan/conversas/nova", json={})
@@ -232,7 +237,7 @@ async def test_nova_forcar_interrompe_e_segue_sem_nota_com_titulo_de_queda(palco
 
 async def test_nova_agente_que_nao_responde_segue_com_titulo_de_queda(palco) -> None:
     palco.agente.resposta = None
-    palco.bancada.atuais["pavan"] = ID_NOME  # custom-title = nome do agente → cai para o ai-title
+    palco.agente.conversa_no_pane(ID_NOME)  # custom-title = nome do agente → cai para o ai-title
     r = await palco.cliente.post("/api/agents/pavan/conversas/nova", json={})
     assert r.status_code == 200, r.text
     assert (r.json()["nota"], r.json()["titulo"]) == (False, "Palavra-senha da sonda")
@@ -282,7 +287,7 @@ async def test_segunda_operacao_com_uma_em_curso_e_409(palco) -> None:
     assert (segunda.status_code, segunda.json()["detail"]) == (409, "operacao_em_curso")
     assert (await primeira).status_code == 200
     # Terminada a primeira, a próxima entra.
-    palco.bancada.atuais["pavan"] = ID_CUSTOM
+    palco.agente.conversa_no_pane(ID_CUSTOM)
     (palco.bancada.pasta / f"{ID_NOVA}.jsonl").unlink()
     assert (await c.post("/api/agents/pavan/conversas/nova", json={})).status_code == 200
 
@@ -296,7 +301,7 @@ async def test_clear_recusado_vira_fase_erro_legivel(palco) -> None:
     assert op["fase"] == "erro"
     # Erro não prende: a próxima tentativa entra.
     palco.agente.recusa = None
-    palco.bancada.atuais["pavan"] = ID_CUSTOM
+    palco.agente.conversa_no_pane(ID_CUSTOM)
     (palco.bancada.pasta / f"{ID_NOVA}.jsonl").unlink(missing_ok=True)
     de_novo = await palco.cliente.post("/api/agents/pavan/conversas/nova", json={})
     assert de_novo.status_code == 200

@@ -74,6 +74,7 @@ from routers.ask_user import (
     _public_event as _public_ask_user,
 )
 from services import (
+    claude_runtime,
     codex_reader,
     desligamento_deliberado,
     proxy_catalog,
@@ -1322,15 +1323,14 @@ async def _load_cc_status(db: GrupoBorgesDB, slug: str) -> _CCStatus:
     recentes até achar uma com arquivo legível, marcando `fell_back` —
     melhor mostrar o último contexto conhecido do que painel vazio.
     """
-    if get_settings().local_claude_telemetry:
-        from services.claude_runtime import read_runtime, read_status
-
-        agent = await db.get_agent(slug)
-        runtime = await read_runtime(agent["tmux_session"], agent["workspace_path"]) if agent else None
-        if runtime is None:
-            return _CCStatus(None, None, None)
+    agent = await db.get_agent(slug)
+    runtime = await claude_runtime.runtime_for_agent(agent) if agent is not None else None
+    if runtime is not None and runtime.session_id is not None:
         path = Path("/tmp") / f"{_CC_STATUS_PREFIX}{runtime.session_id}.json"
-        return _CCStatus(runtime.session_id, path, await asyncio.to_thread(read_status, runtime.session_id))
+        payload = await asyncio.to_thread(claude_runtime.read_status, runtime.session_id)
+        return _CCStatus(runtime.session_id, path, payload)
+    if runtime is not None or get_settings().local_claude_telemetry:
+        return _CCStatus(None, None, None)
     session_ids = await db.recent_jsonl_session_ids(slug)
     if not session_ids:
         return _CCStatus(None, None, None)
@@ -3035,9 +3035,14 @@ async def stream_agent_messages(
     # O cursor da troca sai ANTES de resolver a sessão: troca publicada no meio
     # chega como evento, e a resolução já a enxerga — no máximo repete o replay.
     last_troca_seq = operacao_conversa.seq_da_troca()
-    sessao_do_banco = await db.latest_jsonl_session_id(slug)
-    resolved_session_id = session_id or await _sessao_do_chat(
-        request.app, agent, sessao_do_banco
+    runtime_inicial = await claude_runtime.runtime_for_agent(agent) if session_id is None else None
+    sessao_do_banco = (
+        await db.latest_jsonl_session_id(slug)
+        if session_id is None and runtime_inicial is None else None
+    )
+    resolved_session_id = session_id or (
+        runtime_inicial.session_id if runtime_inicial is not None
+        else operacao_conversa.corrigir_atual(slug, sessao_do_banco)
     )
     marca = _MarcaDoCockpit()
 
@@ -3069,7 +3074,7 @@ async def stream_agent_messages(
                     since_id=since_id,
                     limit=capped_limit,
                     newest_first=replay_newest_first,
-                )
+                ) if resolved_session_id is not None or runtime_inicial is None else []
             except sqlite3.OperationalError as e:
                 log.warning("Erro SQLite recuperável no replay de %s: %s", slug, e)
                 replay_events = []
@@ -3140,7 +3145,7 @@ async def stream_agent_messages(
                         session_id=resolved_session_id,
                         since_id=last_id,
                         limit=_MESSAGES_STREAM_LIMIT_MAX,
-                    )
+                    ) if resolved_session_id is not None else []
                 except sqlite3.OperationalError as e:
                     log.warning("Erro SQLite recuperável no live stream de %s: %s", slug, e)
                     yield _sse_json(
@@ -3199,50 +3204,32 @@ async def stream_agent_messages(
                         },
                     )
 
-                # O `/clear` — e o boot limpo do Ligar — abrem OUTRA sessão no
-                # CC. Este gerador seguia a sessão de quando o cliente conectou,
-                # então a tela ficava na conversa morta até um F5. Trocar de
-                # fonte na MESMA conexão é o que a doc do sse-starlette
-                # recomenda para fonte que muda, e é o que salva o v1: ele não
-                # escuta `session-reset` e só descongela porque as mensagens
-                # novas passam a vir por aqui. O v2 usa o evento para zerar a
-                # lista e reabrir limpo.
-                #
-                # Só quando o poll não trouxe nada: enquanto a sessão atual fala,
-                # ela é a sessão certa, e o scan não custa nada a stream ativo.
-                # Quem pediu `sessionId` na mão está lendo histórico — aquela
-                # sessão não pode mudar debaixo dele.
-                #
-                # Só vale quando o BANCO mudou desde a última olhada: depois de
-                # uma troca do cockpit ele segue apontando a que saiu até a
-                # nova ganhar mensagem, e "banco ≠ atual" puxaria o chat de volta.
-                # Nem olha durante uma Nova ou um Retomar: o envelope do `/clear`
-                # entra no banco antes do fim da operação, e o reset chegava
-                # antes do `conversa-trocada` da mesma conversa (F13b).
+                # /clear e /resume no terminal mudam o registro do Claude.
+                # O banco só serve quando não há processo. No fallback, só
+                # segue escrita nova para não desfazer uma troca do cockpit.
                 if (
                     session_id is None
                     and not live_events
-                    and resolved_session_id is not None
                     and now - last_session_scan >= _MESSAGES_STREAM_SESSION_SCAN_S
                     and not _operacao_em_curso(slug)
                 ):
                     last_session_scan = now
-                    sessao_no_disco = await db.latest_jsonl_session_id(slug)
-                    banco_mudou = sessao_no_disco != sessao_do_banco
-                    sessao_do_banco = sessao_no_disco
-                    if (
-                        banco_mudou
-                        and sessao_no_disco is not None
-                        and sessao_no_disco != resolved_session_id
-                    ):
-                        resolved_session_id = sessao_no_disco
+                    runtime = await claude_runtime.runtime_for_agent(agent)
+                    nova = runtime.session_id if runtime is not None else None
+                    if runtime is None:
+                        do_banco = await db.latest_jsonl_session_id(slug)
+                        if do_banco != sessao_do_banco:
+                            nova = operacao_conversa.corrigir_atual(slug, do_banco)
+                        sessao_do_banco = do_banco
+                    if nova is not None and nova != resolved_session_id:
+                        resolved_session_id = nova
                         marca = _MarcaDoCockpit()
                         last_id = 0
                         yield _sse_json(
                             "session-reset",
                             {
                                 "slug": slug,
-                                "session_id": sessao_no_disco,
+                                "session_id": nova,
                                 "reason": "sessao-nova",
                                 "at": int(time.time()),
                             },
@@ -3306,25 +3293,6 @@ def _operacao_em_curso(slug: str) -> bool:
     return op is not None and op.fase in operacao_conversa.EM_CURSO
 
 
-async def _sessao_do_chat(
-    app: Any, agent: dict[str, Any], do_banco: str | None
-) -> str | None:
-    """A conversa que o chat abre: a atual da linha, não só a do banco.
-
-    Depois de um Retomar ou de uma Nova, o banco aponta a que saiu até a nova
-    ganhar mensagem. A régua é a da lista de conversas (`_atual_da_linha`:
-    troca em memória e `--resume` do Claude vivo, F7b). Observação que falha
-    fica com o banco corrigido pela troca em memória.
-    """
-    from routers.conversas import _atual_da_linha  # conversas importa este módulo
-
-    try:
-        return await _atual_da_linha(app, agent)
-    except Exception as exc:  # noqa: BLE001 — abrir o chat vale mais que a régua
-        log.warning("chat de %s: atual da linha falhou (%s); fica o banco", agent["slug"], exc)
-        return operacao_conversa.corrigir_atual(agent["slug"], do_banco)
-
-
 _CLEAR_RENAME_POLL_S = 0.5
 _CLEAR_RENAME_TIMEOUT_S = 20.0
 _CLEAR_COMMAND_RE = re.compile(r"^\s*/clear(?:[ \t]+(?P<nome>[^\r\n]*?))?\s*$")
@@ -3343,31 +3311,20 @@ def _nome_apos_clear(texto: str, nome_do_agente: str) -> str | None:
     return nome_do_agente
 
 
-async def _rename_apos_clear(
-    db: GrupoBorgesDB,
-    slug: str,
-    tmux_session: str,
-    agent_name: str,
-    session_antes: str | None,
-) -> None:
-    """Reaplica `/rename <nome do agente>` na sessão nova que o `/clear` abre.
-
-    O `/clear` do Claude Code começa um `sessionId` novo — o `/rename` de antes
-    fica preso ao antigo, e o rodapé do card (`RodapeDeCota.sessao`) voltava a
-    "sem nome" até alguém digitar de novo (pedido do Rica, 14/08: "recomeça a
-    sessão com o nome correto do agente", sem campo pra digitar). O sinal de
-    "sessão nova apareceu" é o mesmo que a SSE usa pro evento `session-reset`:
-    o `sessionId` mais recente em `task_events` mudou.
-    """
+async def _rename_apos_clear(agent: dict, agent_name: str, session_antes: str | None) -> None:
+    """Reaplica `/rename` quando o pane confirma o novo ID do `/clear`."""
+    if session_antes is None:
+        return
     deadline = time.monotonic() + _CLEAR_RENAME_TIMEOUT_S
     while time.monotonic() < deadline:
         await asyncio.sleep(_CLEAR_RENAME_POLL_S)
-        atual = await db.latest_jsonl_session_id(slug)
-        if atual is not None and atual != session_antes:
-            await tmux_driver.send_message(tmux_session, f"/rename {agent_name}")
+        runtime = await claude_runtime.runtime_for_agent(agent)
+        if runtime is not None and runtime.session_id and runtime.session_id != session_antes:
+            await tmux_driver.send_message(agent["tmux_session"], f"/rename {agent_name}")
             return
     log.warning(
-        "clear-rename: sessão nova não apareceu para %s em %.0fs", slug, _CLEAR_RENAME_TIMEOUT_S
+        "clear-rename: sessão nova não apareceu para %s em %.0fs",
+        agent["slug"], _CLEAR_RENAME_TIMEOUT_S,
     )
 
 
@@ -3429,7 +3386,8 @@ async def send_agent_input(
         if payload.origin == "text"
         else None
     )
-    session_antes = await db.latest_jsonl_session_id(slug) if nome_apos_clear else None
+    runtime = await claude_runtime.runtime_for_agent(agent) if nome_apos_clear else None
+    session_antes = runtime.session_id if runtime is not None else None
     result = await _send_tmux_result_or_409(
         agent["tmux_session"],
         delivered_text,
@@ -3451,7 +3409,7 @@ async def send_agent_input(
         )
     if nome_apos_clear:
         asyncio.create_task(
-            _rename_apos_clear(db, slug, agent["tmux_session"], nome_apos_clear, session_antes)
+            _rename_apos_clear(agent, nome_apos_clear, session_antes)
         )
 
     return InputResponse(
@@ -4792,7 +4750,9 @@ async def post_agent_interromper(slug: str, request: Request) -> dict[str, Any]:
         await db.clear_agent_lifecycle(slug)
         # Nesse caso o CC não grava fim de turno no JSONL, e o stream seguiria "em voo"
         # até outro turno acabar. A marca é a mesma que ele grava numa interrupção comum.
-        sessao = await db.latest_jsonl_session_id(slug)
+        from routers.conversas import _atual_da_linha
+
+        sessao = await _atual_da_linha(request.app, agent)
         if sessao:
             await db.insert_task_event(
                 "jsonl:user",
@@ -4820,8 +4780,8 @@ async def post_agent_relaunch(
     Esta operação mata o processo atual do pane. Por ser destrutiva, o payload
     exige o campo booleano obrigatório ``confirm`` e só aceita ``true``.
 
-    O ID da conversa vem do último JSONL principal persistido; sem ele o
-    endpoint falha em vez de iniciar uma conversa nova e perder silenciosamente
+    O ID da conversa vem do Claude no pane, com reserva do banco sem Claude;
+    sem ID o endpoint falha em vez de iniciar uma conversa nova e perder silenciosamente
     o contexto. O boot limpo saiu com o Restart em 10/08 — quem precisa recomeçar
     do zero usa ``/clear`` dentro do agente.
     """
@@ -4840,10 +4800,9 @@ async def post_agent_relaunch(
     if not _relanca_com_resume(agent):
         raise HTTPException(status_code=409, detail="relaunch_requer_backend_anthropic_nativo")
 
-    db: GrupoBorgesDB = request.app.state.db
-    session_id = await db.latest_jsonl_session_id(slug)
-    if tmux_driver.local_launcher_enabled():
-        session_id = await _sessao_do_chat(request.app, agent, session_id)
+    from routers.conversas import _atual_da_linha
+
+    session_id = await _atual_da_linha(request.app, agent)
     if session_id is None:
         raise HTTPException(status_code=409, detail="resume_session_not_found")
 

@@ -18,7 +18,7 @@ from pydantic import BaseModel, Field
 from config import get_settings
 
 from db.store import GrupoBorgesDB, RUN_STALE_THRESHOLD_SECONDS
-from services import tmux_driver
+from services import claude_runtime, tmux_driver
 from services.pergunta_motor import detecta_pergunta_motor
 from services.voo_unico import VooUnico
 
@@ -221,14 +221,12 @@ async def _hydrate_cc_context_pct(db: GrupoBorgesDB, agents: list[dict]) -> None
     """
     async def hydrate(agent: dict) -> None:
         if get_settings().local_claude_telemetry:
-            from services.claude_runtime import read_runtime, read_status
-
-            runtime = await read_runtime(agent["tmux_session"], agent["workspace_path"])
-            if runtime is None:
+            runtime = await claude_runtime.runtime_for_agent(agent)
+            if runtime is None or runtime.session_id is None:
                 agent["context_pct"] = None
                 agent["context_tokens"] = None
                 return
-            status = await asyncio.to_thread(read_status, runtime.session_id)
+            status = await asyncio.to_thread(claude_runtime.read_status, runtime.session_id)
             pct, tokens, measured = await asyncio.to_thread(_read_cc_context, runtime.session_id) if status else (None, None, None)
             agent["context_pct"] = pct
             agent["context_tokens"] = tokens
@@ -245,7 +243,11 @@ async def _hydrate_cc_context_pct(db: GrupoBorgesDB, agents: list[dict]) -> None
         # até 4.000 eventos por agente pra montar uma lista que este laço jogava
         # fora: era 90% da CPU do `/api/fleet`, que o cockpit chama a cada 5 s
         # (medido 27/09: ~210 ms → ~10 ms na frota inteira, mesma sessão nos 10).
-        session_id = await db.latest_jsonl_session_id(agent["slug"])
+        runtime = await claude_runtime.runtime_for_agent(agent)
+        session_id = (
+            runtime.session_id if runtime is not None
+            else await db.latest_jsonl_session_id(agent["slug"])
+        )
         if not session_id:
             return
         pct, tokens, medido_em = await asyncio.to_thread(_read_cc_context, session_id)

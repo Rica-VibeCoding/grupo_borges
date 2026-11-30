@@ -19,6 +19,7 @@ from typing import Any
 from fastapi import APIRouter, HTTPException, Request
 
 from orchestrator.checkpoint_parser import checkpoint_hash, parse_checkpoint
+from services import claude_runtime
 
 from util import parse_dict_or_none, redact_payload
 
@@ -35,8 +36,8 @@ CRITICAL_EVENTS = {
 }
 
 
-def _slug_from_cwd(cwd: str | None, agents_config: list[dict]) -> str | None:
-    if not cwd:
+def _agent_from_cwd(cwd: str | None, agents_config: list[dict]) -> dict | None:
+    if not isinstance(cwd, str) or not cwd:
         return None
     # Hook payload `cwd` em sessões Windows vem com '\\' literal. Normalizamos
     # ambos os lados pra '/' antes do prefix-match.
@@ -44,7 +45,7 @@ def _slug_from_cwd(cwd: str | None, agents_config: list[dict]) -> str | None:
     for a in agents_config:
         wp = a["workspace_path"].replace("\\", "/").rstrip("/")
         if cwd_norm == wp or cwd_norm.startswith(wp + "/"):
-            return a["slug"]
+            return a
     return None
 
 
@@ -124,7 +125,8 @@ async def receive_hook(event_kind: str, request: Request) -> dict[str, Any]:
         )
 
     cwd = payload.get("cwd")
-    slug = _slug_from_cwd(cwd, agents_config)
+    agent = _agent_from_cwd(cwd, agents_config)
+    slug = agent["slug"] if agent is not None else None
     canonical_event_kind = _canonical_event_kind(event_kind, payload)
 
     # Mascara secrets e trunca strings > 8KB antes de gravar (util.redact_payload).
@@ -139,7 +141,8 @@ async def receive_hook(event_kind: str, request: Request) -> dict[str, Any]:
         raw_jsonl=safe_raw,
     )
 
-    if slug is not None:
+    runtime = await claude_runtime.runtime_for_agent(agent) if agent is not None else None
+    if runtime is not None and runtime.session_id and runtime.session_id == payload["session_id"]:
         await db.upsert_agent_state(slug)
         lifecycle_status, lifecycle_detail = _hook_lifecycle(canonical_event_kind, safe_payload)
         await db.update_agent_lifecycle(

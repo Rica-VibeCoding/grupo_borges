@@ -12,10 +12,12 @@ from __future__ import annotations
 
 import asyncio
 import json
-from typing import AsyncGenerator
+from collections.abc import AsyncGenerator
 
 from fastapi import APIRouter, Request
 from sse_starlette import EventSourceResponse
+
+from services import claude_runtime
 
 router = APIRouter()
 
@@ -24,6 +26,11 @@ async def _event_generator(request: Request) -> AsyncGenerator[dict, None]:
     db = request.app.state.db
     settings = request.app.state.settings
     poll_seconds = settings.poll_interval_ms / 1000.0
+    config = getattr(request.app.state, "agents_config", None) or {}
+    agentes_cc = {
+        agent["slug"]: agent for agent in config.get("agents", [])
+        if (agent.get("cli_default") or "claude_code") == "claude_code"
+    }
 
     # Honra Last-Event-ID do EventSource pra reconnect sem gap.
     last_id_header = request.headers.get("last-event-id")
@@ -42,13 +49,26 @@ async def _event_generator(request: Request) -> AsyncGenerator[dict, None]:
             break
 
         events = await db.list_events_after(last_id, limit=200)
+        sessoes: dict[str, str | None] = {}
         for ev in events:
+            last_id = ev["id"]
+            slug = ev["agent_slug"]
+            kind = ev["kind"]
+            if slug in agentes_cc and kind.startswith(("hook:", "jsonl:")):
+                # O card usa estes eventos para realçar a atividade. O cursor
+                # avança também sobre os eventos que ficaram só na auditoria.
+                if slug not in sessoes:
+                    runtime = await claude_runtime.runtime_for_agent(agentes_cc[slug])
+                    sessoes[slug] = runtime.session_id if runtime is not None else None
+                payload = ev["payload"]
+                campo = "session_id" if kind.startswith("hook:") else "sessionId"
+                if not sessoes[slug] or not isinstance(payload, dict) or payload.get(campo) != sessoes[slug]:
+                    continue
             yield {
                 "id": str(ev["id"]),
-                "event": ev["kind"],
+                "event": kind,
                 "data": json.dumps(ev, ensure_ascii=False, default=str),
             }
-            last_id = ev["id"]
 
         await asyncio.sleep(poll_seconds)
 

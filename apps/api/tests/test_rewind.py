@@ -12,7 +12,7 @@ from test_agent_input import DANIEL, _build_app
 from test_messages_stream import _insert_jsonl
 
 from routers import agents as agents_router
-from services import rewind, tmux_driver
+from services import claude_runtime, rewind, tmux_driver
 from services.session_reset import session_reset_events_since
 
 LISTA = """Rewind
@@ -399,7 +399,7 @@ def test_api_resolve_conversa_atual_pelo_jsonl(tmp_path, monkeypatch):
     pasta.mkdir()
     (pasta / f"{sid}.jsonl").write_text(json.dumps(_user("a", "Ponto da sessão")))
     app.state.settings = SimpleNamespace(claude_projects_dir=str(tmp_path))
-    monkeypatch.setattr(tmux_driver, "conversas_dos_processos", AsyncMock(return_value={}))
+    monkeypatch.setattr(claude_runtime, "read_runtime", AsyncMock(return_value=None))
     _insert_jsonl(app.state.db, session_id=sid, uuid="a", text="Ponto da sessão")
     with TestClient(app) as client:
         response = client.get("/api/agents/daniel/rewind/pontos")

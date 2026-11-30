@@ -23,7 +23,7 @@ from config import get_settings
 from db.store import GrupoBorgesDB
 from orchestrator.jsonl_watcher import _mapear_por_encoded, encoded_cwd
 from routers.agents import _esta_ocupado, _get_agent_or_404, _modelo_de_largada
-from services import briefing_retorno, conversas, desligamento_deliberado, tmux_driver
+from services import briefing_retorno, claude_runtime, conversas, desligamento_deliberado, tmux_driver
 from services import operacao_conversa as operacao
 
 logger = logging.getLogger(__name__)
@@ -77,42 +77,34 @@ async def _atuais_de_outras_linhas_vivas(app, slug: str) -> dict[str, str]:
         outras = [a for a in outras if a.get("tmux_session") in vivas]
     except Exception as exc:  # noqa: BLE001 — qualquer falha de observação
         logger.warning("conversas: inventário do tmux falhou (%s); todas contam como vivas", exc)
-    processos = await tmux_driver.conversas_dos_processos()
-    atuais = await asyncio.gather(*(_atual_da_linha(app, a, processos) for a in outras))
+    atuais = await asyncio.gather(*(_atual_da_linha(app, a) for a in outras))
     return {sid: a["slug"] for a, sid in zip(outras, atuais, strict=True) if sid}
 
 
-async def _atual_e_deixadas(
-    app, agent: dict, processos: dict[str, tuple[str, float]] | None = None
-) -> tuple[str | None, frozenset[str]]:
-    """A conversa atual da linha e as que ela deixou há pouco.
-
-    Atual: o banco, corrigido pelo `--resume` do Claude vivo e pela troca em
-    memória do cockpit. O `--resume` cobre o restart da API, que apaga a troca
-    antes de o banco alcançar a conversa retomada; aí a que o banco aponta é
-    deixada — escrita recente dela foi desta linha, não vira 🔒.
-    """
+async def _atual_e_deixadas(app, agent: dict) -> tuple[str | None, frozenset[str]]:
     slug = agent["slug"]
-    do_banco = await app.state.db.latest_jsonl_session_id(slug)
-    atual = do_banco
-    if _eh_cc(agent):
-        if processos is None:
-            processos = await tmux_driver.conversas_dos_processos()
-        resume = processos.get(agent.get("tmux_session"))
-        if resume is not None:
-            atual = await asyncio.to_thread(
-                conversas.atual_pelo_processo, _pasta_no_app(app, agent), do_banco, resume
-            )
+    db = app.state.db
+    atual, anterior = await asyncio.gather(
+        _atual_da_linha(app, agent), db.anterior_com_data(slug)
+    )
     deixadas = operacao.deixadas(slug)
-    if do_banco is not None and atual != do_banco:
-        deixadas |= {do_banco}
-    return operacao.corrigir_atual(slug, atual), deixadas
+    pasta = _pasta_no_app(app, agent)
+    if anterior is not None and pasta is not None:
+        sid, deixada_em = anterior
+        achada = conversas.localizar(pasta, sid)
+        # A última saída gravada pelo cockpit sobrevive ao restart da API.
+        # Se houve escrita depois da troca, volta a valer a regra de trava.
+        if achada is not None and achada[1].st_mtime_ns // 1_000_000 <= deixada_em:
+            deixadas |= {sid}
+    return atual, deixadas
 
 
-async def _atual_da_linha(
-    app, agent: dict, processos: dict[str, tuple[str, float]] | None = None
-) -> str | None:
-    return (await _atual_e_deixadas(app, agent, processos))[0]
+async def _atual_da_linha(app, agent: dict) -> str | None:
+    runtime = await claude_runtime.runtime_for_agent(agent)
+    if runtime is not None:
+        return runtime.session_id
+    slug = agent["slug"]
+    return operacao.corrigir_atual(slug, await app.state.db.latest_jsonl_session_id(slug))
 
 
 def _pasta_no_app(app, agent: dict) -> Path | None:
@@ -552,7 +544,19 @@ async def _conduzir_nova(
         pasta = _pasta_no_app(app, agent)
         if pasta is None:
             raise _Falha("a pasta de conversas deste agente não é só dele")
-        ja_havia = await asyncio.to_thread(conversas.ids_na_pasta, pasta)
+        runtime = await claude_runtime.runtime_for_agent(agent)
+        if runtime is None or runtime.session_id is None:
+            raise _Falha("a conversa do pane ainda não foi confirmada")
+        id_antes_do_clear = runtime.session_id
+        nova: str | None = None
+
+        async def nasceu() -> bool:
+            nonlocal nova
+            observada = await claude_runtime.runtime_for_agent(agent)
+            if observada is not None and observada.session_id != id_antes_do_clear:
+                nova = observada.session_id
+            return nova is not None
+
         if tmux_driver.local_launcher_enabled():
             resultado = await tmux_driver.new_local_conversation(tmux_session)
             if not resultado["confirmed"]:
@@ -562,15 +566,8 @@ async def _conduzir_nova(
             if entrega.safe_to_resend:
                 raise _Falha("a conversa nova abriu, mas o /rename não chegou")
 
-            async def nasceu_local() -> bool:
-                return bool(await asyncio.to_thread(conversas.ids_na_pasta, pasta) - ja_havia)
-
-            if not await operacao.esperar(nasceu_local, operacao.PRAZO_CONVERSA_NOVA_S):
-                raise _Falha("a conversa nova não gravou seu JSONL")
-            novas = await asyncio.to_thread(conversas.ids_na_pasta, pasta) - ja_havia
-            if len(novas) != 1:
-                raise _Falha("mais de uma conversa apareceu durante a troca")
-            nova = novas.pop()
+            if not await operacao.esperar(nasceu, operacao.PRAZO_CONVERSA_NOVA_S) or nova is None:
+                raise _Falha("a conversa nova não apareceu no pane")
             operacao.registrar_troca(slug, sessao_antes, nova)
             await _gravar_anterior(db, slug, sessao_antes)
             await _publicar_troca(app, agent, op, de=sessao_antes, entrou=nova, motivo="nova")
@@ -581,30 +578,17 @@ async def _conduzir_nova(
         # como se fosse pedido (F11). O título da que sai já mora na
         # `conversa_meta`, que vem antes do `custom-title` na ordem de queda.
         entrega = await tmux_driver.send_message(tmux_session, "/clear")
-        # Só a recusa prova que nada foi escrito. O incerto é o caso comum do
-        # `/clear`: o CC limpa a tela no Enter e leva junto a prova de entrega.
-        # Quem decide aí é o arquivo da conversa nova (F11: 502 com a troca feita).
+        # /clear pode redesenhar antes do recibo de entrega. A mudança do
+        # UUID no pane confirma a operação mesmo quando o envio é incerto.
         if entrega.safe_to_resend:
             motivo = entrega.message or entrega.outcome
             raise _Falha(f"o /clear não chegou ao agente ({motivo})")
 
-        # A conversa nova se prova pelo ARQUIVO, não pelo `latest_jsonl_session_id`
-        # que o `/input` usa: o watcher só ingere JSONL modificado, e o recém-criado
-        # pelo `/clear` pode só entrar no banco com a primeira mensagem (F2).
-        novas: set[str] = set()
-
-        async def nasceu() -> bool:
-            novas.update(await asyncio.to_thread(conversas.ids_na_pasta, pasta) - ja_havia)
-            return bool(novas)
-
-        if not await operacao.esperar(nasceu, operacao.PRAZO_CONVERSA_NOVA_S):
+        if not await operacao.esperar(nasceu, operacao.PRAZO_CONVERSA_NOVA_S) or nova is None:
             if not entrega.delivered:
                 motivo = entrega.message or entrega.outcome
                 raise _Falha(f"o /clear não chegou ao agente ({motivo})")
             raise _Falha("o /clear foi enviado, mas a conversa nova não apareceu")
-        if len(novas) != 1:
-            raise _Falha("mais de uma conversa apareceu durante a troca")
-        nova = novas.pop()
         operacao.registrar_troca(slug, sessao_antes, nova)
         await _gravar_anterior(db, slug, sessao_antes)
         # A conversa nova nasce sem nome e sem `agent-name` (F1/M2). Ela recebe o do agente, que é o que
@@ -667,16 +651,17 @@ async def post_nova(request: Request, slug: str, pedido: NovaPedido | None = Non
 
 
 async def _subir_e_esperar(
-    tmux_session: str, pasta: Path, resume_session_id: str | None, modelo: str | None = None
+    agent: dict, resume_session_id: str | None, modelo: str | None = None
 ) -> str | None:
     """Sobe a linha e espera ela ficar pronta. `None` = pronta; senão, o motivo.
 
-    Pronta = caixa de input vazia e, no `--resume`, o JSONL pedido como o mais
-    recente da pasta (o `--resume` mexe no mtime dele na subida). Diálogo de
+    Pronta = caixa de input vazia e, no `--resume`, ID pedido no registro
+    do Claude que recebe os comandos. Diálogo de
     retomada na tela leva Escape — o único atalho seguro nos dois diálogos, ver
     `tmux_driver._MARCAS_DE_DIALOGO_DE_RETOMADA`. Os Escapes ficam espaçados:
     dois seguidos numa caixa vazia abrem o menu de voltar no histórico do CC.
     """
+    tmux_session = agent["tmux_session"]
     try:
         await tmux_driver.boot_agent(tmux_session, resume_session_id, modelo)
     except tmux_driver.TmuxSessionBusyError:
@@ -703,7 +688,8 @@ async def _subir_e_esperar(
             return False
         if resume_session_id is None:
             return True
-        return await asyncio.to_thread(conversas.mais_recente, pasta) == resume_session_id
+        runtime = await claude_runtime.runtime_for_agent(agent)
+        return runtime is not None and runtime.session_id == resume_session_id
 
     if await operacao.esperar(pronta, operacao.PRAZO_LARGADA_S):
         return None
@@ -759,7 +745,7 @@ async def _conduzir_retomar(
             atividade_ms = achada[1].st_mtime_ns // 1_000_000 if achada else None
             operacao.tirar_briefing(slug, alvo)  # sobra de uma largada antiga
             await db.marcar_retomada(slug, alvo, int(time.time() * 1000), atividade_ms)
-            motivo = await _subir_e_esperar(tmux_session, pasta, alvo, _modelo_de_largada(agent))
+            motivo = await _subir_e_esperar(agent, alvo, _modelo_de_largada(agent))
             if motivo is None:
                 operacao.registrar_troca(slug, sessao_antes, alvo)
                 if sessao_antes != alvo:
@@ -771,7 +757,7 @@ async def _conduzir_retomar(
                 return
             logger.warning("conversas: retomar %s em %s falhou: %s", alvo, slug, motivo)
             raise _Falha(f"não consegui retomar a conversa: {motivo}; "
-                         + await _voltar_para_a_anterior(tmux_session, pasta, sessao_antes))
+                         + await _voltar_para_a_anterior(agent, pasta, sessao_antes))
         finally:
             await asyncio.to_thread(desligamento_deliberado.desmarcar, tmux_session)
     except _Falha as exc:
@@ -848,7 +834,7 @@ async def _publicar_troca(
 
 
 async def _voltar_para_a_anterior(
-    tmux_session: str, pasta: Path, sessao_antes: str | None
+    agent: dict, pasta: Path, sessao_antes: str | None
 ) -> str:
     """Religa com `--continue` e diz em uma frase como a linha ficou.
 
@@ -862,10 +848,10 @@ async def _voltar_para_a_anterior(
             await asyncio.to_thread(os.utime, achada[0])
         except OSError as exc:
             logger.warning("conversas: não toquei o JSONL de %s (%s)", sessao_antes, exc)
-    motivo = await _subir_e_esperar(tmux_session, pasta, None)
+    motivo = await _subir_e_esperar(agent, None)
     if motivo is None:
         return "a linha voltou na conversa anterior"
-    logger.error("conversas: a volta com --continue em %s também falhou: %s", tmux_session, motivo)
+    logger.error("conversas: a volta com --continue em %s também falhou: %s", agent["tmux_session"], motivo)
     return f"e a linha também não voltou ({motivo}) — ligue o agente pelo botão Ligar"
 
 
@@ -1064,12 +1050,12 @@ async def voltar_por_copia(app, agent: dict, caminho: Path, ponto_id: str, corte
                 )
             except rewind.RewindError:
                 logger.warning("rewind: cópia de %s em %s falhou", sessao_antes, slug)
-                await _voltar_para_a_anterior(tmux_session, pasta, sessao_antes)
+                await _voltar_para_a_anterior(agent, pasta, sessao_antes)
                 raise
-            motivo = await _subir_e_esperar(tmux_session, pasta, nova)
+            motivo = await _subir_e_esperar(agent, nova)
             if motivo is not None:
                 logger.warning("rewind: subir %s em %s falhou: %s", nova, slug, motivo)
-                await _voltar_para_a_anterior(tmux_session, pasta, sessao_antes)
+                await _voltar_para_a_anterior(agent, pasta, sessao_antes)
                 raise rewind.RewindError("religar_falhou")
             operacao.registrar_troca(slug, sessao_antes, nova)
             await _gravar_anterior(db, slug, sessao_antes)

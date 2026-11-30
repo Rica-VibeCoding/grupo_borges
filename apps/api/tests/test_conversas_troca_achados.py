@@ -62,6 +62,7 @@ async def test_rename_falha_mas_troca_real_chega_ao_stream(palco, monkeypatch, l
     enviar = palco.agente.send_message
 
     async def abrir(_):
+        palco.agente.conversa_no_pane(ID_NOVA)
         (palco.bancada.pasta / f"{ID_NOVA}.jsonl").write_text("")
         return {"confirmed": True}
 
@@ -93,7 +94,7 @@ async def test_rename_falha_mas_troca_real_chega_ao_stream(palco, monkeypatch, l
     assert "/rename" in r.json()["detalhe"]
 
 
-async def test_nova_ambigua_termina_em_erro_sem_marcar_conversa_velha_como_nova(palco, monkeypatch):
+async def test_nova_com_escrita_paralela_confirma_a_conversa_do_pane(palco, monkeypatch):
     enviar = palco.agente.send_message
 
     async def clear_duplo(sessao, texto):
@@ -104,11 +105,10 @@ async def test_nova_ambigua_termina_em_erro_sem_marcar_conversa_velha_como_nova(
 
     monkeypatch.setattr(tmux_driver, "send_message", clear_duplo)
     r = await palco.cliente.post("/api/agents/pavan/conversas/nova", json={})
-    assert r.status_code == 502, "duas conversas novas não provam qual entrou"
-    assert r.json()["fase"] == "erro"
-    assert "mais de uma conversa" in r.json()["detalhe"]
-    assert operacao.trocas_desde("pavan", 0)[0] == []
-    assert await palco.bancada.db.anterior_do_agente("pavan") is None
+    assert r.status_code == 200, r.text
+    troca, = operacao.trocas_desde("pavan", 0)[0]
+    assert troca["session_id"] == ID_NOVA
+    assert await palco.bancada.db.anterior_do_agente("pavan") == ID_CUSTOM
 
 
 @pytest.mark.parametrize("acao", ["nova", f"{ID_PROMPT}/retomar"])

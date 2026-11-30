@@ -6,7 +6,7 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 from fastapi import FastAPI
@@ -18,6 +18,7 @@ from db.store import MESSAGE_ORIGIN_MATCH_WINDOW_MS, GrupoBorgesDB
 from orchestrator.jsonl_watcher import JsonlWatcher, encoded_cwd
 from routers import agents as agents_router
 from routers.stream import _event_generator
+from services.claude_runtime import ClaudeRuntime
 
 
 TARA = {
@@ -67,7 +68,7 @@ async def test_voice_tmux_persists_explicit_meta_for_canonical_event(tmp_path: P
     assert accepted.status_code == 200, accepted.text
 
     projects = tmp_path / "projects"
-    jsonl_path = projects / encoded_cwd(tmux_agent["workspace_path"]) / "session.jsonl"
+    jsonl_path = projects / encoded_cwd(tmux_agent["workspace_path"]) / "session-1.jsonl"
     jsonl_path.parent.mkdir(parents=True)
     jsonl_path.write_text(
         json.dumps(
@@ -87,7 +88,8 @@ async def test_voice_tmux_persists_explicit_meta_for_canonical_event(tmp_path: P
         agents=[tmux_agent],
         db=db,
     )
-    await watcher._process_jsonl(jsonl_path)
+    with patch("services.claude_runtime.read_runtime", AsyncMock(return_value=ClaudeRuntime("session-1", None))):
+        await watcher._process_jsonl(jsonl_path)
 
     events = await db.list_events_after(0)
     canonical = agents_router._canonical_jsonl_message_event(events[-1])
@@ -186,7 +188,7 @@ async def test_delivery_confirmation_matches_concatenated_text_and_replays_once(
     for _ in range(2):
         watcher = JsonlWatcher(claude_projects_dir=str(tmp_path), agents=[TARA], db=db,
                                backfill_current=backfill)
-        await watcher._processar_linha("tara", line)
+        await watcher._processar_linha("tara", line, sessao_ativa="sessao")
 
     events = [event for event in await db.list_events_after(0) if event["kind"] == "entrega.confirmada"]
     assert len(events) == 2

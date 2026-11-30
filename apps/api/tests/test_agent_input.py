@@ -20,7 +20,7 @@ from fastapi.testclient import TestClient
 
 from db.store import GrupoBorgesDB
 from routers import agents as agents_router
-from services import tmux_driver
+from services import claude_runtime, tmux_driver
 
 _RECUSADO = tmux_driver.DeliveryResult(outcome="refused", reason="sessao_ausente")
 _INCERTO = tmux_driver.DeliveryResult(
@@ -415,7 +415,7 @@ def test_input_clear_arma_rename_apos_clear_em_background(tmp_path: Path) -> Non
 
     assert response.status_code == 200
     send_message.assert_called_once_with("daniel", "/clear")
-    rename_apos_clear.assert_called_once_with(app.state.db, "daniel", "daniel", "Daniel Singh", None)
+    rename_apos_clear.assert_called_once_with(ANY, "Daniel Singh", None)
 
 
 def test_input_clear_com_titulo_renomeia_a_nova_com_o_nome_do_agente(tmp_path: Path) -> None:
@@ -436,11 +436,7 @@ def test_input_clear_com_titulo_renomeia_a_nova_com_o_nome_do_agente(tmp_path: P
     assert response.status_code == 200
     send_message.assert_called_once_with("daniel", "/clear revisão do deploy")
     rename_apos_clear.assert_called_once_with(
-        app.state.db,
-        "daniel",
-        "daniel",
-        "Daniel Singh",
-        None,
+        ANY, "Daniel Singh", None,
     )
 
 
@@ -584,14 +580,16 @@ def test_rename_apos_clear_manda_rename_quando_sessao_nova_aparece(monkeypatch) 
     """Espera o `sessionId` mudar e só então manda `/rename <nome do agente>`."""
     monkeypatch.setattr(agents_router, "_CLEAR_RENAME_POLL_S", 0.01)
     monkeypatch.setattr(agents_router, "_CLEAR_RENAME_TIMEOUT_S", 1.0)
-    db = SimpleNamespace(
-        latest_jsonl_session_id=AsyncMock(side_effect=["antigo", "antigo", "novo-id"])
+    ids = ["antigo", "antigo", "novo-id"]
+    monkeypatch.setattr(
+        claude_runtime, "read_runtime",
+        AsyncMock(side_effect=[claude_runtime.ClaudeRuntime(sid, None) for sid in ids]),
     )
     with patch(
         "routers.agents.tmux_driver.send_message", new=AsyncMock(return_value=tmux_driver.DELIVERED)
     ) as send_message:
         asyncio.run(
-            agents_router._rename_apos_clear(db, "daniel", "daniel", "Daniel Singh", "antigo")
+            agents_router._rename_apos_clear(DANIEL, "Daniel Singh", "antigo")
         )
 
     send_message.assert_called_once_with("daniel", "/rename Daniel Singh")
@@ -601,10 +599,13 @@ def test_rename_apos_clear_desiste_apos_timeout_sem_sessao_nova(monkeypatch) -> 
     """Sessão nunca troca de id (pane travado, `/clear` não pegou) → desiste sem mandar nada."""
     monkeypatch.setattr(agents_router, "_CLEAR_RENAME_POLL_S", 0.01)
     monkeypatch.setattr(agents_router, "_CLEAR_RENAME_TIMEOUT_S", 0.05)
-    db = SimpleNamespace(latest_jsonl_session_id=AsyncMock(return_value="antigo"))
+    monkeypatch.setattr(
+        claude_runtime, "read_runtime",
+        AsyncMock(return_value=claude_runtime.ClaudeRuntime("antigo", None)),
+    )
     with patch("routers.agents.tmux_driver.send_message", new=AsyncMock()) as send_message:
         asyncio.run(
-            agents_router._rename_apos_clear(db, "daniel", "daniel", "Daniel Singh", "antigo")
+            agents_router._rename_apos_clear(DANIEL, "Daniel Singh", "antigo")
         )
 
     send_message.assert_not_called()

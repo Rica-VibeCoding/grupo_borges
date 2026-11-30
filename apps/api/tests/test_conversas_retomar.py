@@ -23,6 +23,7 @@ from test_conversas_lista import (  # noqa: F401 — `bancada` é fixture
 from test_conversas_nova import palco  # noqa: F401 — fixture
 
 from routers import conversas as conversas_router
+from services import claude_runtime
 from services import conversas as conversas_service
 from services import operacao_conversa as operacao
 from services import tmux_driver
@@ -73,17 +74,17 @@ class LinhaFalsa:
         self.boots.append(resume_session_id)
         self.modelos.append(model)
         if resume_session_id is None:
-            self.recente_no_continue.append(conversas_service.mais_recente(self.pasta))
+            recente = max(self.pasta.glob("*.jsonl"), key=lambda p: p.stat().st_mtime_ns)
+            self.recente_no_continue.append(recente.stem)
             if self.falha_continue:
                 raise self.falha_continue
-            self.conversa = conversas_service.mais_recente(self.pasta)
+            self.conversa = recente.stem
         else:
             if self.falha_resume:
                 raise self.falha_resume
             self._tocar(resume_session_id)
             self.conversa = resume_session_id
-            # O argv do Claude guarda o `--resume`; a largada é agora.
-            self.palco.bancada.processos["pavan"] = (resume_session_id, time.time())
+        self.palco.agente.conversa_no_pane(self.conversa)
         self.palco.bancada.vivas.add("pavan")
         return {"attempted": True, "confirmed": True}
 
@@ -160,7 +161,7 @@ async def test_retomar_estaciona_derruba_e_sobe_com_resume(linha) -> None:
 
 async def test_retomar_com_atual_corrigida_ao_estacionar_nao_espera_o_prazo(linha) -> None:
     palco = linha.palco
-    palco.bancada.atuais["pavan"] = ID_NOME
+    palco.agente.conversa_no_pane(ID_NOME)
     palco.agente.conversa_ao_estacionar = ID_CUSTOM
 
     r = await _retomar(linha, ID_PROMPT)
@@ -217,7 +218,7 @@ async def _itens(linha) -> dict[str, dict]:
     return {c["id"]: c for c in corpo["conversas"]}
 
 
-async def test_restart_da_api_apos_retomar_a_atual_vem_do_resume(linha) -> None:
+async def test_restart_da_api_apos_retomar_a_atual_vem_do_registro(linha) -> None:
     """O caso da VPS em 01/10: A → B, restart, banco ainda em A, sem mensagem em B."""
     bancada = linha.palco.bancada
     assert (await _retomar(linha, ID_PROMPT)).status_code == 200
@@ -234,70 +235,26 @@ async def test_restart_da_api_apos_retomar_a_atual_vem_do_resume(linha) -> None:
     assert linha.falsa.boots == [ID_PROMPT, ID_CUSTOM]
 
 
-async def test_resume_velho_perde_para_conversa_escrita_depois_da_largada(linha) -> None:
-    """Trocou por dentro (`/clear`, `/resume`): o argv ficou, a conversa não."""
+async def test_troca_no_pane_vence_banco_e_argv_da_largada(linha) -> None:
     bancada = linha.palco.bancada
-    _envelhecer(bancada, ID_PROMPT, 600)
-    _envelhecer(bancada, ID_CUSTOM, 10)
-    bancada.processos["pavan"] = (ID_PROMPT, time.time() - 300)
+    bancada.atuais["pavan"] = ID_PROMPT
+    bancada.processos["pavan"] = claude_runtime.ClaudeRuntime(ID_CUSTOM, "idle")
     itens = await _itens(linha)
     assert itens[ID_CUSTOM]["atual"] is True
     assert itens[ID_PROMPT]["atual"] is False
     assert (await _retomar(linha, ID_CUSTOM)).status_code == 409
 
 
-async def test_resume_de_conversa_que_nao_mora_na_pasta_nao_vale(linha) -> None:
-    linha.palco.bancada.processos["pavan"] = (ID_DE_FORA, time.time())
-    assert (await _itens(linha))[ID_CUSTOM]["atual"] is True
+async def test_registro_ilegivel_nunca_escolhe_o_jsonl_da_pasta(linha) -> None:
+    linha.palco.bancada.processos["pavan"] = claude_runtime.ClaudeRuntime(None, None)
+    assert not any(item["atual"] for item in (await _itens(linha)).values())
 
 
-async def test_resume_de_outra_linha_viva_trava_a_conversa(linha) -> None:
+async def test_conversa_confirmada_de_outra_linha_viva_trava(linha) -> None:
     bancada = linha.palco.bancada
     _envelhecer(bancada, ID_PROMPT, 600)
-    bancada.processos["daniel"] = (ID_PROMPT, time.time() - 300)
-    # A pasta do Daniel não é a do Pavan: o `--resume` dele não vale lá.
-    assert (await _itens(linha))[ID_PROMPT]["bloqueada"] is False
-
-
-def test_atual_pelo_processo(tmp_path) -> None:
-    for sid in (ID_CUSTOM, ID_PROMPT):
-        (tmp_path / f"{sid}.jsonl").write_text("{}\n")
-    _envelhecer(SimpleNamespace(pasta=tmp_path), ID_CUSTOM, 100)
-    agora = time.time()
-    f = conversas_service.atual_pelo_processo
-    assert f(tmp_path, ID_CUSTOM, None) == ID_CUSTOM
-    assert f(None, ID_CUSTOM, (ID_PROMPT, agora)) == ID_CUSTOM
-    assert f(tmp_path, ID_CUSTOM, (ID_PROMPT, agora - 50)) == ID_PROMPT
-    assert f(tmp_path, ID_CUSTOM, (ID_PROMPT, agora - 200)) == ID_CUSTOM
-    assert f(tmp_path, None, (ID_PROMPT, agora)) == ID_PROMPT
-    # A do banco sumiu da pasta (lixeira): fica o `--resume`.
-    assert f(tmp_path, ID_NOME, (ID_PROMPT, agora)) == ID_PROMPT
-
-
-def test_resume_do_pane_le_argv_e_largada_do_proc() -> None:
-    import subprocess
-    import sys
-
-    def processo(*args: str) -> subprocess.Popen:
-        return subprocess.Popen(
-            [sys.executable, "-c", "import time; time.sleep(30)", *args],
-        )
-
-    bons = processo("claude", "--model", "opus", "--resume", ID_PROMPT)
-    sem_resume = processo("claude", "--continue")
-    lixo = processo("claude", "--resume", "../x")
-    outro = processo("vim", "--resume", ID_PROMPT)
-    try:
-        time.sleep(0.2)
-        achado = tmux_driver._resume_do_pane(bons.pid)
-        assert achado is not None and achado[0] == ID_PROMPT
-        assert abs(achado[1] - time.time()) < 5
-        for p in (sem_resume, lixo, outro):
-            assert tmux_driver._resume_do_pane(p.pid) is None
-    finally:
-        for p in (bons, sem_resume, lixo, outro):
-            p.kill()
-            p.wait()
+    bancada.processos["daniel"] = claude_runtime.ClaudeRuntime(ID_PROMPT, "idle")
+    assert (await _itens(linha))[ID_PROMPT]["bloqueada_por"] == "daniel"
 
 
 # ---------- validação ----------
@@ -385,7 +342,15 @@ async def test_boot_e_volta_que_falham_dizem_que_a_linha_ficou_no_chao(linha) ->
 
 
 async def test_linha_que_sobe_em_outra_conversa_e_erro(linha, monkeypatch) -> None:
-    monkeypatch.setattr(conversas_service, "mais_recente", lambda _p: ID_NOME)
+    boot = linha.falsa.boot_agent
+
+    async def boot_em_outra(sessao, resume_session_id, modelo):
+        resultado = await boot(sessao, resume_session_id, modelo)
+        if resume_session_id is not None:
+            linha.agente.conversa_no_pane(ID_NOME)
+        return resultado
+
+    monkeypatch.setattr(tmux_driver, "boot_agent", boot_em_outra)
     r = await _retomar(linha, ID_PROMPT)
     assert r.status_code == 502
     assert "não na conversa pedida" in r.json()["detalhe"]

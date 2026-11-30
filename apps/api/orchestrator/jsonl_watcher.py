@@ -37,6 +37,7 @@ from watchfiles import Change, awatch
 
 from orchestrator.checkpoint_parser import checkpoint_hash, parse_checkpoint
 from orchestrator.lifecycle_ruido import eh_interrupcao, eh_ruido_de_lifecycle
+from services import claude_runtime
 from util import parse_dict_or_none
 
 logger = logging.getLogger(__name__)
@@ -794,7 +795,7 @@ class JsonlWatcher:
         self._root = Path(claude_projects_dir)
         self._root_resolved = self._root.resolve() if self._root.exists() else self._root
         self._db = db
-        self._agents = agents
+        self._agents = {agent["slug"]: agent for agent in agents}
         self._backfill_current = backfill_current
         self._catchup_paths: set[Path] = set()
         self._slug_by_encoded: dict[str, str] = _mapear_por_encoded(agents)
@@ -854,15 +855,13 @@ class JsonlWatcher:
         """Importa só o UUID observado no processo vivo, sem executar lifecycle antigo."""
         if not self._backfill_current:
             return
-        from services.claude_runtime import read_runtime
-
-        for agent in self._agents:
+        for agent in self._agents.values():
             encoded = encoded_cwd(agent["workspace_path"])
             slug = agent["slug"]
             if self._slug_by_encoded.get(encoded) != slug:
                 continue
-            runtime = await read_runtime(agent["tmux_session"], agent["workspace_path"])
-            if runtime is None:
+            runtime = await claude_runtime.runtime_for_agent(agent)
+            if runtime is None or runtime.session_id is None:
                 logger.warning("Backfill: conversa atual não confirmada para %s", slug)
                 continue
             path = self._root / encoded / f"{runtime.session_id}.jsonl"
@@ -1004,17 +1003,22 @@ class JsonlWatcher:
         if not new_lines:
             return
 
-        # F4-3 A4 — detecta sessão CC nova (JSONL path diferente do último
-        # visto pro slug) e zera subagent state antes de processar a
-        # primeira rajada. Pré-popula no boot evita reset no primeiro tick.
-        previous_path = self._last_jsonl_by_slug.get(slug)
-        if previous_path is not None and previous_path != str(path):
-            reset_subagent_state_for_slug(slug)
-        self._last_jsonl_by_slug[slug] = str(path)
+        runtime = await claude_runtime.runtime_for_agent(self._agents[slug])
+        rel = path.resolve().relative_to(self._root_resolved)
+        arquivo_da_sessao = Path(rel.parts[1]).stem if len(rel.parts) > 1 else None
+        ativa = runtime is not None and runtime.session_id is not None and runtime.session_id == arquivo_da_sessao
+        if ativa:
+            # Subagentes escrevem abaixo da pasta do UUID da sessão principal.
+            # Só a troca dessa sessão zera o estado derivado da linha.
+            principal = str(self._root_resolved / rel.parts[0] / f"{arquivo_da_sessao}.jsonl")
+            previous_path = self._last_jsonl_by_slug.get(slug)
+            if previous_path is not None and previous_path != principal:
+                reset_subagent_state_for_slug(slug)
+            self._last_jsonl_by_slug[slug] = principal
 
         for line, offset_depois in new_lines:
             try:
-                await self._processar_linha(slug, line)
+                await self._processar_linha(slug, line, sessao_ativa=arquivo_da_sessao if ativa else None)
             except Exception:
                 if not self._desistir_da_linha(str(path), offset_depois):
                     raise  # o supervisor religa e reprocessa ESTA linha
@@ -1031,7 +1035,8 @@ class JsonlWatcher:
             self._last_progress_ms = _now_ms()
 
         self._falhas_por_linha.pop(str(path), None)
-        await self._db.upsert_agent_state(slug, jsonl_path=str(path))
+        if ativa and len(rel.parts) == 2:
+            await self._db.upsert_agent_state(slug, jsonl_path=str(path))
 
     def _desistir_da_linha(self, path: str, offset: int) -> bool:
         """Conta falhas seguidas na MESMA linha; zera quando o offset anda."""
@@ -1040,12 +1045,15 @@ class JsonlWatcher:
         self._falhas_por_linha[path] = (offset, tentativas)
         return tentativas >= _TENTATIVAS_POR_LINHA
 
-    async def _processar_linha(self, slug: str, line: str) -> None:
+    async def _processar_linha(self, slug: str, line: str, *, sessao_ativa: str | None) -> None:
         payload = parse_dict_or_none(line)
         event_type = str((payload or {}).get("type") or "unknown")
-        if not self._backfill_current:
+        da_sessao_ativa = bool(
+            sessao_ativa and payload and payload.get("sessionId", sessao_ativa) == sessao_ativa
+        )
+        if da_sessao_ativa and not self._backfill_current:
             update_subagent_state_from_jsonl(slug, payload, event_type)
-        if isinstance(payload, dict):
+        if da_sessao_ativa and isinstance(payload, dict):
             evidence = _delivery_evidence(payload)
             if evidence is not None:
                 text, via = evidence
@@ -1068,11 +1076,14 @@ class JsonlWatcher:
             )
             if inserted is None:
                 return
-            update_subagent_state_from_jsonl(slug, payload, event_type)
+            if da_sessao_ativa:
+                update_subagent_state_from_jsonl(slug, payload, event_type)
         else:
             await self._db.insert_task_event(
                 kind=f"jsonl:{event_type}", agent_slug=slug, payload=payload, raw_jsonl=line,
             )
+        if not da_sessao_ativa:
+            return
         lifecycle_status, lifecycle_detail = _jsonl_lifecycle(payload, event_type)
         if lifecycle_status is not None:
             await self._db.update_agent_lifecycle(
