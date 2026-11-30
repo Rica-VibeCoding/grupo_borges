@@ -415,7 +415,7 @@ def test_input_clear_arma_rename_apos_clear_em_background(tmp_path: Path) -> Non
 
     assert response.status_code == 200
     send_message.assert_called_once_with("daniel", "/clear")
-    rename_apos_clear.assert_called_once_with(ANY, "Daniel Singh", None)
+    rename_apos_clear.assert_called_once_with(app.state.db, ANY, "Daniel Singh", None, None)
 
 
 def test_input_clear_com_titulo_renomeia_a_nova_com_o_nome_do_agente(tmp_path: Path) -> None:
@@ -436,7 +436,7 @@ def test_input_clear_com_titulo_renomeia_a_nova_com_o_nome_do_agente(tmp_path: P
     assert response.status_code == 200
     send_message.assert_called_once_with("daniel", "/clear revisão do deploy")
     rename_apos_clear.assert_called_once_with(
-        ANY, "Daniel Singh", None,
+        app.state.db, ANY, "Daniel Singh", None, None,
     )
 
 
@@ -589,10 +589,27 @@ def test_rename_apos_clear_manda_rename_quando_sessao_nova_aparece(monkeypatch) 
         "routers.agents.tmux_driver.send_message", new=AsyncMock(return_value=tmux_driver.DELIVERED)
     ) as send_message:
         asyncio.run(
-            agents_router._rename_apos_clear(DANIEL, "Daniel Singh", "antigo")
+            agents_router._rename_apos_clear(None, DANIEL, "Daniel Singh", "antigo", "antigo")
         )
 
     send_message.assert_called_once_with("daniel", "/rename Daniel Singh")
+
+
+async def test_rename_apos_clear_usa_banco_quando_registro_ilegivel(monkeypatch) -> None:
+    monkeypatch.setattr(agents_router, "_CLEAR_RENAME_POLL_S", 0)
+    monkeypatch.setattr(agents_router, "_CLEAR_RENAME_TIMEOUT_S", 1)
+    monkeypatch.setattr(
+        claude_runtime, "read_runtime",
+        AsyncMock(return_value=claude_runtime.ClaudeRuntime(None, None)),
+    )
+    banco = AsyncMock(side_effect=["atrasado", "novo"])
+    db = SimpleNamespace(latest_jsonl_session_id=banco)
+
+    with patch.object(tmux_driver, "send_message", AsyncMock()) as send:
+        await agents_router._rename_apos_clear(db, DANIEL, "Daniel Singh", "antigo", "atrasado")
+
+    assert banco.await_count == 2
+    send.assert_awaited_once_with("daniel", "/rename Daniel Singh")
 
 
 def test_rename_apos_clear_desiste_apos_timeout_sem_sessao_nova(monkeypatch) -> None:
@@ -605,7 +622,7 @@ def test_rename_apos_clear_desiste_apos_timeout_sem_sessao_nova(monkeypatch) -> 
     )
     with patch("routers.agents.tmux_driver.send_message", new=AsyncMock()) as send_message:
         asyncio.run(
-            agents_router._rename_apos_clear(DANIEL, "Daniel Singh", "antigo")
+            agents_router._rename_apos_clear(None, DANIEL, "Daniel Singh", "antigo", "antigo")
         )
 
     send_message.assert_not_called()
@@ -741,7 +758,10 @@ def test_relaunch_allows_opencode_model_family_past_the_guard(tmp_path: Path) ->
     with patch(
         "routers.agents.tmux_driver.restart_claude_with_resume",
         new=AsyncMock(return_value={"confirmed": True, "attempted": True}),
-    ) as restart:
+    ) as restart, patch.object(
+        claude_runtime, "read_runtime",
+        new=AsyncMock(return_value=claude_runtime.ClaudeRuntime(None, None)),
+    ):
         with TestClient(app) as client:
             response = client.post("/api/agents/canarinho/relaunch", json={"confirm": True})
 

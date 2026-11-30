@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 
@@ -18,6 +18,7 @@ from fastapi import FastAPI
 from db.store import GrupoBorgesDB
 from orchestrator import jsonl_watcher
 from routers import agents as agents_router
+from services import claude_runtime
 from services.session_reset import publish_session_reset
 
 
@@ -573,7 +574,11 @@ async def test_messages_stream_corrupt_payload_does_not_break_stream(
     caplog.set_level("WARNING", logger="db.store")
     _insert_legacy_corrupt_event(db, kind="jsonl:user", payload="{not-json")
 
-    _, _, events = await _drive_stream(app, stop_after="replay-end")
+    with patch.object(
+        claude_runtime, "read_runtime",
+        AsyncMock(return_value=claude_runtime.ClaudeRuntime(None, None)),
+    ):
+        _, _, events = await _drive_stream(app, stop_after="replay-end")
 
     assert [name for name, _ in events] == ["replay-start", "replay-end"]
     assert events[0][1] == {"session_id": None, "total": 0}
@@ -621,15 +626,16 @@ async def test_messages_stream_tags_synthetic_wakeup_dynamic(
 
 
 @pytest.mark.asyncio
-async def test_messages_stream_default_session_is_latest(tmp_path: Path) -> None:
+async def test_messages_stream_default_session_is_latest_com_registro_ilegivel(tmp_path: Path) -> None:
     app, db = _build_app(tmp_path)
     _insert_jsonl(db, session_id="sess-a", uuid="uuid-a")
     _insert_jsonl(db, session_id="sess-b", uuid="uuid-b")
 
-    _, _, events = await _drive_stream(
-        app,
-        stop_after="replay-end",
-    )
+    with patch.object(
+        claude_runtime, "read_runtime",
+        AsyncMock(return_value=claude_runtime.ClaudeRuntime(None, None)),
+    ):
+        _, _, events = await _drive_stream(app, stop_after="replay-end")
 
     messages = [payload for name, payload in events if name == "message"]
     assert events[0][1]["session_id"] == "sess-b"

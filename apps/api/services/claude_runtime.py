@@ -5,9 +5,19 @@ import asyncio
 import json
 import os
 from pathlib import Path
-from typing import NamedTuple
+from threading import Lock
+from time import monotonic
+from typing import TYPE_CHECKING, NamedTuple
 
-from services import tmux_driver
+from services import operacao_conversa, tmux_driver
+
+if TYPE_CHECKING:
+    from db.store import GrupoBorgesDB
+
+
+_PANE_TTL_S = 1.5
+_pane_cache: dict[str, tuple[str, float, tuple[int, ...] | None]] = {}
+_pane_locks: dict[str, Lock] = {}
 
 
 class ClaudeRuntime(NamedTuple):
@@ -35,29 +45,10 @@ def _read_registration(pid: int, workspace: Path) -> ClaudeRuntime:
     return ClaudeRuntime(None, None)
 
 
-def _read_runtime(session: str, workspace: str) -> ClaudeRuntime | None:
-    server = tmux_driver._server_for(session)
-    result = server.cmd(
-        "display-message", "-p", "#{pane_pid} #{pane_dead} #{pane_current_command}",
-        target=f"={session}:",
-    )
-    if result.returncode != 0:
-        error = " ".join(result.stderr).lower()
-        if any(reason in error for reason in (
-            "can't find session", "no sessions", "no server running", "no such file or directory",
-        )):
-            return None
-        return ClaudeRuntime(None, None)
-
-    pane = result.stdout[0].split(maxsplit=2) if result.stdout else []
-    if not pane:
-        return None
-    pane_pid, dead, command = pane
-    if dead == "1":
-        return None
-    pane_pid = int(pane_pid)
+def _foreground_claudes(pane_pid: int) -> set[int]:
     foreground_pid = next(iter(tmux_driver._pane_owner_pids(pane_pid) - {pane_pid}), pane_pid)
     pending = [foreground_pid]
+    found: set[int] = set()
     while pending:
         pid = pending.pop()
         try:
@@ -65,10 +56,10 @@ def _read_runtime(session: str, workspace: str) -> ClaudeRuntime | None:
             names = {Path(os.fsdecode(arg)).name for arg in argv[:2] if arg}
             if names & {"claude", "claude.exe", "cli.js"}:
                 if b"-p" not in argv and b"--print" not in argv:
-                    return _read_registration(pid, Path(workspace).resolve())
+                    found.add(pid)
                 continue
             children = Path(f"/proc/{pid}/task/{pid}/children").read_text().split()
-        except (OSError, ValueError):
+        except (FileNotFoundError, ProcessLookupError):
             continue
         for child in map(int, children):
             try:
@@ -78,13 +69,54 @@ def _read_runtime(session: str, workspace: str) -> ClaudeRuntime | None:
                     pending.append(child)
             except ProcessLookupError:
                 continue
-    return ClaudeRuntime(None, None) if command in tmux_driver._CLAUDE_PANE_COMMANDS else None
+    return found
 
 
-async def read_runtime(session: str, workspace: str) -> ClaudeRuntime | None:
-    """None significa pane sem Claude. Registro ilegível deixa a sessão sem confirmação."""
+def _find_pane_claudes(session: str) -> tuple[int, ...] | None:
+    server = tmux_driver._server_for(session)
+    result = server.cmd(
+        "list-panes", "-s", "-F", "#{pane_pid} #{pane_dead}", target=f"={session}",
+    )
+    if result.returncode != 0:
+        error = " ".join(result.stderr).lower()
+        if any(reason in error for reason in (
+            "can't find session", "no sessions", "no server running", "no such file or directory",
+        )):
+            return ()
+        return None
+    found: set[int] = set()
+    for line in result.stdout:
+        pid, dead = line.split()
+        if dead == "0":
+            found.update(_foreground_claudes(int(pid)))
+    return tuple(found)
+
+
+def _cached_pane_claudes(slug: str, session: str) -> tuple[int, ...] | None:
+    # Compartilhado pelos consumidores do agente e por chamadas concorrentes.
+    with _pane_locks.setdefault(slug, Lock()):
+        cached = _pane_cache.get(slug)
+        if cached is not None and cached[0] == session and monotonic() < cached[1]:
+            return cached[2]
+        pids = _find_pane_claudes(session)
+        _pane_cache[slug] = (session, monotonic() + _PANE_TTL_S, pids)
+        return pids
+
+
+def _read_runtime(session: str, workspace: str, slug: str | None = None) -> ClaudeRuntime | None:
+    pids = _find_pane_claudes(session) if slug is None else _cached_pane_claudes(slug, session)
+    if pids == ():
+        return None
+    if pids is None or len(pids) != 1:
+        return ClaudeRuntime(None, None)
+    # /clear, /resume e Stop trocam o registro sem trocar o PID.
+    return _read_registration(pids[0], Path(workspace).resolve())
+
+
+async def read_runtime(session: str, workspace: str, *, slug: str | None = None) -> ClaudeRuntime | None:
+    """None indica ausência de Claude interativo. Uma observação inconclusiva não tem ID."""
     try:
-        return await asyncio.to_thread(_read_runtime, session, workspace)
+        return await asyncio.to_thread(_read_runtime, session, workspace, slug)
     except Exception:  # Falha de observação não vira contexto de outra conversa.
         return ClaudeRuntime(None, None)
 
@@ -92,7 +124,20 @@ async def read_runtime(session: str, workspace: str) -> ClaudeRuntime | None:
 async def runtime_for_agent(agent: dict) -> ClaudeRuntime | None:
     if not agent.get("tmux_session") or (agent.get("cli_default") or "claude_code") != "claude_code":
         return None
-    return await read_runtime(agent["tmux_session"], agent["workspace_path"])
+    return await read_runtime(
+        agent["tmux_session"], agent["workspace_path"], slug=agent.get("slug"),
+    )
+
+
+async def session_from_db(db: GrupoBorgesDB, slug: str) -> str | None:
+    return operacao_conversa.corrigir_atual(slug, await db.latest_jsonl_session_id(slug))
+
+
+async def current_session_id(db: GrupoBorgesDB, agent: dict) -> str | None:
+    runtime = await runtime_for_agent(agent)
+    if runtime is not None and runtime.session_id is not None:
+        return runtime.session_id
+    return await session_from_db(db, agent["slug"])
 
 
 def read_status(session_id: str) -> dict | None:

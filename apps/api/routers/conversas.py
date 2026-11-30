@@ -84,14 +84,20 @@ async def _atuais_de_outras_linhas_vivas(app, slug: str) -> dict[str, str]:
 async def _atual_e_deixadas(app, agent: dict) -> tuple[str | None, frozenset[str]]:
     slug = agent["slug"]
     db = app.state.db
-    atual, anterior = await asyncio.gather(
-        _atual_da_linha(app, agent), db.anterior_com_data(slug)
+    runtime, do_banco, anterior = await asyncio.gather(
+        claude_runtime.runtime_for_agent(agent),
+        db.latest_jsonl_session_id(slug),
+        db.anterior_com_data(slug),
     )
+    confirmada = runtime.session_id if runtime is not None else None
+    atual = confirmada or operacao.corrigir_atual(slug, do_banco)
     deixadas = operacao.deixadas(slug)
+    if confirmada is not None and do_banco is not None and confirmada != do_banco:
+        deixadas |= {do_banco}
     pasta = _pasta_no_app(app, agent)
     if anterior is not None and pasta is not None:
         sid, deixada_em = anterior
-        achada = conversas.localizar(pasta, sid)
+        achada = await asyncio.to_thread(conversas.localizar, pasta, sid)
         # A última saída gravada pelo cockpit sobrevive ao restart da API.
         # Se houve escrita depois da troca, volta a valer a regra de trava.
         if achada is not None and achada[1].st_mtime_ns // 1_000_000 <= deixada_em:
@@ -100,11 +106,7 @@ async def _atual_e_deixadas(app, agent: dict) -> tuple[str | None, frozenset[str
 
 
 async def _atual_da_linha(app, agent: dict) -> str | None:
-    runtime = await claude_runtime.runtime_for_agent(agent)
-    if runtime is not None:
-        return runtime.session_id
-    slug = agent["slug"]
-    return operacao.corrigir_atual(slug, await app.state.db.latest_jsonl_session_id(slug))
+    return await claude_runtime.current_session_id(app.state.db, agent)
 
 
 def _pasta_no_app(app, agent: dict) -> Path | None:
@@ -544,17 +546,24 @@ async def _conduzir_nova(
         pasta = _pasta_no_app(app, agent)
         if pasta is None:
             raise _Falha("a pasta de conversas deste agente não é só dele")
-        runtime = await claude_runtime.runtime_for_agent(agent)
-        if runtime is None or runtime.session_id is None:
-            raise _Falha("a conversa do pane ainda não foi confirmada")
-        id_antes_do_clear = runtime.session_id
+        id_antes_do_clear = await _atual_da_linha(app, agent) or sessao_antes
+        ja_havia = await asyncio.to_thread(conversas.ids_na_pasta, pasta)
         nova: str | None = None
 
         async def nasceu() -> bool:
             nonlocal nova
             observada = await claude_runtime.runtime_for_agent(agent)
-            if observada is not None and observada.session_id != id_antes_do_clear:
-                nova = observada.session_id
+            confirmada = observada.session_id if observada is not None else None
+            if confirmada is not None:
+                if confirmada != id_antes_do_clear and confirmada not in ja_havia:
+                    nova = confirmada
+                return nova is not None
+            # O primeiro JSONL pode existir antes de haver mensagens no banco.
+            novas = await asyncio.to_thread(conversas.ids_na_pasta, pasta) - ja_havia
+            if len(novas) > 1:
+                raise _Falha("mais de uma conversa apareceu durante a troca")
+            if novas:
+                nova = novas.pop()
             return nova is not None
 
         if tmux_driver.local_launcher_enabled():
@@ -651,12 +660,12 @@ async def post_nova(request: Request, slug: str, pedido: NovaPedido | None = Non
 
 
 async def _subir_e_esperar(
-    agent: dict, resume_session_id: str | None, modelo: str | None = None
+    agent: dict, pasta: Path, resume_session_id: str | None, modelo: str | None = None
 ) -> str | None:
     """Sobe a linha e espera ela ficar pronta. `None` = pronta; senão, o motivo.
 
     Pronta = caixa de input vazia e, no `--resume`, ID pedido no registro
-    do Claude que recebe os comandos. Diálogo de
+    do Claude ou no JSONL atualizado na largada. Diálogo de
     retomada na tela leva Escape — o único atalho seguro nos dois diálogos, ver
     `tmux_driver._MARCAS_DE_DIALOGO_DE_RETOMADA`. Os Escapes ficam espaçados:
     dois seguidos numa caixa vazia abrem o menu de voltar no histórico do CC.
@@ -689,7 +698,9 @@ async def _subir_e_esperar(
         if resume_session_id is None:
             return True
         runtime = await claude_runtime.runtime_for_agent(agent)
-        return runtime is not None and runtime.session_id == resume_session_id
+        if runtime is not None and runtime.session_id is not None:
+            return runtime.session_id == resume_session_id
+        return await asyncio.to_thread(conversas.mais_recente, pasta) == resume_session_id
 
     if await operacao.esperar(pronta, operacao.PRAZO_LARGADA_S):
         return None
@@ -745,7 +756,7 @@ async def _conduzir_retomar(
             atividade_ms = achada[1].st_mtime_ns // 1_000_000 if achada else None
             operacao.tirar_briefing(slug, alvo)  # sobra de uma largada antiga
             await db.marcar_retomada(slug, alvo, int(time.time() * 1000), atividade_ms)
-            motivo = await _subir_e_esperar(agent, alvo, _modelo_de_largada(agent))
+            motivo = await _subir_e_esperar(agent, pasta, alvo, _modelo_de_largada(agent))
             if motivo is None:
                 operacao.registrar_troca(slug, sessao_antes, alvo)
                 if sessao_antes != alvo:
@@ -848,7 +859,7 @@ async def _voltar_para_a_anterior(
             await asyncio.to_thread(os.utime, achada[0])
         except OSError as exc:
             logger.warning("conversas: não toquei o JSONL de %s (%s)", sessao_antes, exc)
-    motivo = await _subir_e_esperar(agent, None)
+    motivo = await _subir_e_esperar(agent, pasta, None)
     if motivo is None:
         return "a linha voltou na conversa anterior"
     logger.error("conversas: a volta com --continue em %s também falhou: %s", agent["tmux_session"], motivo)
@@ -1052,7 +1063,7 @@ async def voltar_por_copia(app, agent: dict, caminho: Path, ponto_id: str, corte
                 logger.warning("rewind: cópia de %s em %s falhou", sessao_antes, slug)
                 await _voltar_para_a_anterior(agent, pasta, sessao_antes)
                 raise
-            motivo = await _subir_e_esperar(agent, nova)
+            motivo = await _subir_e_esperar(agent, pasta, nova)
             if motivo is not None:
                 logger.warning("rewind: subir %s em %s falhou: %s", nova, slug, motivo)
                 await _voltar_para_a_anterior(agent, pasta, sessao_antes)

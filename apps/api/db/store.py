@@ -3744,7 +3744,7 @@ class GrupoBorgesDB:
                     # Hooks e JSONLs crus incluem sessões paralelas. Para Claude
                     # Code, o lifecycle dessas fontes só vem de agent_state.
                     and not (
-                        agent.get("cli_default") == "claude_code"
+                        (agent.get("cli_default") or "claude_code") == "claude_code"
                         and latest_lifecycle["event"].startswith(("hook:", "jsonl:"))
                     )
                 ):

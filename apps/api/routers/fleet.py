@@ -220,21 +220,20 @@ async def _hydrate_cc_context_pct(db: GrupoBorgesDB, agents: list[dict]) -> None
     grava `used_percentage: null` com `total_input_tokens: 0`.
     """
     async def hydrate(agent: dict) -> None:
+        runtime = await claude_runtime.runtime_for_agent(agent)
+        session_id = runtime.session_id if runtime is not None else None
         if get_settings().local_claude_telemetry:
-            runtime = await claude_runtime.runtime_for_agent(agent)
-            if runtime is None or runtime.session_id is None:
-                agent["context_pct"] = None
-                agent["context_tokens"] = None
-                return
-            status = await asyncio.to_thread(claude_runtime.read_status, runtime.session_id)
-            pct, tokens, measured = await asyncio.to_thread(_read_cc_context, runtime.session_id) if status else (None, None, None)
+            if runtime is not None and session_id is None:
+                session_id = await claude_runtime.session_from_db(db, agent["slug"])
+            status = await asyncio.to_thread(claude_runtime.read_status, session_id) if session_id else None
+            pct, tokens, measured = await asyncio.to_thread(_read_cc_context, session_id) if status else (None, None, None)
             agent["context_pct"] = pct
             agent["context_tokens"] = tokens
             agent["context_updated_at"] = measured
             model = status.get("model") if status else None
             if isinstance(model, dict) and isinstance(model.get("id"), str):
                 agent["state_model"] = model["id"]
-            if runtime.status is not None:
+            if runtime is not None and runtime.session_id is not None and runtime.status is not None:
                 lifecycle = "trabalhando" if runtime.status == "busy" else "ocioso"
                 agent["lifecycle_status"] = lifecycle
                 agent["status"] = lifecycle
@@ -243,11 +242,8 @@ async def _hydrate_cc_context_pct(db: GrupoBorgesDB, agents: list[dict]) -> None
         # até 4.000 eventos por agente pra montar uma lista que este laço jogava
         # fora: era 90% da CPU do `/api/fleet`, que o cockpit chama a cada 5 s
         # (medido 27/09: ~210 ms → ~10 ms na frota inteira, mesma sessão nos 10).
-        runtime = await claude_runtime.runtime_for_agent(agent)
-        session_id = (
-            runtime.session_id if runtime is not None
-            else await db.latest_jsonl_session_id(agent["slug"])
-        )
+        if session_id is None:
+            session_id = await claude_runtime.session_from_db(db, agent["slug"])
         if not session_id:
             return
         pct, tokens, medido_em = await asyncio.to_thread(_read_cc_context, session_id)

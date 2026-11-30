@@ -96,7 +96,7 @@ def bancada(tmp_path: Path, monkeypatch):
     processos: dict[str, claude_runtime.ClaudeRuntime] = {}
     monkeypatch.setattr(
         claude_runtime, "read_runtime",
-        AsyncMock(side_effect=lambda sessao, _: processos.get(sessao)),
+        AsyncMock(side_effect=lambda sessao, _, **kwargs: processos.get(sessao)),
     )
 
     app = FastAPI()
@@ -328,7 +328,6 @@ def test_cache_le_so_o_que_cresceu(bancada, monkeypatch) -> None:
 def test_conversa_paralela_com_escrita_mais_nova_fica_travada(bancada) -> None:
     _instalar(bancada.pasta, "titulo-custom.jsonl", ID_CUSTOM, idade_s=1)
     _instalar(bancada.pasta, "titulo-prompt.jsonl", ID_PROMPT, idade_s=60)
-    bancada.atuais["pavan"] = ID_CUSTOM
     bancada.processos["pavan"] = claude_runtime.ClaudeRuntime(ID_PROMPT, "idle")
 
     itens = _por_id(_get(bancada))

@@ -14,13 +14,14 @@ SubagentStop, Stop) — por enquanto só sinalizamos via flag no response.
 """
 from __future__ import annotations
 
+import asyncio
+from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request
 
 from orchestrator.checkpoint_parser import checkpoint_hash, parse_checkpoint
 from services import claude_runtime
-
 from util import parse_dict_or_none, redact_payload
 
 router = APIRouter()
@@ -142,7 +143,10 @@ async def receive_hook(event_kind: str, request: Request) -> dict[str, Any]:
     )
 
     runtime = await claude_runtime.runtime_for_agent(agent) if agent is not None else None
-    if runtime is not None and runtime.session_id and runtime.session_id == payload["session_id"]:
+    confirmada = runtime.session_id if runtime is not None else None
+    # O Stop pode chegar enquanto o Claude reescreve o registro. Nessa
+    # janela vale a associação pelo cwd, como nos demais hooks sem registro.
+    if slug is not None and (confirmada is None or confirmada == payload["session_id"]):
         await db.upsert_agent_state(slug)
         lifecycle_status, lifecycle_detail = _hook_lifecycle(canonical_event_kind, safe_payload)
         await db.update_agent_lifecycle(
@@ -173,9 +177,6 @@ async def receive_hook(event_kind: str, request: Request) -> dict[str, Any]:
 
 async def _try_detect_checkpoint_from_stop(db: Any, slug: str, payload: dict) -> None:
     """Lê as últimas linhas do transcript JSONL e detecta STATE: ao fim do turno."""
-    import asyncio
-    from pathlib import Path
-
     transcript_path = payload.get("transcript_path")
     if not transcript_path:
         return

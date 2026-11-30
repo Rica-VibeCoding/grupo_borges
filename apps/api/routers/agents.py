@@ -1325,13 +1325,19 @@ async def _load_cc_status(db: GrupoBorgesDB, slug: str) -> _CCStatus:
     """
     agent = await db.get_agent(slug)
     runtime = await claude_runtime.runtime_for_agent(agent) if agent is not None else None
-    if runtime is not None and runtime.session_id is not None:
-        path = Path("/tmp") / f"{_CC_STATUS_PREFIX}{runtime.session_id}.json"
-        payload = await asyncio.to_thread(claude_runtime.read_status, runtime.session_id)
-        return _CCStatus(runtime.session_id, path, payload)
-    if runtime is not None or get_settings().local_claude_telemetry:
+    confirmada = runtime.session_id if runtime is not None else None
+    local = get_settings().local_claude_telemetry
+    if runtime is None and local:
+        return _CCStatus(None, None, None)
+    atual = confirmada or await claude_runtime.session_from_db(db, slug)
+    if atual is not None and (confirmada is not None or local):
+        path = Path("/tmp") / f"{_CC_STATUS_PREFIX}{atual}.json"
+        return _CCStatus(atual, path, await asyncio.to_thread(claude_runtime.read_status, atual))
+    if local:
         return _CCStatus(None, None, None)
     session_ids = await db.recent_jsonl_session_ids(slug)
+    if atual is not None:
+        session_ids = [atual, *(sid for sid in session_ids if sid != atual)]
     if not session_ids:
         return _CCStatus(None, None, None)
     for session_id in session_ids:
@@ -3036,14 +3042,9 @@ async def stream_agent_messages(
     # chega como evento, e a resolução já a enxerga — no máximo repete o replay.
     last_troca_seq = operacao_conversa.seq_da_troca()
     runtime_inicial = await claude_runtime.runtime_for_agent(agent) if session_id is None else None
-    sessao_do_banco = (
-        await db.latest_jsonl_session_id(slug)
-        if session_id is None and runtime_inicial is None else None
-    )
-    resolved_session_id = session_id or (
-        runtime_inicial.session_id if runtime_inicial is not None
-        else operacao_conversa.corrigir_atual(slug, sessao_do_banco)
-    )
+    sessao_do_banco = await db.latest_jsonl_session_id(slug) if session_id is None else None
+    confirmada = runtime_inicial.session_id if runtime_inicial is not None else None
+    resolved_session_id = session_id or confirmada or operacao_conversa.corrigir_atual(slug, sessao_do_banco)
     marca = _MarcaDoCockpit()
 
     def _para_o_feed(event: dict[str, Any]) -> dict[str, Any] | None:
@@ -3074,7 +3075,7 @@ async def stream_agent_messages(
                     since_id=since_id,
                     limit=capped_limit,
                     newest_first=replay_newest_first,
-                ) if resolved_session_id is not None or runtime_inicial is None else []
+                )
             except sqlite3.OperationalError as e:
                 log.warning("Erro SQLite recuperável no replay de %s: %s", slug, e)
                 replay_events = []
@@ -3145,7 +3146,7 @@ async def stream_agent_messages(
                         session_id=resolved_session_id,
                         since_id=last_id,
                         limit=_MESSAGES_STREAM_LIMIT_MAX,
-                    ) if resolved_session_id is not None else []
+                    )
                 except sqlite3.OperationalError as e:
                     log.warning("Erro SQLite recuperável no live stream de %s: %s", slug, e)
                     yield _sse_json(
@@ -3205,22 +3206,24 @@ async def stream_agent_messages(
                     )
 
                 # /clear e /resume no terminal mudam o registro do Claude.
-                # O banco só serve quando não há processo. No fallback, só
-                # segue escrita nova para não desfazer uma troca do cockpit.
+                # Sem confirmação, só segue escrita nova no banco para não
+                # voltar à conversa anterior quando o registro falha.
                 if (
                     session_id is None
-                    and not live_events
+                    and (not live_events or resolved_session_id is None)
                     and now - last_session_scan >= _MESSAGES_STREAM_SESSION_SCAN_S
                     and not _operacao_em_curso(slug)
                 ):
                     last_session_scan = now
                     runtime = await claude_runtime.runtime_for_agent(agent)
                     nova = runtime.session_id if runtime is not None else None
-                    if runtime is None:
+                    if nova is None:
                         do_banco = await db.latest_jsonl_session_id(slug)
                         if do_banco != sessao_do_banco:
                             nova = operacao_conversa.corrigir_atual(slug, do_banco)
                         sessao_do_banco = do_banco
+                    elif nova != resolved_session_id:
+                        sessao_do_banco = await db.latest_jsonl_session_id(slug)
                     if nova is not None and nova != resolved_session_id:
                         resolved_session_id = nova
                         marca = _MarcaDoCockpit()
@@ -3311,15 +3314,21 @@ def _nome_apos_clear(texto: str, nome_do_agente: str) -> str | None:
     return nome_do_agente
 
 
-async def _rename_apos_clear(agent: dict, agent_name: str, session_antes: str | None) -> None:
-    """Reaplica `/rename` quando o pane confirma o novo ID do `/clear`."""
-    if session_antes is None:
-        return
+async def _rename_apos_clear(
+    db: GrupoBorgesDB, agent: dict, agent_name: str,
+    session_antes: str | None, banco_antes: str | None,
+) -> None:
+    """Reaplica `/rename` quando aparece um novo ID após o `/clear`."""
     deadline = time.monotonic() + _CLEAR_RENAME_TIMEOUT_S
     while time.monotonic() < deadline:
         await asyncio.sleep(_CLEAR_RENAME_POLL_S)
         runtime = await claude_runtime.runtime_for_agent(agent)
-        if runtime is not None and runtime.session_id and runtime.session_id != session_antes:
+        atual = runtime.session_id if runtime is not None else None
+        if atual is None:
+            do_banco = await db.latest_jsonl_session_id(agent["slug"])
+            if do_banco != banco_antes:
+                atual = operacao_conversa.corrigir_atual(agent["slug"], do_banco)
+        if atual is not None and atual != session_antes:
             await tmux_driver.send_message(agent["tmux_session"], f"/rename {agent_name}")
             return
     log.warning(
@@ -3383,11 +3392,13 @@ async def send_agent_input(
     })
     nome_apos_clear = (
         _nome_apos_clear(payload.text, agent["name"])
-        if payload.origin == "text"
+        if payload.origin == "text" and (agent.get("cli_default") or "claude_code") == "claude_code"
         else None
     )
     runtime = await claude_runtime.runtime_for_agent(agent) if nome_apos_clear else None
-    session_antes = runtime.session_id if runtime is not None else None
+    banco_antes = await db.latest_jsonl_session_id(slug) if nome_apos_clear else None
+    confirmada = runtime.session_id if runtime is not None else None
+    session_antes = confirmada or operacao_conversa.corrigir_atual(slug, banco_antes)
     result = await _send_tmux_result_or_409(
         agent["tmux_session"],
         delivered_text,
@@ -3409,7 +3420,7 @@ async def send_agent_input(
         )
     if nome_apos_clear:
         asyncio.create_task(
-            _rename_apos_clear(agent, nome_apos_clear, session_antes)
+            _rename_apos_clear(db, agent, nome_apos_clear, session_antes, banco_antes)
         )
 
     return InputResponse(
@@ -4780,7 +4791,7 @@ async def post_agent_relaunch(
     Esta operação mata o processo atual do pane. Por ser destrutiva, o payload
     exige o campo booleano obrigatório ``confirm`` e só aceita ``true``.
 
-    O ID da conversa vem do Claude no pane, com reserva do banco sem Claude;
+    O ID da conversa vem do Claude no pane, com reserva do banco quando não há confirmação;
     sem ID o endpoint falha em vez de iniciar uma conversa nova e perder silenciosamente
     o contexto. O boot limpo saiu com o Restart em 10/08 — quem precisa recomeçar
     do zero usa ``/clear`` dentro do agente.

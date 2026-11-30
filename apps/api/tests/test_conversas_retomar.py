@@ -245,9 +245,24 @@ async def test_troca_no_pane_vence_banco_e_argv_da_largada(linha) -> None:
     assert (await _retomar(linha, ID_CUSTOM)).status_code == 409
 
 
-async def test_registro_ilegivel_nunca_escolhe_o_jsonl_da_pasta(linha) -> None:
+async def test_conversas_registro_ilegivel_usa_banco_e_corrige_troca(linha) -> None:
     linha.palco.bancada.processos["pavan"] = claude_runtime.ClaudeRuntime(None, None)
-    assert not any(item["atual"] for item in (await _itens(linha)).values())
+    assert (await _itens(linha))[ID_CUSTOM]["atual"]
+    operacao.registrar_troca("pavan", ID_CUSTOM, ID_PROMPT)
+    assert (await _itens(linha))[ID_PROMPT]["atual"]
+
+
+async def test_conversas_clear_no_terminal_libera_a_anterior_para_retomar(linha) -> None:
+    bancada = linha.palco.bancada
+    _envelhecer(bancada, ID_CUSTOM, 1)
+    bancada.processos["pavan"] = claude_runtime.ClaudeRuntime(ID_PROMPT, "idle")
+
+    itens = await _itens(linha)
+    assert itens[ID_PROMPT]["atual"]
+    assert not itens[ID_CUSTOM]["atual"] and not itens[ID_CUSTOM]["bloqueada"]
+    resposta = await _retomar(linha, ID_CUSTOM)
+    assert resposta.status_code == 200, resposta.text
+    assert resposta.json()["fase"] == "pronta"
 
 
 async def test_conversa_confirmada_de_outra_linha_viva_trava(linha) -> None:

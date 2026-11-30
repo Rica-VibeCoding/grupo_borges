@@ -37,7 +37,7 @@ from watchfiles import Change, awatch
 
 from orchestrator.checkpoint_parser import checkpoint_hash, parse_checkpoint
 from orchestrator.lifecycle_ruido import eh_interrupcao, eh_ruido_de_lifecycle
-from services import claude_runtime
+from services import claude_runtime, tmux_driver
 from util import parse_dict_or_none
 
 logger = logging.getLogger(__name__)
@@ -852,7 +852,7 @@ class JsonlWatcher:
     # ---------- internals ----------
 
     async def backfill_current_conversations(self) -> None:
-        """Importa só o UUID observado no processo vivo, sem executar lifecycle antigo."""
+        """Importa a conversa atual, sem executar lifecycle antigo."""
         if not self._backfill_current:
             return
         for agent in self._agents.values():
@@ -860,11 +860,11 @@ class JsonlWatcher:
             slug = agent["slug"]
             if self._slug_by_encoded.get(encoded) != slug:
                 continue
-            runtime = await claude_runtime.runtime_for_agent(agent)
-            if runtime is None or runtime.session_id is None:
-                logger.warning("Backfill: conversa atual não confirmada para %s", slug)
+            session_id = await claude_runtime.current_session_id(self._db, agent)
+            if not isinstance(session_id, str) or not tmux_driver._SESSION_ID_PATTERN.fullmatch(session_id):
+                logger.warning("Backfill: conversa atual indisponível para %s", slug)
                 continue
-            path = self._root / encoded / f"{runtime.session_id}.jsonl"
+            path = self._root / encoded / f"{session_id}.jsonl"
             if self._slug_for_path(str(path)) != slug:
                 continue
             try:
@@ -879,7 +879,7 @@ class JsonlWatcher:
                     if not payload:
                         continue
                     # Sidechains e resíduos internos de outras conversas não são a atual.
-                    if payload.get("sessionId") != runtime.session_id or payload.get("isSidechain"):
+                    if payload.get("sessionId") != session_id or payload.get("isSidechain"):
                         continue
                     await self._db.insert_jsonl_event_once(
                         kind=f"jsonl:{payload.get('type') or 'unknown'}", agent_slug=slug,
@@ -889,7 +889,7 @@ class JsonlWatcher:
                     break  # linha parcial: será lida ao vivo
                 offset = end
             self._offsets[str(path)] = offset
-            self._last_jsonl_by_slug[slug] = str(path)
+            self._last_jsonl_by_slug[slug] = str(self._root_resolved / encoded / path.name)
             self._catchup_paths.add(path)
             await self._db.upsert_agent_state(slug, jsonl_path=str(path))
 
@@ -1003,10 +1003,19 @@ class JsonlWatcher:
         if not new_lines:
             return
 
-        runtime = await claude_runtime.runtime_for_agent(self._agents[slug])
-        rel = path.resolve().relative_to(self._root_resolved)
+        rel = (await asyncio.to_thread(path.resolve)).relative_to(self._root_resolved)
         arquivo_da_sessao = Path(rel.parts[1]).stem if len(rel.parts) > 1 else None
-        ativa = runtime is not None and runtime.session_id is not None and runtime.session_id == arquivo_da_sessao
+        agent = self._agents[slug]
+        runtime = await claude_runtime.runtime_for_agent(agent)
+        confirmada = runtime.session_id if runtime is not None else None
+        if last_offset == 0 and confirmada is not None and confirmada != arquivo_da_sessao:
+            # O primeiro lote após /clear pode preceder a atualização do registro.
+            await asyncio.sleep(0.05)
+            runtime = await claude_runtime.runtime_for_agent(agent)
+            confirmada = runtime.session_id if runtime is not None else None
+        # Sem ID confirmado, o arquivo mapeado ao agente mantém o fluxo
+        # antigo. Avançar o offset sem aplicar a linha perderia a atualização.
+        ativa = arquivo_da_sessao is not None and (confirmada is None or confirmada == arquivo_da_sessao)
         if ativa:
             # Subagentes escrevem abaixo da pasta do UUID da sessão principal.
             # Só a troca dessa sessão zera o estado derivado da linha.

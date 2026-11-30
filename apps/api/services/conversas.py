@@ -393,6 +393,17 @@ def _arquivos(pasta: Path) -> Iterable[tuple[str, Path, os.stat_result]]:
         yield session_id, Path(item.path), st
 
 
+def ids_na_pasta(pasta: Path) -> set[str]:
+    """Os IDs com JSONL na pasta, para detectar o nascimento após /clear."""
+    return {session_id for session_id, _, _ in _arquivos(pasta)}
+
+
+def mais_recente(pasta: Path) -> str | None:
+    """O ID do JSONL com mtime mais novo, atualizado pelo --resume na largada."""
+    melhor = max(_arquivos(pasta), key=lambda item: item[2].st_mtime_ns, default=None)
+    return melhor[0] if melhor is not None else None
+
+
 def trava(
     session_id: str,
     st: os.stat_result,

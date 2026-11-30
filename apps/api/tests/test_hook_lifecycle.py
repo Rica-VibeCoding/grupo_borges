@@ -355,3 +355,69 @@ async def test_hook_e_jsonl_paralelos_so_entram_na_auditoria(tmp_path, monkeypat
     )
     publicados = [event["id"] async for event in stream._event_generator(request)]
     assert publicados == [str(events[1]["id"]), str(events[4]["id"])]
+
+    sem_id = await db.insert_task_event(
+        kind="jsonl:progress", agent_slug="daniel", payload={"type": "progress"},
+    )
+    request.is_disconnected.reset_mock(side_effect=True)
+    request.is_disconnected.side_effect = [False, True]
+    publicados = [event["id"] async for event in stream._event_generator(request)]
+    assert publicados == [str(events[1]["id"]), str(events[4]["id"]), str(sem_id)]
+
+
+async def test_hook_stop_com_registro_ilegivel_aplica_estado_e_checkpoint(tmp_path, monkeypatch) -> None:
+    import json
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from fastapi import FastAPI
+    from httpx import ASGITransport, AsyncClient
+
+    from routers import hooks, stream
+    from services import claude_runtime
+
+    sid = "11111111-1111-4111-8111-111111111111"
+    monkeypatch.setattr(
+        claude_runtime, "read_runtime",
+        AsyncMock(return_value=claude_runtime.ClaudeRuntime(None, None)),
+    )
+    db = _setup_db(tmp_path)
+    await db.insert_task_event(
+        kind="jsonl:user", agent_slug="daniel", payload={"uuid": "prompt", "sessionId": sid},
+    )
+    await db.update_agent_lifecycle("daniel", status="trabalhando", detail="prompt", event="jsonl:user")
+    db.touch_agent_run_heartbeat = AsyncMock()
+    db.advance_task_from_lifecycle = AsyncMock()
+    db.list_tasks = AsyncMock(return_value=[{"id": "tarefa"}])
+    db.record_checkpoint = AsyncMock()
+    transcript = tmp_path / "transcript.jsonl"
+    transcript.write_text(json.dumps({
+        "type": "assistant",
+        "message": {"content": [{"type": "text", "text": "STATE: DONE\nSUMMARY: Concluído"}]},
+    }) + "\n")
+    app = FastAPI()
+    app.state.db = db
+    app.state.agents_config = {"agents": [AGENT]}
+    app.state.settings = SimpleNamespace(poll_interval_ms=0)
+    app.include_router(hooks.router, prefix="/hooks")
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://cockpit") as client:
+        resposta = await client.post("/hooks/Stop", json={
+            "hook_event_name": "Stop", "session_id": sid, "cwd": AGENT["workspace_path"],
+            "transcript_path": str(transcript),
+        })
+    assert resposta.status_code == 200
+    agent = await db.get_agent("daniel")
+    assert (agent["lifecycle_status"], agent["lifecycle_event"]) == ("ocioso", "hook:Stop")
+    db.touch_agent_run_heartbeat.assert_awaited_once_with("daniel", source_kind="hook:Stop")
+    db.advance_task_from_lifecycle.assert_awaited_once_with(
+        "daniel", lifecycle_status="ocioso", source_event="hook:Stop",
+    )
+    assert db.record_checkpoint.await_args.kwargs["state"] == "DONE"
+    request = SimpleNamespace(
+        app=app, headers={}, query_params={"since_id": "0"},
+        is_disconnected=AsyncMock(side_effect=[False, True]),
+    )
+    assert [event["event"] async for event in stream._event_generator(request)] == [
+        "jsonl:user", "hook:Stop",
+    ]

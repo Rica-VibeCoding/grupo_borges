@@ -405,7 +405,7 @@ async def test_chat_so_troca_quando_muda_o_id_do_pane(tmp_path, monkeypatch) -> 
 
     monkeypatch.setattr(
         claude_runtime, "read_runtime",
-        AsyncMock(side_effect=lambda *_: claude_runtime.ClaudeRuntime(atual, "idle")),
+        AsyncMock(side_effect=lambda *_, **kwargs: claude_runtime.ClaudeRuntime(atual, "idle")),
     )
     with patch("routers.agents._MESSAGES_STREAM_SESSION_SCAN_S", 0), patch(
         "routers.agents.asyncio.sleep", new=dormir

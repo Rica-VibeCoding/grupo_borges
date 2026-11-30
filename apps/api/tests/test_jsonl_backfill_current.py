@@ -1,6 +1,8 @@
 import json
 from unittest.mock import AsyncMock, patch
 
+import pytest
+
 from db.store import GrupoBorgesDB
 from orchestrator.jsonl_watcher import JsonlWatcher, encoded_cwd
 from services.claude_runtime import ClaudeRuntime
@@ -108,3 +110,24 @@ async def test_default_marca_eof_sem_backfill_nem_nova_tabela(tmp_path):
     assert watcher._offsets[str(path)] == path.stat().st_size and count(db) == 0
     with db._connect() as conn:
         assert conn.execute("SELECT name FROM sqlite_master WHERE name='jsonl_imports'").fetchone() is None
+
+
+@pytest.mark.parametrize("leituras", [
+    [ClaudeRuntime(None, None)],
+    [ClaudeRuntime(OLD, "idle"), ClaudeRuntime(SID, "busy")],
+])
+async def test_watcher_registro_ilegivel_ou_atrasado_aplica_linha_e_avanca_offset(tmp_path, leituras):
+    db, watcher, folder = setup(tmp_path)
+    path = folder / f"{SID}.jsonl"
+    path.write_text(line("primeira") + "\n")
+    with (patch("services.claude_runtime.read_runtime", AsyncMock(side_effect=leituras)),
+          patch.object(db, "claim_message_origin", AsyncMock(return_value=None)) as claim):
+        await watcher._process_jsonl(path)
+
+    claim.assert_awaited_once()
+    agent = await db.get_agent("teste")
+    assert (agent["lifecycle_status"], agent["lifecycle_event"]) == ("trabalhando", "jsonl:user")
+    with db._connect() as conn:
+        assert conn.execute("SELECT jsonl_path FROM agent_state WHERE slug = 'teste'").fetchone()[0] == str(path)
+    assert watcher._offsets[str(path)] == path.stat().st_size
+    assert count(db) == 1

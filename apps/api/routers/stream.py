@@ -62,7 +62,8 @@ async def _event_generator(request: Request) -> AsyncGenerator[dict, None]:
                     sessoes[slug] = runtime.session_id if runtime is not None else None
                 payload = ev["payload"]
                 campo = "session_id" if kind.startswith("hook:") else "sessionId"
-                if not sessoes[slug] or not isinstance(payload, dict) or payload.get(campo) != sessoes[slug]:
+                confirmada = sessoes[slug]
+                if confirmada and isinstance(payload, dict) and payload.get(campo, confirmada) != confirmada:
                     continue
             yield {
                 "id": str(ev["id"]),

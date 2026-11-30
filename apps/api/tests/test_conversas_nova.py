@@ -155,6 +155,7 @@ async def test_estacionar_grava_na_conversa_atual_e_preserva_a_estrela(palco) ->
 
 async def test_estacionar_sem_conversa_atual_e_409(palco) -> None:
     palco.agente.conversa_no_pane(None)
+    palco.bancada.atuais["pavan"] = None
     r = await palco.cliente.post(
         "/api/agents/pavan/conversas/estacionar", json={"titulo": "x", "nota": "y"}
     )
@@ -194,6 +195,20 @@ async def test_nova_com_agente_ocioso_estaciona_limpa_e_renomeia(palco) -> None:
 
     op = (await c.get("/api/agents/pavan/conversas/operacao")).json()
     assert op["fase"] == "pronta" and isinstance(op["desde"], int)
+
+
+async def test_conversas_nova_funciona_com_registro_ilegivel_antes_e_depois_do_clear(
+    palco, monkeypatch,
+) -> None:
+    monkeypatch.setattr(palco.agente, "conversa_no_pane", lambda _: None)
+    palco.bancada.processos["pavan"] = claude_runtime.ClaudeRuntime(None, None)
+
+    resposta = await palco.cliente.post("/api/agents/pavan/conversas/nova", json={})
+
+    assert resposta.status_code == 200, resposta.text
+    assert resposta.json()["fase"] == "pronta"
+    assert palco.agente.enviados[-2:] == ["/clear", "/rename José Pavan"]
+    assert operacao.corrigir_atual("pavan", ID_CUSTOM) == ID_NOVA
 
 
 async def test_nova_com_atual_corrigida_ao_estacionar_nao_espera_o_prazo(palco) -> None:
