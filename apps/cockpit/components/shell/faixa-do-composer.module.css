@@ -41,10 +41,18 @@
 .alvo:active .chip { background: color-mix(in oklch, var(--ck-surface-nav), white 5%); }
 .alvo:focus-visible { outline: none; }
 .alvo:focus-visible .chip { border-color: var(--ck-edge-composer-foco); }
-/* Ligado: a pílula acende como a borda da caixa em foco — sem cor, a palavra muda junto. */
+/* Ligado: a pílula acende no azul da conversa lateral, o mesmo da caixa. */
+.alvo[aria-pressed='true'] { color: var(--ck-lateral-tinta); }
 .alvo[aria-pressed='true'] .chip {
-  border-color: var(--ck-edge-composer-foco);
-  background: var(--ck-surface-raised);
+  border-color: var(--ck-lateral-acento);
+  background: var(--ck-lateral-bolha);
+}
+.alvo[aria-pressed='true'] .chip::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
 }
 
 .aviso {

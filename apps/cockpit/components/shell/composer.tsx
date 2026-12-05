@@ -560,6 +560,7 @@ export function Composer({
       <CaixaDoComposer
         agentSlug={agentSlug}
         pesquisaAtiva={pesquisaAtiva}
+        lateral={lateral.aberta}
         formaDaCaixa={formaDaCaixa}
         umaLinha={umaLinha}
         aparencia={aparencia}

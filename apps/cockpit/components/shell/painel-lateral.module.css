@@ -1,6 +1,6 @@
-/* A conversa lateral acima da caixa: superfície da mesa (`nav`) com o fio de luz, para se
- * separar do feed sem sombra (§1.3). Acromático: não é estado, então não gasta matiz (§1.4) —
- * o violeta aparece só no "pensando…", que é estado. */
+/* A conversa lateral acima da caixa, no azul dela (Rica, 05/12: "tá tudo embolado" com o
+ * chat principal). Pergunta em bolha à direita, resposta solta — a gramática do feed, em
+ * outra cor. O violeta do "pensando…" continua sendo o do estado. */
 .painel {
   display: grid;
   gap: var(--ck-space-2);
@@ -8,8 +8,8 @@
   overflow-y: auto;
   padding: var(--ck-space-3) var(--ck-space-3) var(--ck-space-2);
   border-radius: var(--ck-radius-caixa);
-  background: var(--ck-surface-nav);
-  box-shadow: inset 0 1px 0 0 var(--ck-edge-light);
+  border: 1px solid var(--ck-lateral-fio);
+  background: var(--ck-lateral-fundo);
   overscroll-behavior: contain;
 }
 
@@ -18,15 +18,24 @@
   align-items: center;
   justify-content: space-between;
   min-height: 32px;
-  color: var(--ck-text-secondary);
+  color: var(--ck-lateral-rotulo);
   font-size: var(--ck-text-sm);
+}
+.cabeca > span::before {
+  content: '';
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-right: var(--ck-space-2);
+  border-radius: 50%;
+  background: var(--ck-lateral-acento);
 }
 
 .troca {
   display: grid;
   gap: var(--ck-space-1);
   padding-top: var(--ck-space-2);
-  border-top: 1px solid var(--ck-edge-hairline);
+  border-top: 1px solid var(--ck-lateral-fio);
 }
 .troca:first-of-type {
   padding-top: 0;
@@ -34,20 +43,29 @@
 }
 
 .pergunta {
-  color: var(--ck-text-primary);
+  justify-self: end;
+  max-width: 85%;
+  padding: var(--ck-space-2) var(--ck-space-3);
+  border-radius: 16px 16px 4px 16px;
+  background: var(--ck-lateral-bolha);
+  color: var(--ck-lateral-tinta);
   font-size: var(--ck-text-sm);
-  font-weight: 600;
   overflow-wrap: anywhere;
 }
 
 .resposta {
-  padding-left: var(--ck-space-3);
-  border-left: 2px solid var(--ck-edge-hairline);
   color: var(--ck-text-primary);
-  font-size: var(--ck-text-sm);
+  font-size: var(--ck-text-base);
   line-height: 1.5;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 .resposta[data-fase='pensando'] { color: var(--ck-state-thinking); }
 .resposta[data-fase='falhou'] { color: var(--ck-state-fail); }
+
+/* O "Mandar pro principal" na moldura da lateral. */
+.mandar > span {
+  border-color: var(--ck-lateral-fio);
+  background: transparent;
+  color: var(--ck-lateral-rotulo);
+}

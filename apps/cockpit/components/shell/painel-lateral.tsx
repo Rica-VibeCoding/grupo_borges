@@ -61,7 +61,7 @@ export function PainelLateral({
                 {fase === 'respondida' ? (
                   <button
                     type="button"
-                    className={faixa.alvo}
+                    className={`${faixa.alvo} ${styles.mandar}`}
                     aria-disabled={troca.enviada}
                     onClick={() => (troca.enviada ? undefined : void mandar(troca))}
                     style={{ justifySelf: 'start', minHeight: 'var(--ck-touch-min)' }}

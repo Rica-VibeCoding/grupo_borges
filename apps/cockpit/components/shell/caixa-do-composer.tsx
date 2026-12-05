@@ -17,6 +17,8 @@ import { TROCA_DE_FILEIRA } from './troca-de-fileira';
 export type CaixaDoComposerProps = {
   agentSlug: string;
   pesquisaAtiva: boolean;
+  /** Conversa lateral ligada: a caixa fica azul (regra no globals.css). */
+  lateral: boolean;
   formaDaCaixa: string;
   umaLinha: boolean;
   aparencia: AparenciaEnvio;
@@ -31,7 +33,7 @@ export type CaixaDoComposerProps = {
 };
 
 export function CaixaDoComposer({
-  agentSlug, pesquisaAtiva, formaDaCaixa, umaLinha, aparencia, anexo, miniaturaRecolhida,
+  agentSlug, pesquisaAtiva, lateral, formaDaCaixa, umaLinha, aparencia, anexo, miniaturaRecolhida,
   textareaRef, quadroAnexoRef, botaoAnexoRef, aoSubmeter, children,
 }: CaixaDoComposerProps) {
   // O caminho feliz não pinta mais a borda — `enviando`/`aceito` devolvem
@@ -83,6 +85,7 @@ export function CaixaDoComposer({
       // Pesquisa ligada na gaveta: a borda fica âmbar (regra no globals.css),
       // pra ele não mandar com `/pesquisa` sem saber.
       data-pesquisa={podePesquisar(agentSlug) && pesquisaAtiva ? 'ligada' : undefined}
+      data-lateral={lateral ? 'ligada' : undefined}
       style={{
         padding: 'var(--ck-space-3)',
         gap: 'var(--ck-space-2)',

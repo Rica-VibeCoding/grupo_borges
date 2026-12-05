@@ -66,6 +66,17 @@
   --ck-state-ok: oklch(0.76 0.13 150);           /* #6fc884  6.3:1  concluído */
   --ck-state-fail: oklch(0.74 0.16 22);          /* #ff7d7c  5.2:1  falhou, cancelado */
 
+  /* -- conversa lateral: o único matiz que não é estado (Rica, 05/12) -----
+   * Azul que nenhum estado usa, só em SUPERFÍCIE e borda: diz "isto é a outra
+   * conversa" sem disputar com o violeta/ciano das fases do agente. */
+  --ck-lateral-fundo: oklch(0.24 0.03 265);      /* #1a2030 painel das respostas */
+  --ck-lateral-caixa: oklch(0.26 0.035 265 / 0.9); /* a caixa no modo lateral */
+  --ck-lateral-fio: oklch(0.38 0.05 265);        /* #34405f borda do painel, separador */
+  --ck-lateral-acento: oklch(0.65 0.11 265);     /* #6f8bd6 borda da caixa, botão aceso */
+  --ck-lateral-bolha: oklch(0.36 0.07 265);      /* #2f3d66 a pergunta */
+  --ck-lateral-rotulo: oklch(0.79 0.05 265);     /* #a9b8de título, placeholder */
+  --ck-lateral-tinta: oklch(0.96 0.015 265);     /* #eef2ff texto na bolha */
+
   /* -- diff: remoção e falha são o MESMO vermelho, de propósito ----------- */
   --ck-diff-add: oklch(0.76 0.14 148);           /* #6dc97d  6.3:1 no pior caso */
   --ck-diff-del: oklch(0.74 0.16 22);            /* = state-fail */
@@ -499,6 +510,19 @@ body {
 .ck-caixa[data-pesquisa='ligada'],
 .ck-caixa[data-pesquisa='ligada']:has(.ck-campo:focus-visible) {
   --ck-edge-composer: var(--ck-state-attention);
+}
+
+/* CONVERSA LATERAL LIGADA (05/12): a caixa inteira fica azul — borda e
+ * material —, pra pergunta não sair pro agente por engano. Redefine as
+ * variáveis que o estilo inline já lê; vence o foco e a pesquisa. */
+.ck-caixa[data-lateral='ligada'],
+.ck-caixa[data-lateral='ligada']:has(.ck-campo:focus-visible) {
+  --ck-edge-composer: var(--ck-lateral-acento);
+  --ck-surface-composer-material: var(--ck-lateral-caixa);
+}
+.ck-caixa[data-lateral='ligada'] .ck-campo::placeholder {
+  color: var(--ck-lateral-rotulo);
+  -webkit-text-fill-color: var(--ck-lateral-rotulo);
 }
 
 /* Fio de luz no topo de superfície elevada. É a assinatura da §A: luz = vida,
