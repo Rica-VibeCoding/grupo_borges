@@ -137,7 +137,7 @@ def test_agent_painel_calcula_contexto(tmp_path: Path, monkeypatch) -> None:
             "cache_read": 50_000,
             "total": 174_500,
         }
-        assert body["contexto"]["pct"] == 87
+        assert body["contexto"]["pct"] == 86
         assert body["contexto"]["context_window"] == 200_000
         assert body["contexto"]["model_family"] == "fable"
         assert body["contexto"]["stale"] is False
@@ -154,6 +154,23 @@ def test_agent_painel_calcula_contexto(tmp_path: Path, monkeypatch) -> None:
         assert body["permission"]["mode"] == "plan"
     finally:
         quota_path.unlink(missing_ok=True)
+
+
+def test_agent_painel_context_pct_uses_full_window() -> None:
+    payload = {
+        "context_window": {
+            "context_window_size": 1_000_000,
+            "used_percentage": 42,
+            "current_usage": {
+                "input_tokens": 2,
+                "cache_creation_input_tokens": 349,
+                "cache_read_input_tokens": 105_665,
+            },
+        },
+    }
+    cc_status = agents_router._CCStatus("sobral", Path("/tmp/cc-status-sobral.json"), payload)
+
+    assert agents_router._build_painel_contexto(DANIEL, cc_status).pct == 11
 
 
 def test_agent_painel_carimba_sessao_conta_e_limiar_de_200k(
@@ -333,7 +350,7 @@ def test_agent_painel_contexto_fallback_para_sessao_antiga(tmp_path: Path, monke
         contexto = body["contexto"]
         assert contexto["available"] is True
         assert contexto["stale"] is True
-        assert contexto["pct"] == 42
+        assert contexto["pct"] == 40
         assert contexto["tokens"]["total"] == 84_000
         assert contexto["source"] == f"/tmp/cc-status-{old_session}.json"
         assert body["model"] == {
@@ -1009,7 +1026,7 @@ def test_agent_painel_subagents_le_cc_status(tmp_path: Path, monkeypatch) -> Non
         assert entry["sessionId"] == sub_session
         assert entry["cwd"] == "/tmp/daniel"
         assert entry["model"] == "Opus 4.8"
-        assert entry["context_pct"] == 72
+        assert entry["context_pct"] == 70
         assert entry["context_window_size"] == 200_000
         assert entry["context_tokens"] == 143_000
     finally:

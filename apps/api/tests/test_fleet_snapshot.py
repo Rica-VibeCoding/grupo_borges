@@ -179,6 +179,24 @@ def test_fleet_route_hydrates_claude_context_pct_from_status_file(tmp_path: Path
         status_path.unlink(missing_ok=True)
 
 
+def test_fleet_context_pct_uses_full_window(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr(fleet_router, "Path", lambda _: tmp_path)
+    payload = {
+        "context_window": {
+            "context_window_size": 1_000_000,
+            "used_percentage": 42,
+            "current_usage": {
+                "input_tokens": 2,
+                "cache_creation_input_tokens": 349,
+                "cache_read_input_tokens": 105_665,
+            },
+        },
+    }
+    (tmp_path / "cc-status-sobral.json").write_text(json.dumps(payload), encoding="utf-8")
+
+    assert fleet_router._read_cc_context("sobral")[0] == 11
+
+
 def test_fleet_lists_tmux_inventory_once_per_snapshot(tmp_path: Path, monkeypatch) -> None:
     db = _setup_db(tmp_path)
     calls = 0

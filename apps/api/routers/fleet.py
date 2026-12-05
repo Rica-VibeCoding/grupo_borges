@@ -163,6 +163,21 @@ def _num_or_none(value: object) -> float | None:
     return float(value)
 
 
+def pct_do_contexto(context_window: dict) -> float | None:
+    # O CC 2.1.336 calcula used_percentage pelo autoCompactWindow (250 mil no
+    # Sobral). Por ordem do Rica em 05/12, a régua única da frota usa a janela
+    # inteira do modelo e só os tokens de entrada.
+    usage = context_window.get("current_usage")
+    size = _int_or_none(context_window.get("context_window_size"))
+    if not isinstance(usage, dict) or not usage or size is None or size <= 0:
+        return _num_or_none(context_window.get("used_percentage"))
+    tokens = sum(
+        _int_or_none(usage.get(campo)) or 0
+        for campo in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
+    )
+    return round(tokens / size * 100)
+
+
 def _read_cc_context(session_id: str) -> tuple[float | None, int | None, int | None]:
     """O percentual, o TAMANHO em tokens e a hora em que foram medidos.
 
@@ -198,7 +213,7 @@ def _read_cc_context(session_id: str) -> tuple[float | None, int | None, int | N
         else None
     )
     return (
-        _num_or_none(context_window.get("used_percentage")),
+        pct_do_contexto(context_window),
         tokens,
         _int_or_none(payload.get("updated_at")),
     )

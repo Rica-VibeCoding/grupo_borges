@@ -73,6 +73,7 @@ from routers.ask_user import (
     ask_user_events_since,
     _public_event as _public_ask_user,
 )
+from routers.fleet import pct_do_contexto
 from services import (
     claude_runtime,
     codex_reader,
@@ -1441,7 +1442,7 @@ def _build_painel_contexto(agent: dict[str, Any], cc_status: _CCStatus) -> Agent
     cache_read = _int_or_none(usage.get("cache_read_input_tokens")) or 0
     total = input_tokens + output_tokens + cache_creation + cache_read
     context_window = _int_or_none(context_window_block.get("context_window_size"))
-    pct = _num_or_none(context_window_block.get("used_percentage"))
+    pct = pct_do_contexto(context_window_block)
     return AgentPainelContexto(
         model=model,
         model_family=_model_family(model_block.get("id") or model),
@@ -2060,7 +2061,7 @@ def _agent_view_entry(job: dict[str, Any], cc_status: dict[str, Any] | None) -> 
             model = re.sub(r"\s*\([^)]*context\)\s*$", "", raw_display).strip() if raw_display else None
         ctx = cc_status.get("context_window") if isinstance(cc_status.get("context_window"), dict) else None
         if ctx:
-            context_pct = _num_or_none(ctx.get("used_percentage"))
+            context_pct = pct_do_contexto(ctx)
             context_window_size = _int_or_none(ctx.get("context_window_size"))
             usage = ctx.get("current_usage") if isinstance(ctx.get("current_usage"), dict) else {}
             if usage:
