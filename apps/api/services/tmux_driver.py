@@ -31,6 +31,7 @@ from services.workspace_paths import validate_workspace
 # antes do paste sem consumir o tempo reservado para provar a submissão.
 _LOAD_BUFFER_TIMEOUT_S = 5.0
 _PRE_PASTE_CONFIRM_TIMEOUT_S = 8.0
+_PRE_PASTE_MAX_CLEAR_ATTEMPTS = 32
 _SUBMIT_CONFIRM_TIMEOUT_S = 6.0
 _SUBMIT_POLL_INTERVAL_S = 0.05
 _SUBMIT_ENTER_RETRY_INTERVAL_S = 1.0
@@ -2319,6 +2320,37 @@ def _send_key(pane: libtmux.Pane, key: str) -> bool:
         return False
 
 
+def _clear_armed_input(
+    pane: libtmux.Pane,
+    session_name: str,
+    snapshot: _PaneInputSnapshot,
+    telemetry: _DeliveryTelemetry,
+) -> bool:
+    if snapshot.state != "armed":
+        return False
+    deadline = time.monotonic() + _PRE_PASTE_CONFIRM_TIMEOUT_S
+    for _ in range(_PRE_PASTE_MAX_CLEAR_ATTEMPTS):
+        # C-u apaga até o começo da linha. Posicione o cursor no fim do
+        # rascunho e dê tempo para o CLI aplicar o movimento antes de apagar.
+        if not _send_key(pane, "M-End"):
+            return False
+        time.sleep(_SUBMIT_POLL_INTERVAL_S)
+        if not _send_key(pane, "C-u"):
+            return False
+        time.sleep(_SUBMIT_POLL_INTERVAL_S)
+        updated = _wait_for_input(
+            pane, lambda s: s.state != "unknown", deadline, on_snapshot=telemetry.observe,
+        )
+        if updated is None:
+            return False
+        if updated.state == "empty":
+            log.warning(
+                "tmux rascunho descartado: session=%s texto=%.80r", session_name, snapshot.content,
+            )
+            return True
+    return False
+
+
 def _confirm_armed_submission(
     pane: libtmux.Pane,
     text: str,
@@ -2378,7 +2410,9 @@ def sanitize_message_text(text: str) -> str:
     return _CONTROL_CHARS.sub("", text.replace("\r\n", "\n").replace("\r", ""))
 
 
-def _send_message_sync(session_name: str, text: str) -> DeliveryResult:
+def _send_message_sync(
+    session_name: str, text: str, *, limpar_campo: bool = False
+) -> DeliveryResult:
     sanitized = sanitize_message_text(text)
 
     telemetry = _DeliveryTelemetry(sanitized)
@@ -2418,23 +2452,30 @@ def _send_message_sync(session_name: str, text: str) -> DeliveryResult:
                 if empty_snapshot is None:
                     final_snapshot = _capture_input_snapshot(pane)
                     telemetry.observe(final_snapshot)
-                    reason = (
-                        "input_ocupado_ou_travado"
-                        if final_snapshot.state == "armed"
-                        else "input_nao_observavel"
-                    )
-                    log.warning(
-                        "tmux input indisponível ou armado antes do paste: session=%s",
-                        session_name,
-                    )
-                    return _record_delivery_refusal(session_name, reason, telemetry)
+                    if not (
+                        limpar_campo
+                        and _clear_armed_input(pane, session_name, final_snapshot, telemetry)
+                    ):
+                        reason = (
+                            "input_ocupado_ou_travado"
+                            if final_snapshot.state == "armed"
+                            else "input_nao_observavel"
+                        )
+                        log.warning(
+                            "tmux input indisponível ou armado antes do paste: session=%s",
+                            session_name,
+                        )
+                        return _record_delivery_refusal(session_name, reason, telemetry)
 
                 prior_prompt_count = _count_payload_prompt_lines(pane, sanitized)
                 # Segunda leitura imediatamente antes do paste fecha a corrida
                 # entre a observação anterior e uma digitação humana.
                 latest_snapshot = _capture_input_snapshot(pane)
                 telemetry.observe(latest_snapshot)
-                if latest_snapshot.state != "empty":
+                if latest_snapshot.state != "empty" and not (
+                    limpar_campo
+                    and _clear_armed_input(pane, session_name, latest_snapshot, telemetry)
+                ):
                     log.warning("tmux input mudou antes do paste: session=%s", session_name)
                     reason = (
                         "input_ocupado_ou_travado"
@@ -2814,7 +2855,9 @@ async def send_named_key(session_name: str, key: str) -> bool:
     return await asyncio.to_thread(_send_named_key_sync, session_name, key)
 
 
-async def send_message(session_name: str, text: str) -> DeliveryResult:
+async def send_message(
+    session_name: str, text: str, *, limpar_campo: bool = False
+) -> DeliveryResult:
     """Cola `text` no pane ativo via tmux paste-buffer e submete com Enter.
 
     Sequência observável:
@@ -2829,12 +2872,14 @@ async def send_message(session_name: str, text: str) -> DeliveryResult:
     o `-p` não tem efeito (ver `_paste_loaded_buffer`).
 
     ``unknown`` é transitório até os tetos independentes de pré-paste (8s) e
-    submissão (6s). ``delivered`` só com prova observável. C-u só limpa um
-    payload ainda reconhecido como o nosso; texto humano diferente nunca é
-    apagado nem substituído.
+    submissão (6s). ``delivered`` só com prova observável. Por padrão, C-u só
+    limpa um payload ainda reconhecido como o nosso. ``limpar_campo=True``
+    autoriza descartar o rascunho antes da colagem, com confirmação de vazio.
 
     O retorno distingue os três desfechos (ver ``DeliveryResult``): quem quiser
     reenviar sozinho precisa checar ``safe_to_resend``, não só ``delivered`` —
     reenviar um desfecho incerto duplica a mensagem no agente.
     """
-    return await _run_tmux_operation(_send_message_sync, session_name, text)
+    return await _run_tmux_operation(
+        functools.partial(_send_message_sync, limpar_campo=limpar_campo), session_name, text,
+    )

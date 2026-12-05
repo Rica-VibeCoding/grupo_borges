@@ -501,7 +501,7 @@ async def _estacionar_atual(
         return sessao_antes
     op.aguardando = sessao_antes
     entrega = await tmux_driver.send_message(
-        tmux_session, operacao.mensagem_de_estacionar(url_base, slug, para)
+        tmux_session, operacao.mensagem_de_estacionar(url_base, slug, para), limpar_campo=True,
     )
     if not entrega.delivered:
         motivo = entrega.message or entrega.outcome
@@ -571,7 +571,9 @@ async def _conduzir_nova(
             if not resultado["confirmed"]:
                 raise _Falha("o lançador local não confirmou a conversa nova")
             # O rename materializa o JSONL, mesmo antes do primeiro turno.
-            entrega = await tmux_driver.send_message(tmux_session, f"/rename {agent['name']}")
+            entrega = await tmux_driver.send_message(
+                tmux_session, f"/rename {agent['name']}", limpar_campo=True,
+            )
             if entrega.safe_to_resend:
                 raise _Falha("a conversa nova abriu, mas o /rename não chegou")
 
@@ -586,7 +588,7 @@ async def _conduzir_nova(
         # como primeira mensagem da conversa NOVA e o modelo lê o título velho
         # como se fosse pedido (F11). O título da que sai já mora na
         # `conversa_meta`, que vem antes do `custom-title` na ordem de queda.
-        entrega = await tmux_driver.send_message(tmux_session, "/clear")
+        entrega = await tmux_driver.send_message(tmux_session, "/clear", limpar_campo=True)
         # /clear pode redesenhar antes do recibo de entrega. A mudança do
         # UUID no pane confirma a operação mesmo quando o envio é incerto.
         if entrega.safe_to_resend:
@@ -602,7 +604,9 @@ async def _conduzir_nova(
         await _gravar_anterior(db, slug, sessao_antes)
         # A conversa nova nasce sem nome e sem `agent-name` (F1/M2). Ela recebe o do agente, que é o que
         # o rodapé do card (`session_name`) mostra.
-        entrega = await tmux_driver.send_message(tmux_session, f"/rename {agent['name']}")
+        entrega = await tmux_driver.send_message(
+            tmux_session, f"/rename {agent['name']}", limpar_campo=True,
+        )
         # A troca já ocorreu; o chat precisa dela mesmo se o nome falhar.
         await _publicar_troca(app, agent, op, de=sessao_antes, entrou=nova, motivo="nova")
         if not entrega.delivered:

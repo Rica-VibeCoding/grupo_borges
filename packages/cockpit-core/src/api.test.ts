@@ -46,6 +46,20 @@ test('postAgentInput preserva o desfecho estruturado da entrega', async () => {
   );
 });
 
+test('postAgentInput manda limpar_campo apenas quando a opção é passada', async () => {
+  const corpos: Record<string, unknown>[] = [];
+  globalThis.fetch = async (_input, init) => {
+    corpos.push(JSON.parse(String(init?.body)));
+    return new Response('{}');
+  };
+
+  await postAgentInput('daniel', '/compact', { limpar_campo: true });
+  await postAgentInput('daniel', 'faz isso');
+
+  assert.equal(corpos[0]?.limpar_campo, true);
+  assert.equal(Object.hasOwn(corpos[1]!, 'limpar_campo'), false);
+});
+
 test('fetchFilaDaSessao devolve os itens da sessão', async () => {
   let urlPedida = '';
   globalThis.fetch = async (input: string | URL | Request) => {

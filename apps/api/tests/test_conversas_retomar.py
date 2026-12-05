@@ -142,6 +142,7 @@ async def test_retomar_estaciona_derruba_e_sobe_com_resume(linha) -> None:
     assert (r.json()["fase"], r.json()["nota"]) == ("pronta", True)
 
     pedido, = agente.enviados  # só o pedido de estacionar: nada de /clear
+    assert agente.limpar_campo == [True]
     assert pedido.startswith("[cockpit] Vou fechar esta conversa e retomar")
     assert falsa.boots == [ID_PROMPT]
     # A conversa retomada sobe no modelo do card, não no que ficou gravado nela.

@@ -481,7 +481,12 @@ async function agentInputError(res: Response): Promise<AgentInputError> {
 export async function postAgentInput(
   slug: string,
   text: string,
-  options?: { fresh?: boolean; origin?: 'text' | 'stt' | 'voz'; clientRequestId?: string },
+  options?: {
+    fresh?: boolean;
+    origin?: 'text' | 'stt' | 'voz';
+    clientRequestId?: string;
+    limpar_campo?: boolean;
+  },
 ): Promise<AgentInputResponse> {
   const idempotency_key = safeUUID();
   const res = await fetch(`/api/agents/${encodeURIComponent(slug)}/input`, {
@@ -492,6 +497,7 @@ export async function postAgentInput(
       idempotency_key,
       fresh: options?.fresh ?? false,
       origin: options?.origin ?? 'text',
+      limpar_campo: options?.limpar_campo,
       // Serve para dedupe de retentativa e para o painel saber qual item da
       // fila é qual. NÃO serve para casar com o feed: nenhum id atravessa o
       // tmux, e quem casa fila com feed é o servidor, por conteúdo.

@@ -831,6 +831,7 @@ async def _send_tmux_result_or_409(
     session_name: str,
     text: str,
     *,
+    limpar_campo: bool = False,
     input_origin: _InputOrigin | None = None,
     db: GrupoBorgesDB | None = None,
     agent_slug: str | None = None,
@@ -846,7 +847,9 @@ async def _send_tmux_result_or_409(
             meta=input_origin.meta,
         )
     try:
-        result = await tmux_driver.send_message(session_name, text)
+        result = await tmux_driver.send_message(
+            session_name, text, **({"limpar_campo": True} if limpar_campo else {}),
+        )
     except tmux_driver.TmuxSessionBusyError as exc:
         if origin_id is not None:
             await db.discard_message_origin(origin_id)
@@ -2608,6 +2611,7 @@ class InputRequest(BaseModel):
     text: str = Field(min_length=1, max_length=65536)
     idempotency_key: str = Field(min_length=1, max_length=128)
     fresh: bool = False
+    limpar_campo: bool = False
     # `voz` = tela de voz: o prefixo próprio faz o hook do agente carregar a skill de conversa falada.
     origin: Literal["text", "stt", "voz"] = "text"
 
@@ -3403,6 +3407,7 @@ async def send_agent_input(
     result = await _send_tmux_result_or_409(
         agent["tmux_session"],
         delivered_text,
+        limpar_campo=payload.limpar_campo,
         input_origin=input_origin,
         db=db,
         agent_slug=slug,

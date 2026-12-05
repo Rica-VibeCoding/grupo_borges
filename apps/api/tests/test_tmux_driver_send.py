@@ -241,10 +241,21 @@ class _SoftWrappedPane(_FakePane):
 
 
 class _HardMultilinePane(_FakePane):
+    def cmd(self, *args: str) -> SimpleNamespace:
+        if args[:2] == ("send-keys", "C-u") and "\n" in self.visible_text:
+            self.visible_text = (
+                self.visible_text.removesuffix("\n")
+                if self.visible_text.endswith("\n")
+                else self.visible_text.rpartition("\n")[0] + "\n"
+            )
+            self.clear_count += 1
+            return SimpleNamespace(returncode=0, stdout=[], stderr=[])
+        return super().cmd(*args)
+
     def capture_pane(self, **kwargs: object) -> list[str]:
         if self.state != "armed":
             return super().capture_pane(**kwargs)
-        lines = ["histórico", "❯ linha 1", "linha 2", "─" * 80]
+        lines = ["histórico", *f"❯ {self.visible_text}".split("\n"), "─" * 80]
         if isinstance(kwargs.get("start"), int) and kwargs.get("join_wrapped") is True:
             start = int(kwargs["start"])
             end = int(kwargs.get("end", start))
@@ -504,6 +515,7 @@ def _entrega(
     text: str | None = None,
     *,
     session_name: str = "pane-teste",
+    **opcoes: bool,
 ) -> tmux_driver.DeliveryResult:
     patches = _driver_patches(pane)
     with (
@@ -515,7 +527,7 @@ def _entrega(
         patches[5],
         patches[6],
     ):
-        return tmux_driver._send_message_sync(session_name, text or pane.payload)
+        return tmux_driver._send_message_sync(session_name, text or pane.payload, **opcoes)
 
 
 def _recover(
@@ -937,11 +949,43 @@ def test_send_never_clears_or_replaces_human_text_already_armed() -> None:
     pane.state = "armed"
     pane.visible_text = "rascunho digitado por pessoa"
 
-    assert _send(pane) is False
+    result = _entrega(pane)
+
+    assert (result.outcome, result.reason) == ("refused", "input_ocupado_ou_travado")
     assert pane.visible_text == "rascunho digitado por pessoa"
     assert pane.clear_count == 0
     assert pane.paste_count == 0
     assert pane.enter_count == 0
+
+
+@pytest.mark.parametrize("rascunho,limpezas", [("s", 1), ("linha 1\nlinha 2", 3)])
+def test_send_limpa_campo_armado_quando_solicitado(rascunho, limpezas, caplog) -> None:
+    pane = _HardMultilinePane("/compact")
+    pane.state = "armed"
+    pane.visible_text = rascunho
+
+    result = _entrega(pane, limpar_campo=True)
+
+    assert result.delivered
+    assert (pane.clear_count, pane.paste_count, pane.enter_count) == (limpezas, 1, 1)
+    assert any(
+        record.levelno == logging.WARNING
+        and "pane-teste" in record.getMessage()
+        and repr(rascunho) in record.getMessage()
+        for record in caplog.records
+    )
+
+
+def test_send_recusa_se_campo_continua_armado_apos_limpeza() -> None:
+    pane = _ClearNoOpPane("/compact")
+    pane.state = "armed"
+    pane.visible_text = "s"
+
+    result = _entrega(pane, limpar_campo=True)
+
+    assert (result.outcome, result.reason) == ("refused", "input_ocupado_ou_travado")
+    assert 1 < pane.clear_count <= 32
+    assert (pane.paste_count, pane.enter_count) == (0, 0)
 
 
 def test_send_occupied_input_marks_channel_blocked_and_logs_error(caplog) -> None:
@@ -1384,7 +1428,11 @@ def test_long_tmux_operations_use_dedicated_executor(monkeypatch, workspace: str
     def in_tmux_executor(*_args: object) -> bool:
         return threading.current_thread().name.startswith("cockpit-tmux")
 
-    monkeypatch.setattr(tmux_driver, "_send_message_sync", in_tmux_executor)
+    def envio_no_executor(_session: str, _text: str, *, limpar_campo: bool) -> bool:
+        assert limpar_campo
+        return in_tmux_executor()
+
+    monkeypatch.setattr(tmux_driver, "_send_message_sync", envio_no_executor)
     monkeypatch.setattr(
         tmux_driver,
         "_recover_input_sync",
@@ -1396,7 +1444,7 @@ def test_long_tmux_operations_use_dedicated_executor(monkeypatch, workspace: str
         lambda *_args: {"in_tmux_executor": in_tmux_executor()},
     )
 
-    assert asyncio.run(tmux_driver.send_message("daniel", "oi")) is True
+    assert asyncio.run(tmux_driver.send_message("daniel", "oi", limpar_campo=True)) is True
     assert asyncio.run(tmux_driver.recover_input("daniel"))["in_tmux_executor"] is True
     restarted = asyncio.run(
         tmux_driver.restart_claude_with_resume(

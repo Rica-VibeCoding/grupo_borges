@@ -66,10 +66,11 @@ async def test_rename_falha_mas_troca_real_chega_ao_stream(palco, monkeypatch, l
         (palco.bancada.pasta / f"{ID_NOVA}.jsonl").write_text("")
         return {"confirmed": True}
 
-    async def rename_falha(sessao, texto):
+    async def rename_falha(sessao, texto, *, limpar_campo=False):
         if texto.startswith("/rename"):
+            assert limpar_campo
             return tmux_driver.DeliveryResult(outcome=outcome, reason="pane_incompativel")
-        return await enviar(sessao, texto)
+        return await enviar(sessao, texto, limpar_campo=limpar_campo)
 
     monkeypatch.setattr(tmux_driver, "new_local_conversation", abrir)
     monkeypatch.setattr(tmux_driver, "send_message", rename_falha)
@@ -97,8 +98,8 @@ async def test_rename_falha_mas_troca_real_chega_ao_stream(palco, monkeypatch, l
 async def test_nova_com_escrita_paralela_confirma_a_conversa_do_pane(palco, monkeypatch):
     enviar = palco.agente.send_message
 
-    async def clear_duplo(sessao, texto):
-        entrega = await enviar(sessao, texto)
+    async def clear_duplo(sessao, texto, *, limpar_campo=False):
+        entrega = await enviar(sessao, texto, limpar_campo=limpar_campo)
         if texto == "/clear":
             (palco.bancada.pasta / "88888888-8888-4888-8888-888888888888.jsonl").write_text("")
         return entrega

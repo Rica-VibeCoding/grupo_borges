@@ -105,7 +105,7 @@ export function BlocoDeComandos({ agentSlug, aberto }: BlocoDeComandosProps) {
     // Antes do POST, e não depois: ver o cabeçalho.
     if (comando.id === 'compact') iniciarCompact();
     try {
-      await postAgentInput(agentSlug, comando.comando);
+      await postAgentInput(agentSlug, comando.comando, { limpar_campo: true });
       setEstado({ id: comando.id, fase: 'entregue' });
       timer.current = setTimeout(() => setEstado(null), RECIBO_MS);
     } catch (erro) {

@@ -38,6 +38,7 @@ class AgenteFalso:
         self.bancada = bancada
         self.cliente = cliente
         self.enviados: list[str] = []
+        self.limpar_campo: list[bool] = []
         self.ocupado = False
         self.interrupcoes = 0
         #: `None` = não responde ao pedido de estacionar (agente mudo).
@@ -55,8 +56,9 @@ class AgenteFalso:
         self.clear_pega = True
         self.passos: list[str] = []
 
-    async def send_message(self, sessao: str, texto: str):
+    async def send_message(self, sessao: str, texto: str, *, limpar_campo: bool = False):
         assert sessao == "pavan"
+        self.limpar_campo.append(limpar_campo)
         if self.recusa and texto.startswith(self.recusa):
             return tmux_driver.DeliveryResult(outcome="refused", reason="pane_incompativel")
         self.enviados.append(texto)
@@ -182,6 +184,7 @@ async def test_nova_com_agente_ocioso_estaciona_limpa_e_renomeia(palco) -> None:
     assert (corpo["fase"], corpo["titulo"], corpo["nota"]) == ("pronta", "Feed enxuto", True)
 
     pedido, clear, rename = agente.enviados
+    assert agente.limpar_campo == [True, True, True]
     assert pedido.startswith("[cockpit]")
     assert "GB_API_URL=http://127.0.0.1:" in pedido and "scripts/estacionar.sh pavan " in pedido
     assert "\n" not in pedido

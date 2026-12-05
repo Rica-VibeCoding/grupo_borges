@@ -344,6 +344,20 @@ def test_input_returns_tmux_delivered_true(tmp_path: Path) -> None:
             assert isinstance(body["sent_at"], int)
 
 
+def test_input_repassa_limpar_campo_ao_tmux(tmp_path: Path) -> None:
+    app = _build_app(tmp_path)
+    with patch(
+        "routers.agents.tmux_driver.send_message", return_value=tmux_driver.DELIVERED
+    ) as send_message, TestClient(app) as client:
+        response = client.post(
+            "/api/agents/daniel/input",
+            json={"text": "/compact", "idempotency_key": "compact", "limpar_campo": True},
+        )
+
+    assert response.status_code == 200, response.text
+    send_message.assert_awaited_once_with("daniel", "/compact", limpar_campo=True)
+
+
 @pytest.mark.parametrize("resultado", [tmux_driver.DELIVERED, _INCERTO,
     tmux_driver.DeliveryResult(outcome="uncertain", reason="envio_incerto"), _RECUSADO])
 @pytest.mark.parametrize("origem,prefixo", [("text", ""), ("stt", "🎙 "), ("voz", "🗣 ")])
