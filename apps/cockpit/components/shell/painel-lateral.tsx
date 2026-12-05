@@ -29,7 +29,7 @@ export function PainelLateral({
   return (
     <section aria-label="Conversa lateral" className={styles.painel}>
       <div className={styles.cabeca}>
-        <span>Conversa lateral · o agente não para</span>
+        <span>Conversa lateral</span>
         <button
           type="button"
           onClick={() => alternar(agentSlug, false)}
@@ -47,11 +47,8 @@ export function PainelLateral({
         </button>
       </div>
 
-      {trocas.length === 0 ? (
-        <p className={styles.vazio}>
-          Pergunte na caixa abaixo. A resposta vê a conversa até o último envio e não entra no histórico.
-        </p>
-      ) : (
+      {/* Sem texto de ajuda (Rica, 05/12: "vou usar isso todo dia"). */}
+      {trocas.length === 0 ? null : (
         <div role="log" aria-live="polite" style={{ display: 'grid', gap: 'var(--ck-space-2)' }}>
           {trocas.map((troca) => {
             const fase = troca.resposta === null ? 'pensando' : troca.falhou ? 'falhou' : 'respondida';

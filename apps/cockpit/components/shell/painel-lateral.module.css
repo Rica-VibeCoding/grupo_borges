@@ -51,8 +51,3 @@
 }
 .resposta[data-fase='pensando'] { color: var(--ck-state-thinking); }
 .resposta[data-fase='falhou'] { color: var(--ck-state-fail); }
-
-.vazio {
-  color: var(--ck-text-secondary);
-  font-size: var(--ck-text-sm);
-}

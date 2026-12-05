@@ -547,7 +547,9 @@ export function Composer({
           compact toma o lugar dela enquanto corre; a lateral aberta também.
           Colada na caixa, abaixo da fila e da linha da voz: as duas reservam
           espaço mesmo vazias e afastavam a faixa ~35px da caixa (Rica, 05/12). */}
-      {lateral.aberta ? (
+      {/* Aberta e sem pergunta: fica a faixa, com o botão aceso — painel vazio
+          era uma caixa de explicação acima da caixa (Rica, 05/12). */}
+      {lateral.aberta && lateral.trocas.length > 0 ? (
         <PainelLateral agentSlug={agentSlug} mandarPraPrincipal={(corpo) => enviar(corpo, true, 'text')} />
       ) : estadoCompact.fase === 'ocioso' ? (
         <BlocoDeComandos agentSlug={agentSlug} />

@@ -245,7 +245,7 @@ export function CampoDoComposer({
             emCaptura(modo)
               ? 'Ouvindo…'
               : lateral
-                ? 'Pergunte sem parar o agente'
+                ? 'Pergunta lateral'
                 : travaCompact
                 ? 'compactando… pode escrever, entra na fila'
                 : undefined
