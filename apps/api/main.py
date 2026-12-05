@@ -51,6 +51,7 @@ from routers import task_commits as task_commits_router
 from routers import tts as tts_router
 from routers import tasks as tasks_router
 from routers import vps as vps_router
+from services import lateral
 from services.compressao import GZipCorpoInteiro
 
 
@@ -134,12 +135,17 @@ async def lifespan(app: FastAPI):
     # Primeira lista de conversas depois do restart custava 9,7 s na VPS (F3):
     # o cache do parser esquenta aqui, em segundo plano, sem segurar a subida.
     aquecimento = asyncio.create_task(conversas_router.aquecer_cache(app))
+    faxina_lateral = asyncio.create_task(
+        lateral.faxinar_periodicamente(Path(settings.lateral_dir))
+    )
 
     yield
 
     await tela_agente_router.tela.servico.shutdown()
     await tela_agente_router.tela.pedidos.shutdown()
     aquecimento.cancel()
+    faxina_lateral.cancel()
+    await asyncio.gather(faxina_lateral, return_exceptions=True)
     if uploads_sweeper is not None:
         await uploads_sweeper.stop()
     if sweeper is not None:

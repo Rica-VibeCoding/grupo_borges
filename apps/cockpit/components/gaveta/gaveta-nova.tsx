@@ -31,7 +31,6 @@ import type { Agent } from '@grupo_borges/cockpit-core/cockpit-types';
 import { mostraConversaNoPainel } from '../conversa/conversa-no-painel';
 
 import { descreveAcaoBruta, descreveLigar } from '../shell/acoes-rapidas';
-import { BlocoDeComandos } from '../shell/bloco-de-comandos';
 import { BlocoDeCota } from '../shell/bloco-de-cota';
 import { BlocoDeMotor } from '../shell/bloco-de-motor';
 import { PortaDaConta } from './porta-da-conta';
@@ -181,11 +180,6 @@ function CartaoDaSessao({ v, agentSlug, fecharHref }: { v: Vida; agentSlug: stri
 
       <Avisos v={v} />
 
-      {pronto && v.dePe ? (
-        <Bloco cru>
-          <BlocoDeComandos agentSlug={agentSlug} aberto={v.aberto} />
-        </Bloco>
-      ) : null}
     </Cartao>
   );
 }

@@ -13,8 +13,8 @@
  * naturezas, e empurrá-las para a mesma fileira daria seis botões de ~55px num
  * iPhone — abaixo do alvo mínimo de toque, e sem dizer qual grupo é qual.
  *
- * Fica DEPOIS das ações de propósito: quando o agente trava, o que salva o Rica
- * é o Destravar, e ele não pode descer na tela para dar lugar à rotina.
+ * **05/12 — saiu da gaveta para a faixa acima da caixa** (Rica): os comandos e a
+ * Conversa lateral numa linha fixa, que o compact toma enquanto corre.
  *
  * O que não é óbvio e mora aqui:
  *
@@ -44,15 +44,14 @@ import {
 } from './comandos-do-painel';
 import { IconeDescartar } from './icones';
 import { usaCompact } from '../../lib/compact';
+import { alternar, usaLateral } from '../../lib/lateral';
+import styles from './faixa-do-composer.module.css';
 
 export type BlocoDeComandosProps = {
   agentSlug: string;
-  /** A gaveta está à vista. Fechou, a confirmação armada caduca — pergunta que
-   *  saiu da tela não pode esperar um toque distraído meia hora depois. */
-  aberto: boolean;
 };
 
-export function BlocoDeComandos({ agentSlug, aberto }: BlocoDeComandosProps) {
+export function BlocoDeComandos({ agentSlug }: BlocoDeComandosProps) {
   const [estado, setEstado] = useState<{ id: ComandoId; fase: FaseComando } | null>(null);
   const [falha, setFalha] = useState<Impedimento | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -64,11 +63,7 @@ export function BlocoDeComandos({ agentSlug, aberto }: BlocoDeComandosProps) {
   const compactEmVoo =
     estadoCompact.fase === 'compactando' || estadoCompact.fase === 'concluindo';
 
-  useEffect(() => {
-    if (aberto) return;
-    setEstado((atual) => (atual?.fase === 'confirmando' ? null : atual));
-    if (timer.current) clearTimeout(timer.current);
-  }, [aberto]);
+  const lateral = usaLateral(agentSlug);
 
   useEffect(() => () => {
     if (timer.current) clearTimeout(timer.current);
@@ -121,29 +116,8 @@ export function BlocoDeComandos({ agentSlug, aberto }: BlocoDeComandosProps) {
   const armado = estado?.fase === 'confirmando' ? COMANDOS.find((c) => c.id === estado.id) : null;
 
   return (
-    <section
-      aria-label="comandos"
-      className="flex shrink-0 flex-col border-b"
-      style={{
-        gap: 'var(--ck-space-2)',
-        padding: 'var(--ck-space-4)',
-        // O mesmo fio de luz que separa as ações rápidas da cota — separador
-        // dentro de superfície flutuante é `edge-light`, nunca o hairline (§2).
-        borderColor: 'var(--ck-edge-light)',
-      }}
-    >
-      <span
-        style={{
-          fontSize: 'var(--ck-text-xs)',
-          textTransform: 'uppercase',
-          letterSpacing: 'var(--ck-track-overline)',
-          color: 'var(--ck-text-secondary)',
-        }}
-      >
-        Comandos
-      </span>
-
-      <div className="flex" style={{ gap: 'var(--ck-space-2)' }}>
+    <>
+      <div role="group" aria-label="comandos" className={styles.faixa}>
         {COMANDOS.map((comando) => {
           const fase = faseDe(comando);
           const inerte = comandoInerte(fase);
@@ -159,43 +133,33 @@ export function BlocoDeComandos({ agentSlug, aberto }: BlocoDeComandosProps) {
               // "Compactando…" de quem não vê a tela (WCAG 2.5.3).
               aria-label={descreveComando(comando, fase)}
               title={comando.descricao}
-              className="ck-veil flex flex-1 items-center justify-center overflow-hidden border"
-              style={{
-                minHeight: 'var(--ck-touch-min)',
-                padding: '0 var(--ck-space-2)',
-                borderRadius: 'var(--ck-radius-frame)',
-                borderColor: 'var(--ck-edge-functional)',
-                fontSize: 'var(--ck-text-sm)',
-                whiteSpace: 'nowrap',
-                // A PALAVRA muda junto com a cor, nunca a cor sozinha (§3/§9.7).
-                color:
-                  fase === 'confirmando'
-                    ? 'var(--ck-state-attention)'
-                    : fase === 'entregue'
-                      ? 'var(--ck-state-ok)'
-                      : inerte
-                        ? 'var(--ck-text-secondary)'
-                        : 'var(--ck-text-primary)',
-                transition: 'color var(--ck-dur-fast) var(--ck-ease)',
-              }}
+              data-fase={fase}
+              className={styles.alvo}
             >
-              {rotulaComando(comando, fase)}
+              <span className={styles.chip}>{rotulaComando(comando, fase)}</span>
             </button>
           );
         })}
+        <button
+          type="button"
+          onClick={() => alternar(agentSlug)}
+          aria-pressed={lateral.aberta}
+          title="pergunta ao agente sem parar o que ele está fazendo; não entra no histórico"
+          className={styles.alvo}
+        >
+          <span className={styles.chip}>Conversa lateral</span>
+        </button>
       </div>
 
       {armado?.aviso ? (
-        // Largura cheia da gaveta: a frase que diz o que se perde não cabe nos
-        // ~110px do botão, e o rótulo lá dentro é sempre o curto "Confirmar?".
-        <p role="status" style={{ fontSize: 'var(--ck-text-xs)', color: 'var(--ck-state-attention)' }}>
+        <p role="status" className={styles.aviso}>
           {armado.aviso}
         </p>
       ) : null}
 
       {falha ? (
         <div className="flex items-start justify-between" style={{ gap: 'var(--ck-space-3)' }} role="alert">
-          <span style={{ fontSize: 'var(--ck-text-xs)', color: 'var(--ck-state-attention)' }}>
+          <span className={styles.aviso}>
             {falha.resumo} — {falha.saida}
           </span>
           <button
@@ -214,6 +178,6 @@ export function BlocoDeComandos({ agentSlug, aberto }: BlocoDeComandosProps) {
           </button>
         </div>
       ) : null}
-    </section>
+    </>
   );
 }

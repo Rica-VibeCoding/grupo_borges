@@ -34,6 +34,7 @@ import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { aparenciaDe, type AcaoEnvio } from './aparencia-envio';
 import { copyText } from '../../lib/clipboard';
 import { usaCompact } from '../../lib/compact';
+import { perguntar, usaLateral } from '../../lib/lateral';
 import { arquivoRetido, usaAnexo } from '../../lib/usa-anexo';
 import { usaRascunho } from '../../lib/usa-rascunho';
 import {
@@ -43,6 +44,8 @@ import {
 } from '../../lib/eco-pendente';
 import { MARCA_VOZ, usaEnvio, type OrigemEnvio } from '../../lib/usa-envio';
 import { BarraCompact } from './barra-compact';
+import { BlocoDeComandos } from './bloco-de-comandos';
+import { PainelLateral } from './painel-lateral';
 import { BlocoDaFila } from './bloco-da-fila';
 // import { BolinhaAgente } from './bolinha-agente'; — guardada, ver a linha do agora
 import { FILA_VAZIA, enfileira, retira, soltaPausa } from './fila-de-envio';
@@ -436,9 +439,21 @@ export function Composer({
     textareaRef.current?.focus();
   }
 
+  // CONVERSA LATERAL aberta: a caixa pergunta ao lado em vez de mandar pro
+  // agente. O anexo fica onde está — a lateral é só texto.
+  const lateral = usaLateral(agentSlug);
+  async function perguntarAoLado(corpo: string): Promise<boolean> {
+    if (!corpo.trim()) return false;
+    setTexto('');
+    setOrigemDoRascunho('text');
+    void perguntar(agentSlug, corpo);
+    return true;
+  }
+  const enviarDoCampo = lateral.aberta ? perguntarAoLado : enviar;
+
   function aoSubmeter(e: FormEvent) {
     e.preventDefault();
-    enviar(texto);
+    enviarDoCampo(texto);
   }
 
   function acionar(acao: AcaoEnvio) {
@@ -511,6 +526,13 @@ export function Composer({
       */}
       {/* A espera do `/compact` mora ACIMA da caixa e empurra tudo pra baixo —
           faixa fina da largura da coluna, nunca overlay nem modal. */}
+      {/* A FAIXA RESERVADA (Rica, 05/12): comandos e Conversa lateral. O
+          compact toma o lugar dela enquanto corre; a lateral aberta também. */}
+      {lateral.aberta ? (
+        <PainelLateral agentSlug={agentSlug} mandarPraPrincipal={(corpo) => enviar(corpo, true, 'text')} />
+      ) : estadoCompact.fase === 'ocioso' ? (
+        <BlocoDeComandos agentSlug={agentSlug} />
+      ) : null}
       <BarraCompact estado={estadoCompact} onDispensar={cancelarCompact} />
       {/* O "trocar mesmo?" do Claude Code, se aparecer apesar do chip esperar o
           ocioso e o back responder sozinho — ver `barra-pergunta-motor.tsx`. */}
@@ -549,7 +571,7 @@ export function Composer({
           setOrigemDoRascunho={setOrigemDoRascunho} textareaRef={textareaRef}
           substituicaoIntegralRef={substituicaoIntegralRef} formaDaCaixa={formaDaCaixa}
           modo={modo} anexo={anexo} tecladoTouch={tecladoTouch} retidoAnexo={retidoAnexo}
-          enviar={enviar} travaCompact={travaCompact}
+          enviar={enviarDoCampo} travaCompact={travaCompact} lateral={lateral.aberta}
         />
         <BaseDaCaixa
           agentSlug={agentSlug} agentName={agentName} motor={motor}

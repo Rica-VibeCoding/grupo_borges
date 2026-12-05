@@ -41,12 +41,14 @@ export type CampoDoComposerProps = {
   retidoAnexo: Retido | null;
   enviar: (corpo: string) => Promise<boolean>;
   travaCompact: boolean;
+  /** A Conversa lateral está aberta: o campo pergunta ao lado, não ao agente. */
+  lateral: boolean;
 };
 
 export function CampoDoComposer({
   agentSlug, agentName, texto, setTexto, setOrigemDoRascunho, textareaRef,
   substituicaoIntegralRef, formaDaCaixa, modo, anexo, tecladoTouch, retidoAnexo, enviar,
-  travaCompact,
+  travaCompact, lateral,
 }: CampoDoComposerProps) {
   // A bolha é decidida AQUI, não dentro dela: o véu do composer depende dela,
   // e o Popover vive num Portal que nunca recebe o Enter do campo. Derivada no
@@ -238,11 +240,13 @@ export function CampoDoComposer({
           // "aguarde" era a mesma promessa vazia da faixa: dizia para esperar
           // sem dizer o que aconteceria com o que ele escrevesse. Agora entra
           // na fila e sai sozinha, e o campo diz isso antes do primeiro Enter.
-          aria-label={`Mensagem para ${agentName}`}
+          aria-label={lateral ? `Pergunta lateral para ${agentName}` : `Mensagem para ${agentName}`}
           placeholder={
             emCaptura(modo)
               ? 'Ouvindo…'
-              : travaCompact
+              : lateral
+                ? 'Pergunte sem parar o agente'
+                : travaCompact
                 ? 'compactando… pode escrever, entra na fila'
                 : undefined
           }

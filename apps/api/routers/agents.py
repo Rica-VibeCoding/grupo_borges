@@ -78,6 +78,7 @@ from services import (
     claude_runtime,
     codex_reader,
     desligamento_deliberado,
+    lateral,
     proxy_catalog,
     rewind,
     tmux_driver,
@@ -5010,6 +5011,48 @@ async def post_agent_clear(slug: str, request: Request) -> dict[str, Any]:
     agent = await _get_agent_or_404(request, slug)
     delivered = await _send_tmux_or_409(agent["tmux_session"], "/clear")
     return {"tmux_delivered": delivered, "sent_at": int(time.time())}
+
+
+class LateralPedido(BaseModel):
+    id: uuid.UUID
+    pergunta: str = Field(min_length=1, max_length=2000)
+
+
+async def _caixa_lateral(request: Request, slug: str) -> tuple[Path, str]:
+    agent = await _get_agent_or_404(request, slug)
+    runtime = await claude_runtime.runtime_for_agent(agent)
+    if runtime is None or runtime.session_id is None:
+        raise HTTPException(status_code=409, detail="mod_ausente")
+    return Path(request.app.state.settings.lateral_dir), runtime.session_id
+
+
+async def _consultar_lateral(caixa: Path, sid: str, id: uuid.UUID, espera: float) -> JSONResponse:
+    limite = time.monotonic() + espera
+    while True:
+        resultado = await asyncio.to_thread(lateral.consultar, caixa, sid, id)
+        if resultado is None:
+            raise HTTPException(status_code=404, detail="lateral_nao_encontrada")
+        if resultado["estado"] != "pensando":
+            return JSONResponse(resultado)
+        restante = limite - time.monotonic()
+        if restante <= 0:
+            return JSONResponse(resultado, status_code=202)
+        await asyncio.sleep(min(0.2, restante))
+
+
+@router.post("/{slug}/lateral", responses={202: {"description": "Pensando"}})
+async def post_agent_lateral(slug: str, body: LateralPedido, request: Request) -> JSONResponse:
+    caixa, sid = await _caixa_lateral(request, slug)
+    erro = await asyncio.to_thread(lateral.iniciar, caixa, sid, body.id, body.pergunta)
+    if erro is not None:
+        raise HTTPException(status_code=409, detail=erro)
+    return await _consultar_lateral(caixa, sid, body.id, lateral.ESPERA_POST_S)
+
+
+@router.get("/{slug}/lateral/{id}", responses={202: {"description": "Pensando"}})
+async def get_agent_lateral(slug: str, id: uuid.UUID, request: Request) -> JSONResponse:
+    caixa, sid = await _caixa_lateral(request, slug)
+    return await _consultar_lateral(caixa, sid, id, 0)
 
 
 class RewindPedido(BaseModel):

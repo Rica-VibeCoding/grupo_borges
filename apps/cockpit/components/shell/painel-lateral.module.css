@@ -1,0 +1,58 @@
+/* A conversa lateral acima da caixa: superfície da mesa (`nav`) com o fio de luz, para se
+ * separar do feed sem sombra (§1.3). Acromático: não é estado, então não gasta matiz (§1.4) —
+ * o violeta aparece só no "pensando…", que é estado. */
+.painel {
+  display: grid;
+  gap: var(--ck-space-2);
+  max-height: 45dvh;
+  overflow-y: auto;
+  padding: var(--ck-space-3) var(--ck-space-3) var(--ck-space-2);
+  border-radius: var(--ck-radius-caixa);
+  background: var(--ck-surface-nav);
+  box-shadow: inset 0 1px 0 0 var(--ck-edge-light);
+  overscroll-behavior: contain;
+}
+
+.cabeca {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 32px;
+  color: var(--ck-text-secondary);
+  font-size: var(--ck-text-sm);
+}
+
+.troca {
+  display: grid;
+  gap: var(--ck-space-1);
+  padding-top: var(--ck-space-2);
+  border-top: 1px solid var(--ck-edge-hairline);
+}
+.troca:first-of-type {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.pergunta {
+  color: var(--ck-text-primary);
+  font-size: var(--ck-text-sm);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.resposta {
+  padding-left: var(--ck-space-3);
+  border-left: 2px solid var(--ck-edge-hairline);
+  color: var(--ck-text-primary);
+  font-size: var(--ck-text-sm);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.resposta[data-fase='pensando'] { color: var(--ck-state-thinking); }
+.resposta[data-fase='falhou'] { color: var(--ck-state-fail); }
+
+.vazio {
+  color: var(--ck-text-secondary);
+  font-size: var(--ck-text-sm);
+}

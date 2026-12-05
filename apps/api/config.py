@@ -53,6 +53,7 @@ class Settings(BaseSettings):
     workspaces_root: str = ""  # raiz dos workspaces dos 6 agentes (opcional, info)
     db_path: str = str(API_ROOT / "data" / "grupo_borges.db")
     claude_projects_dir: str = str(Path.home() / ".claude" / "projects")
+    lateral_dir: str = str(Path.home() / ".claude" / "lateral")  # absoluto, compartilhado com o mod
     # Opt-in local; vazio conserva a cerca histórica da VPS.
     allowed_workspace_roots: str = ""  # caminhos absolutos separados por ':'
     tmux_socket_overrides: str = ""  # JSON sessão → socket; vazio usa o template

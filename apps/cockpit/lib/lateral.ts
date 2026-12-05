@@ -1,0 +1,122 @@
+'use client';
+
+/**
+ * A CONVERSA LATERAL — pergunta ao agente sem parar o turno dele.
+ *
+ * Quem responde é o mod `pergunta-lateral`, de dentro da sessão viva (o mesmo
+ * fork do `/btw`: vê a conversa até o último envio, sem ferramenta, fora do
+ * histórico). A API só leva a pergunta até a caixa dele e devolve a resposta:
+ * POST `/api/agents/{slug}/lateral` responde na hora ou com `pensando`, e o
+ * GET do mesmo id é consultado até sair dali.
+ *
+ * As trocas ficam na memória da aba, por agente, como no terminal: fechar o
+ * painel não apaga, recarregar a página apaga. Teto de 5, a mais nova em cima.
+ */
+import { useSyncExternalStore } from 'react';
+
+export type Troca = {
+  id: string;
+  pergunta: string;
+  /** `null` enquanto o mod pensa. */
+  resposta: string | null;
+  falhou: boolean;
+  enviada: boolean;
+};
+
+type EstadoLateral = { aberta: boolean; trocas: Troca[] };
+
+const TETO_DE_TROCAS = 5;
+const INTERVALO_DA_CONSULTA_MS = 1500;
+const VAZIO: EstadoLateral = { aberta: false, trocas: [] };
+
+const estados = new Map<string, EstadoLateral>();
+const ouvintes = new Map<string, Set<() => void>>();
+
+function ler(slug: string): EstadoLateral {
+  return estados.get(slug) ?? VAZIO;
+}
+
+function gravar(slug: string, muda: (atual: EstadoLateral) => EstadoLateral) {
+  estados.set(slug, muda(ler(slug)));
+  ouvintes.get(slug)?.forEach((avisa) => avisa());
+}
+
+function mudaTroca(slug: string, id: string, muda: Partial<Troca>) {
+  gravar(slug, (e) => ({ ...e, trocas: e.trocas.map((t) => (t.id === id ? { ...t, ...muda } : t)) }));
+}
+
+/** O que a API recusou, na língua de quem lê. Detalhe desconhecido sai como veio. */
+export function motivoDaRecusa(status: number, detalhe: string): string {
+  if (detalhe === 'mod_ausente') return 'O agente ainda não tem a conversa lateral: religue ele para ganhar.';
+  if (detalhe === 'lateral_em_curso') return 'Já tem uma pergunta lateral em andamento neste agente.';
+  return `Sem resposta (${status}${detalhe ? ` ${detalhe}` : ''}).`;
+}
+
+type Corpo = { estado?: string; ok?: boolean; texto?: string; detail?: string };
+
+async function consultar(slug: string, id: string, resposta: Response): Promise<void> {
+  let atual = resposta;
+  for (;;) {
+    const corpo: Corpo = await atual.json().catch(() => ({}));
+    if (!atual.ok) {
+      mudaTroca(slug, id, { resposta: motivoDaRecusa(atual.status, String(corpo.detail ?? '')), falhou: true });
+      return;
+    }
+    if (corpo.estado !== 'pensando') {
+      const ok = corpo.estado === 'respondida' && corpo.ok !== false;
+      mudaTroca(slug, id, { resposta: (corpo.texto ?? '').trim() || 'Resposta vazia.', falhou: !ok });
+      return;
+    }
+    await new Promise((pronto) => setTimeout(pronto, INTERVALO_DA_CONSULTA_MS));
+    atual = await fetch(`/api/agents/${encodeURIComponent(slug)}/lateral/${encodeURIComponent(id)}`);
+  }
+}
+
+export async function perguntar(slug: string, texto: string): Promise<void> {
+  const pergunta = texto.trim();
+  if (!pergunta) return;
+  // Fora de https (Tailscale por IP) o navegador não expõe `randomUUID`.
+  const id =
+    globalThis.crypto?.randomUUID?.() ??
+    'xxxxxxxx-xxxx-4xxx-8xxx-xxxxxxxxxxxx'.replace(/x/g, () => Math.floor(Math.random() * 16).toString(16));
+  gravar(slug, (e) => ({
+    ...e,
+    trocas: [{ id, pergunta, resposta: null, falhou: false, enviada: false }, ...e.trocas].slice(0, TETO_DE_TROCAS),
+  }));
+  try {
+    const resposta = await fetch(`/api/agents/${encodeURIComponent(slug)}/lateral`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id, pergunta }),
+    });
+    await consultar(slug, id, resposta);
+  } catch {
+    mudaTroca(slug, id, { resposta: 'Sem conexão com o cockpit.', falhou: true });
+  }
+}
+
+/** O texto que vai pro principal: pergunta e resposta, como o mod do terminal manda. */
+export function textoPraPrincipal(troca: Troca): string {
+  return `Da conversa lateral:\n\nPergunta: ${troca.pergunta}\n\nResposta: ${troca.resposta}\n\nSiga a partir daqui.`;
+}
+
+export function marcarEnviada(slug: string, id: string) {
+  mudaTroca(slug, id, { enviada: true });
+}
+
+export function alternar(slug: string, aberta?: boolean) {
+  gravar(slug, (e) => ({ ...e, aberta: aberta ?? !e.aberta }));
+}
+
+export function usaLateral(slug: string): EstadoLateral {
+  return useSyncExternalStore(
+    (avisa) => {
+      const lista = ouvintes.get(slug) ?? new Set();
+      lista.add(avisa);
+      ouvintes.set(slug, lista);
+      return () => lista.delete(avisa);
+    },
+    () => ler(slug),
+    () => VAZIO,
+  );
+}

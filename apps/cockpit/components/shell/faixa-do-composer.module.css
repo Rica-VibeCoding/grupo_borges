@@ -1,0 +1,53 @@
+/* A FAIXA RESERVADA acima da caixa (Rica, 05/12): os comandos e a conversa lateral numa linha só.
+ * O compact, quando corre, toma o lugar dela — a caixa não pula. */
+.faixa {
+  display: flex;
+  align-items: center;
+  gap: var(--ck-space-2);
+  min-height: var(--ck-touch-min);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.faixa::-webkit-scrollbar { display: none; }
+
+/* Alvo de 44px (§4), desenho de 32px: a pílula mora dentro do alvo. */
+.alvo {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  min-height: var(--ck-touch-min);
+  border-radius: var(--ck-radius-pill);
+  font-size: var(--ck-text-sm);
+  white-space: nowrap;
+  color: var(--ck-text-primary);
+  transition: color var(--ck-dur-fast) var(--ck-ease);
+}
+.alvo[aria-disabled='true'] { color: var(--ck-text-secondary); }
+.alvo[data-fase='entregue'] { color: var(--ck-state-ok); }
+.alvo[data-fase='confirmando'] { color: var(--ck-state-attention); }
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ck-space-2);
+  height: 32px;
+  padding: 0 var(--ck-space-3);
+  border: 1px solid var(--ck-edge-composer);
+  border-radius: var(--ck-radius-pill);
+  background: var(--ck-surface-nav);
+  overflow: clip;
+}
+.alvo:hover .chip { background: color-mix(in oklch, var(--ck-surface-nav), white 3%); }
+.alvo:active .chip { background: color-mix(in oklch, var(--ck-surface-nav), white 5%); }
+.alvo:focus-visible { outline: none; }
+.alvo:focus-visible .chip { border-color: var(--ck-edge-composer-foco); }
+/* Ligado: a pílula acende como a borda da caixa em foco — sem cor, a palavra muda junto. */
+.alvo[aria-pressed='true'] .chip {
+  border-color: var(--ck-edge-composer-foco);
+  background: var(--ck-surface-raised);
+}
+
+.aviso {
+  font-size: var(--ck-text-xs);
+  color: var(--ck-state-attention);
+}
