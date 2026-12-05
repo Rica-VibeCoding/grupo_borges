@@ -976,6 +976,34 @@ def test_send_limpa_campo_armado_quando_solicitado(rascunho, limpezas, caplog) -
     )
 
 
+def test_limpar_campo_nao_apaga_digitacao_que_chega_depois_do_campo_vazio() -> None:
+    # A segunda leitura antes do paste fecha a corrida com uma pessoa digitando:
+    # o campo estava vazio, então o que apareceu é dela — recusa, não limpa.
+    pane = _FakePane("/compact")
+    patches = _driver_patches(pane)
+
+    def pessoa_digita(*_args: object) -> int:
+        pane.state = "armed"
+        pane.visible_text = "texto que o Rica começou agora"
+        return 0
+
+    with (
+        patches[0],
+        patches[1],
+        patches[2],
+        patches[3],
+        patches[4],
+        patches[5],
+        patches[6],
+        patch("services.tmux_driver._count_payload_prompt_lines", side_effect=pessoa_digita),
+    ):
+        result = tmux_driver._send_message_sync("pane-teste", "/compact", limpar_campo=True)
+
+    assert (result.outcome, result.reason) == ("refused", "input_ocupado_ou_travado")
+    assert pane.visible_text == "texto que o Rica começou agora"
+    assert (pane.clear_count, pane.paste_count) == (0, 0)
+
+
 def test_send_recusa_se_campo_continua_armado_apos_limpeza() -> None:
     pane = _ClearNoOpPane("/compact")
     pane.state = "armed"

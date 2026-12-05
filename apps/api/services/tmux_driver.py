@@ -2472,10 +2472,9 @@ def _send_message_sync(
                 # entre a observação anterior e uma digitação humana.
                 latest_snapshot = _capture_input_snapshot(pane)
                 telemetry.observe(latest_snapshot)
-                if latest_snapshot.state != "empty" and not (
-                    limpar_campo
-                    and _clear_armed_input(pane, session_name, latest_snapshot, telemetry)
-                ):
+                # Aqui o campo já foi provado vazio: texto novo é de uma pessoa
+                # digitando agora, e nem `limpar_campo` autoriza apagar.
+                if latest_snapshot.state != "empty":
                     log.warning("tmux input mudou antes do paste: session=%s", session_name)
                     reason = (
                         "input_ocupado_ou_travado"
