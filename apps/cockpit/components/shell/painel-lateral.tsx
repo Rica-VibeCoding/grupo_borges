@@ -7,6 +7,7 @@
  * aparecem as respostas e o "Mandar pro principal", que entrega pergunta e
  * resposta pelo envio normal — fila, compact e tudo que já protege o campo.
  */
+import { useState } from 'react';
 import { alternar, marcarEnviada, textoPraPrincipal, usaLateral, type Troca } from '../../lib/lateral';
 import faixa from './faixa-do-composer.module.css';
 import { IconeDescartar } from './icones';
@@ -21,9 +22,17 @@ export function PainelLateral({
   mandarPraPrincipal: (texto: string) => Promise<boolean>;
 }) {
   const { trocas } = usaLateral(agentSlug);
+  // O envio pela retomada não tem a trava de toque duplo do campo: a trava é esta.
+  const [mandando, setMandando] = useState<string | null>(null);
 
   async function mandar(troca: Troca) {
-    if (await mandarPraPrincipal(textoPraPrincipal(troca))) marcarEnviada(agentSlug, troca.id);
+    if (mandando) return;
+    setMandando(troca.id);
+    try {
+      if (await mandarPraPrincipal(textoPraPrincipal(troca))) marcarEnviada(agentSlug, troca.id);
+    } finally {
+      setMandando(null);
+    }
   }
 
   return (
@@ -62,7 +71,7 @@ export function PainelLateral({
                   <button
                     type="button"
                     className={`${faixa.alvo} ${styles.mandar}`}
-                    aria-disabled={troca.enviada}
+                    aria-disabled={troca.enviada || mandando !== null}
                     onClick={() => (troca.enviada ? undefined : void mandar(troca))}
                     style={{ justifySelf: 'start', minHeight: 'var(--ck-touch-min)' }}
                   >

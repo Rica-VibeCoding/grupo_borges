@@ -27,12 +27,16 @@ type EstadoLateral = { aberta: boolean; trocas: Troca[] };
 
 const TETO_DE_TROCAS = 5;
 const INTERVALO_DA_CONSULTA_MS = 1500;
+/** O prazo do servidor (90 s) e folga: até ali uma consulta que caiu se repete. */
+const DESISTE_DA_CONSULTA_MS = 100_000;
+/** O `max_length` da API. */
+export const TETO_DA_PERGUNTA = 2000;
 const VAZIO: EstadoLateral = { aberta: false, trocas: [] };
 
 const estados = new Map<string, EstadoLateral>();
 const ouvintes = new Map<string, Set<() => void>>();
 
-function ler(slug: string): EstadoLateral {
+export function ler(slug: string): EstadoLateral {
   return estados.get(slug) ?? VAZIO;
 }
 
@@ -59,7 +63,8 @@ async function consultar(slug: string, id: string, resposta: Response): Promise<
   for (;;) {
     const corpo: Corpo = await atual.json().catch(() => ({}));
     if (!atual.ok) {
-      mudaTroca(slug, id, { resposta: motivoDaRecusa(atual.status, String(corpo.detail ?? '')), falhou: true });
+      const detalhe = typeof corpo.detail === 'string' ? corpo.detail : '';
+      mudaTroca(slug, id, { resposta: motivoDaRecusa(atual.status, detalhe), falhou: true });
       return;
     }
     if (corpo.estado !== 'pensando') {
@@ -67,8 +72,21 @@ async function consultar(slug: string, id: string, resposta: Response): Promise<
       mudaTroca(slug, id, { resposta: (corpo.texto ?? '').trim() || 'Resposta vazia.', falhou: !ok });
       return;
     }
+    atual = await consultaDeNovo(slug, id);
+  }
+}
+
+/** Uma consulta que caiu (iPhone em segundo plano, Tailscale piscando) não
+ *  condena a pergunta: o servidor segue com ela até o prazo dele. */
+async function consultaDeNovo(slug: string, id: string): Promise<Response> {
+  const desiste = Date.now() + DESISTE_DA_CONSULTA_MS;
+  for (;;) {
     await new Promise((pronto) => setTimeout(pronto, INTERVALO_DA_CONSULTA_MS));
-    atual = await fetch(`/api/agents/${encodeURIComponent(slug)}/lateral/${encodeURIComponent(id)}`);
+    try {
+      return await fetch(`/api/agents/${encodeURIComponent(slug)}/lateral/${encodeURIComponent(id)}`);
+    } catch (erro) {
+      if (Date.now() > desiste) throw erro;
+    }
   }
 }
 
@@ -79,10 +97,17 @@ export async function perguntar(slug: string, texto: string): Promise<void> {
   const id =
     globalThis.crypto?.randomUUID?.() ??
     'xxxxxxxx-xxxx-4xxx-8xxx-xxxxxxxxxxxx'.replace(/x/g, () => Math.floor(Math.random() * 16).toString(16));
+  const grande = pergunta.length > TETO_DA_PERGUNTA;
   gravar(slug, (e) => ({
     ...e,
-    trocas: [{ id, pergunta, resposta: null, falhou: false, enviada: false }, ...e.trocas].slice(0, TETO_DE_TROCAS),
+    trocas: [
+      grande
+        ? { id, pergunta: `${pergunta.slice(0, 120)}…`, resposta: `Grande demais: o limite é ${TETO_DA_PERGUNTA} caracteres. O texto continua na caixa.`, falhou: true, enviada: false }
+        : { id, pergunta, resposta: null, falhou: false, enviada: false },
+      ...e.trocas,
+    ].slice(0, TETO_DE_TROCAS),
   }));
+  if (grande) return;
   try {
     const resposta = await fetch(`/api/agents/${encodeURIComponent(slug)}/lateral`, {
       method: 'POST',

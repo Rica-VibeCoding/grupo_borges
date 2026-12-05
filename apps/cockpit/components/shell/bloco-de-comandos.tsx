@@ -25,8 +25,8 @@
  *   escrever no meio do resumo, que é o acidente de 05/08 que custou uma
  *   mensagem dele. Acende antes do POST pelo mesmo motivo que o composer:
  *   a barra nasce com o clique, não com o 200. Falhou o envio, apaga.
- * - **O painel não é buscado aqui.** `dePe` chega por prop do `BlocoDeAcoes`,
- *   que já leu o `/painel` — duas buscas do mesmo recurso divergiriam na tela.
+ * - **Fora do ar, a faixa some** — quem esconde é o composer, pelo status da
+ *   frota; e esconde sem desmontar, para o aviso de falha sobreviver à barra.
  */
 import { useEffect, useRef, useState } from 'react';
 import { postAgentInput } from '../../lib/acoes-no-agente.ts';

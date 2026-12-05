@@ -34,7 +34,7 @@ import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { aparenciaDe, type AcaoEnvio } from './aparencia-envio';
 import { copyText } from '../../lib/clipboard';
 import { usaCompact } from '../../lib/compact';
-import { perguntar, usaLateral } from '../../lib/lateral';
+import { perguntar, TETO_DA_PERGUNTA, usaLateral } from '../../lib/lateral';
 import { arquivoRetido, usaAnexo } from '../../lib/usa-anexo';
 import { usaRascunho } from '../../lib/usa-rascunho';
 import {
@@ -444,8 +444,11 @@ export function Composer({
   const lateral = usaLateral(agentSlug);
   async function perguntarAoLado(corpo: string): Promise<boolean> {
     if (!corpo.trim()) return false;
-    setTexto('');
-    setOrigemDoRascunho('text');
+    // Passou do teto, o texto fica na caixa para ser cortado — o aviso sai no painel.
+    if (corpo.trim().length <= TETO_DA_PERGUNTA) {
+      setTexto('');
+      setOrigemDoRascunho('text');
+    }
     void perguntar(agentSlug, corpo);
     return true;
   }
@@ -551,9 +554,14 @@ export function Composer({
           era uma caixa de explicação acima da caixa (Rica, 05/12). */}
       {lateral.aberta && lateral.trocas.length > 0 ? (
         <PainelLateral agentSlug={agentSlug} mandarPraPrincipal={(corpo) => enviar(corpo, true, 'text')} />
-      ) : estadoCompact.fase === 'ocioso' ? (
-        <BlocoDeComandos agentSlug={agentSlug} />
-      ) : null}
+      ) : (
+        // ESCONDIDO, não desmontado: o `/compact` acende a barra antes do POST,
+        // e desmontar aqui jogava fora o aviso de falha que volta depois dele.
+        // Agente fora do ar: comando nenhum tem pane para chegar.
+        <div hidden={estadoCompact.fase !== 'ocioso' || daFrota?.status === 'offline'}>
+          <BlocoDeComandos agentSlug={agentSlug} />
+        </div>
+      )}
       {/* A espera do `/compact` no lugar da faixa, colada na caixa (Rica, 05/12) —
           nunca overlay nem modal. */}
       <BarraCompact estado={estadoCompact} onDispensar={cancelarCompact} />

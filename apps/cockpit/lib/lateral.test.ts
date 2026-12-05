@@ -1,0 +1,42 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+
+import { ler, perguntar, TETO_DA_PERGUNTA } from './lateral.ts';
+
+const json = (corpo: unknown, status = 200) =>
+  new Response(JSON.stringify(corpo), { status, headers: { 'Content-Type': 'application/json' } });
+
+test('uma consulta que cai no meio não condena a pergunta', async () => {
+  let gets = 0;
+  globalThis.fetch = (async (_url: string, init?: RequestInit) => {
+    if (init?.method === 'POST') return json({ estado: 'pensando' });
+    gets += 1;
+    if (gets === 1) throw new TypeError('Load failed');
+    return json({ estado: 'respondida', ok: true, texto: 'feito' });
+  }) as typeof fetch;
+  await perguntar('teste-queda', 'e aí?');
+  const [troca] = ler('teste-queda').trocas;
+  assert.equal(troca.falhou, false);
+  assert.equal(troca.resposta, 'feito');
+  assert.equal(gets, 2);
+});
+
+test('pergunta acima do teto não vai pra API e avisa em texto', async () => {
+  let chamadas = 0;
+  globalThis.fetch = (async () => {
+    chamadas += 1;
+    return json({});
+  }) as typeof fetch;
+  await perguntar('teste-teto', 'x'.repeat(TETO_DA_PERGUNTA + 1));
+  const [troca] = ler('teste-teto').trocas;
+  assert.equal(chamadas, 0);
+  assert.equal(troca.falhou, true);
+  assert.match(troca.resposta ?? '', /limite/);
+});
+
+test('detalhe que não é texto (422 do FastAPI) não vira [object Object]', async () => {
+  globalThis.fetch = (async () => json({ detail: [{ msg: 'x' }] }, 422)) as typeof fetch;
+  await perguntar('teste-422', 'oi');
+  const [troca] = ler('teste-422').trocas;
+  assert.doesNotMatch(troca.resposta ?? '', /object/);
+});

@@ -37,8 +37,8 @@
   background: var(--ck-surface-nav);
   overflow: clip;
 }
-.alvo:hover .chip { background: color-mix(in oklch, var(--ck-surface-nav), white 3%); }
-.alvo:active .chip { background: color-mix(in oklch, var(--ck-surface-nav), white 5%); }
+.alvo:hover .chip { background: var(--ck-surface-composer); }
+.alvo:active .chip { background: var(--ck-surface-raised); }
 .alvo:focus-visible { outline: none; }
 .alvo:focus-visible .chip { border-color: var(--ck-edge-composer-foco); }
 /* Ligado: a pílula acende no azul da conversa lateral, o mesmo da caixa. */
