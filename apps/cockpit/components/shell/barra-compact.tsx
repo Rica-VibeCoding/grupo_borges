@@ -177,7 +177,7 @@ export function BarraCompact({
     // receita é a dos avisos da voz: o que aconteceu + o que fazer + dismiss.
     return (
       <div
-        className="ck-sobre-material ck-barra-entra mx-auto flex w-full items-start justify-between"
+        className="ck-barra-entra mx-auto flex w-full items-start justify-between"
         style={{
           maxWidth: 'var(--ck-w-composer)',
           padding: '0 var(--ck-space-2)',
@@ -221,7 +221,7 @@ export function BarraCompact({
     // montagem — as fases seguintes reaproveitam o nó e não repetem.
     <MotionConfig reducedMotion="user">
       <div
-        className={`ck-sobre-material ck-barra-entra mx-auto w-full ${styles.barra}`}
+        className={`ck-barra-entra mx-auto w-full ${styles.barra}`}
         data-fase={concluindo ? 'feita' : quaseLa ? 'quase' : 'enchendo'}
         style={{ maxWidth: 'var(--ck-w-composer)' }}
       >

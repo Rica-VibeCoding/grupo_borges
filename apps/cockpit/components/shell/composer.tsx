@@ -524,9 +524,6 @@ export function Composer({
         />
       </motion.div>
       */}
-      {/* A espera do `/compact` mora ACIMA da caixa e empurra tudo pra baixo —
-          faixa fina da largura da coluna, nunca overlay nem modal. */}
-      <BarraCompact estado={estadoCompact} onDispensar={cancelarCompact} />
       {/* O "trocar mesmo?" do Claude Code, se aparecer apesar do chip esperar o
           ocioso e o back responder sozinho — ver `barra-pergunta-motor.tsx`. */}
       <BarraPerguntaMotor agentSlug={agentSlug} />
@@ -555,6 +552,9 @@ export function Composer({
       ) : estadoCompact.fase === 'ocioso' ? (
         <BlocoDeComandos agentSlug={agentSlug} />
       ) : null}
+      {/* A espera do `/compact` no lugar da faixa, colada na caixa (Rica, 05/12) —
+          nunca overlay nem modal. */}
+      <BarraCompact estado={estadoCompact} onDispensar={cancelarCompact} />
       <CaixaDoComposer
         agentSlug={agentSlug}
         pesquisaAtiva={pesquisaAtiva}
