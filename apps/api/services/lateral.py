@@ -18,6 +18,7 @@ ESPERA_POST_S = 20
 PRAZO_RESPOSTA_S = 90
 _VALIDADE_VIVO_S = 30
 _RETENCAO_S = 600
+_RETENCAO_RESULTADO_S = 60
 log = logging.getLogger(__name__)
 
 
@@ -38,13 +39,13 @@ def _mtime(arquivo: Path) -> float | None:
     return info.st_mtime if stat.S_ISREG(info.st_mode) else None
 
 
-def _gravar_pergunta(arquivo: Path, pergunta: str) -> None:
+def _gravar_json(arquivo: Path, dados: dict[str, str | bool]) -> None:
     with tempfile.NamedTemporaryFile(
         mode="w", encoding="utf-8", dir=arquivo.parent, suffix=".tmp", delete=False
     ) as temporario:
         caminho = Path(temporario.name)
         try:
-            json.dump({"pergunta": pergunta}, temporario, ensure_ascii=False)
+            json.dump(dados, temporario, ensure_ascii=False)
             temporario.flush()
             caminho.replace(arquivo)
         finally:
@@ -55,12 +56,14 @@ def iniciar(caixa: Path, sid: str, id: UUID, pergunta: str) -> str | None:
     if not caixa.is_dir():
         return "mod_ausente"
     with _travar(caixa):
+        arquivo = caixa / f"{sid}.{id}.pergunta"
+        if _mtime(arquivo.with_suffix(".resultado")) is not None:
+            return None
         agora = time.time()
         vivo = _mtime(caixa / f"{sid}.vivo")
         if vivo is None or agora - vivo >= _VALIDADE_VIVO_S:
             return "mod_ausente"
 
-        arquivo = caixa / f"{sid}.{id}.pergunta"
         if arquivo.exists() or arquivo.with_suffix(".resposta").exists():
             return "lateral_em_curso"
         for pendente in caixa.glob(f"{sid}.*.pergunta"):
@@ -68,7 +71,7 @@ def iniciar(caixa: Path, sid: str, id: UUID, pergunta: str) -> str | None:
             if (enviada is not None and agora - enviada < PRAZO_RESPOSTA_S
                     and _mtime(pendente.with_suffix(".resposta")) is None):
                 return "lateral_em_curso"
-        _gravar_pergunta(arquivo, pergunta)
+        _gravar_json(arquivo, {"pergunta": pergunta})
     return None
 
 
@@ -77,6 +80,13 @@ def consultar(caixa: Path, sid: str, id: UUID) -> dict[str, str | bool] | None:
         return None
     with _travar(caixa):
         pergunta = caixa / f"{sid}.{id}.pergunta"
+        final = pergunta.with_suffix(".resultado")
+        entregue = _mtime(final)
+        if entregue is not None:
+            if time.time() - entregue >= _RETENCAO_RESULTADO_S:
+                return None
+            return json.loads(final.read_text(encoding="utf-8"))
+
         enviada = _mtime(pergunta)
         if enviada is None:
             return None
@@ -100,6 +110,7 @@ def consultar(caixa: Path, sid: str, id: UUID) -> dict[str, str | bool] | None:
         else:
             return {"estado": "pensando"}
 
+        _gravar_json(final, resultado)
         pergunta.unlink(missing_ok=True)
         resposta.unlink(missing_ok=True)
         return resultado
@@ -109,11 +120,18 @@ def faxinar(caixa: Path) -> None:
     if not caixa.is_dir():
         return
     with _travar(caixa):
-        limite = time.time() - _RETENCAO_S
+        agora = time.time()
         for arquivo in caixa.iterdir():
-            if arquivo.suffix in {".pergunta", ".resposta", ".vivo", ".tmp"}:
+            if arquivo.suffix == ".resultado":
+                entregue = _mtime(arquivo)
+                if entregue is not None and agora - entregue >= _RETENCAO_RESULTADO_S:
+                    # Completa a limpeza se o processo caiu depois de gravar o resultado.
+                    arquivo.with_suffix(".pergunta").unlink(missing_ok=True)
+                    arquivo.with_suffix(".resposta").unlink(missing_ok=True)
+                    arquivo.unlink(missing_ok=True)
+            elif arquivo.suffix in {".pergunta", ".resposta", ".vivo", ".tmp"}:
                 mtime = _mtime(arquivo)
-                if mtime is not None and mtime < limite:
+                if mtime is not None and agora - mtime > _RETENCAO_S:
                     arquivo.unlink(missing_ok=True)
 
 

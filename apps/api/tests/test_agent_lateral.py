@@ -5,6 +5,7 @@ import json
 import os
 import time
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from uuid import uuid4
 
@@ -92,6 +93,9 @@ async def test_post_aguarda_resposta_e_limpa_a_caixa(client, caixa, monkeypatch)
     assert resultado.status_code == 200
     assert resultado.json() == {"estado": "respondida", "ok": True, "texto": "Era o README."}
     assert not pergunta.exists() and not resposta.exists()
+    repetida = await client.get(f"{URL}/{pedido['id']}")
+    assert repetida.status_code == 200
+    assert repetida.json() == resultado.json()
 
 
 async def test_get_consulta_resposta_tardia_com_erro_do_mod(client, caixa):
@@ -113,7 +117,41 @@ async def test_get_consulta_resposta_tardia_com_erro_do_mod(client, caixa):
         "estado": "respondida", "ok": False, "texto": "Mande a primeira mensagem antes.",
     }
     assert not pergunta.exists() and not resposta.exists()
+    repetida = await client.get(consulta)
+    assert repetida.status_code == 200
+    assert repetida.json() == get.json()
+
+
+async def test_resultado_final_fica_por_60_segundos_sem_reabrir_pergunta(client, caixa, monkeypatch):
+    (caixa / f"{SID}.vivo").touch()
+    pedido = _pedido()
+    consulta = f"{URL}/{pedido['id']}"
+    assert (await client.post(URL, json=pedido)).status_code == 202
+    pergunta = _pergunta(caixa, pedido)
+    resposta = _responder(pergunta)
+    # O prazo de consulta começa na primeira entrega, mesmo com a resposta já na caixa.
+    _envelhecer(pergunta, 80)
+    _envelhecer(resposta, 75)
+    primeira = await client.get(consulta)
+    assert primeira.status_code == 200
+    agora = time.time()
+    reenvio = await client.post(URL, json=pedido)
+    assert reenvio.status_code == 200
+    assert reenvio.json() == primeira.json()
+    assert not pergunta.exists() and not resposta.exists()
+    assert (await client.post(URL, json=_pedido())).status_code == 202
+
+    relogio = SimpleNamespace(time=lambda: agora + 59)
+    monkeypatch.setattr(lateral, "time", relogio)
+    lateral.faxinar(caixa)
+    repetida = await client.get(consulta)
+    assert repetida.status_code == 200
+    assert repetida.json() == primeira.json()
+
+    relogio.time = lambda: agora + 60
     assert (await client.get(consulta)).status_code == 404
+    lateral.faxinar(caixa)
+    assert not list(caixa.glob(f"{SID}.{pedido['id']}.*"))
 
 
 async def test_post_exige_sinal_recente_da_sessao_confirmada(client, caixa):
@@ -161,6 +199,9 @@ async def test_get_expira_e_limpa_inclusive_uma_resposta_fora_do_prazo(client, c
     assert get.status_code == 200
     assert get.json() == {"estado": "falhou", "texto": "A resposta lateral não chegou em 90 segundos."}
     assert not pergunta.exists() and not resposta.exists()
+    repetida = await client.get(f"{URL}/{pedido['id']}")
+    assert repetida.status_code == 200
+    assert repetida.json() == get.json()
 
 
 async def test_get_usa_o_sid_atual_depois_do_clear(client, caixa):
