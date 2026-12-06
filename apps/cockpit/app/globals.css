@@ -80,8 +80,7 @@
   /* -- faixa do composer: uma tinta por função (Rica, 06/12, prévia A) -----
    * Identidade, não estado: fundo e fio da pílula no matiz da função, texto
    * branco (≥ 11:1). Fio ≥ 3,1:1 sobre o canvas. Fora do âmbar (espera você)
-   * e do coral (falhou). A lateral é o azul dela; ligada, veste `--ck-lateral-*`.
-   * Prévia: docs/modo-conversa/previas/faixa-v2.html. */
+   * e do coral (falhou). A lateral é o azul dela; ligada, veste `--ck-lateral-*`. */
   --ck-fx-lateral-fundo: oklch(0.29 0.03 265);
   --ck-fx-lateral-fio: oklch(0.52 0.07 265);
   --ck-fx-compact-fundo: oklch(0.29 0.03 60);    /* argila, o matiz da conta Claude */
