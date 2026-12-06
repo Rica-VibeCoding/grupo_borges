@@ -21,7 +21,7 @@ import { usaTrocaDireta } from '../gaveta/usa-troca-direta';
 import { descreveNova, rotulaNova } from './comandos-do-painel';
 import { usaFrota } from './frota-provider';
 import { IconeMais } from './icones';
-import { usaOperacaoDeMotor } from './usa-operacao-de-motor';
+import { usaTrocaDeMotor } from './usa-troca-de-motor';
 import styles from './faixa-do-composer.module.css';
 
 export function usaNovaDaFaixa(agentSlug: string) {
@@ -29,7 +29,7 @@ export function usaNovaDaFaixa(agentSlug: string) {
   const agente = agents.find((a) => a.slug === agentSlug);
   const trabalhando = agente?.status === 'trabalhando';
   const troca = usaTrocaDireta(agentSlug, agente?.name ?? agentSlug);
-  const mostra = usaOperacaoDeMotor(agentSlug).fase !== 'aplicando';
+  const mostra = usaTrocaDeMotor(agentSlug).troca?.estado !== 'andando';
   return {
     mostra,
     interrompe: trabalhando || troca.recusou,

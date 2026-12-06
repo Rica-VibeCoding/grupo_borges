@@ -32,16 +32,15 @@ import { mostraConversaNoPainel } from '../conversa/conversa-no-painel';
 
 import { descreveAcaoBruta, descreveLigar } from '../shell/acoes-rapidas';
 import { BlocoDeCota } from '../shell/bloco-de-cota';
-import { BlocoDeMotor } from '../shell/bloco-de-motor';
 import { PortaDaConta } from './porta-da-conta';
 import { FaixaDoPulso } from '../shell/faixa-do-pulso';
 import { rotulaModelo } from '../shell/motor';
 import { IconeBusca, IconeDescartar } from '../shell/icones';
 import { alternaPesquisa, podePesquisar } from '../shell/pesquisa-canario';
 import { usaPesquisaAtiva } from '../shell/usa-pesquisa';
-import { VeuDeOperacao } from '../shell/veu-de-operacao';
 import { LinkDaGaveta } from '../shell/vista-da-gaveta';
 import { CartaoDaConversa } from './cartao-da-conversa';
+import { LinhaDoMotor } from './linha-do-motor';
 import { Heroi } from './heroi';
 import { Bloco, Cartao, Interruptor, Mais, Pilula } from './pecas';
 import { PortaDasConversas } from './porta-e-nova';
@@ -54,7 +53,7 @@ function InterruptorDaSessao({ v }: { v: Vida }) {
     return <Interruptor ligado={false} rotulo="…" descricao="Lendo o estado do agente" desabilitado aoAlternar={() => {}} />;
   }
   if (v.aplicandoMotor) {
-    return <Interruptor ligado rotulo="Religando" descricao="Aplicando o motor — o agente está religando" ocupado desabilitado aoAlternar={() => {}} />;
+    return <Interruptor ligado rotulo="Trocando" descricao="Trocando o motor — os passos estão em Trocar motor" ocupado desabilitado aoAlternar={() => {}} />;
   }
   if (v.dePe) {
     const rotulo =
@@ -150,7 +149,7 @@ function CartaoDaSessao({ v, agentSlug, fecharHref }: { v: Vida; agentSlug: stri
       {pronto && v.aplicandoMotor ? (
         <Bloco>
           <p role="status" aria-live="polite" aria-busy style={{ fontSize: 'var(--ck-text-sm)', color: 'var(--ck-text-secondary)', textAlign: 'center' }}>
-            {v.operacao.aviso}
+            Trocando o motor. Os passos estão em Motor, logo abaixo.
           </p>
         </Bloco>
       ) : null}
@@ -195,8 +194,6 @@ export function GavetaNova({ agente, fecharHref, agora }: { agente: Agent; fecha
       className="ck-gv flex min-h-0 flex-auto flex-col overflow-y-auto"
       style={{ gap: 'var(--ck-space-2)', padding: 'var(--ck-space-3)' }}
     >
-      {v.aplicandoMotor && v.operacao.aviso ? <VeuDeOperacao aviso={v.operacao.aviso} /> : null}
-
       <Heroi
         agente={agente}
         agora={agora}
@@ -213,7 +210,7 @@ export function GavetaNova({ agente, fecharHref, agora }: { agente: Agent; fecha
         <Cartao titulo="Motor e conta">
           {v.painel?.motor ? (
             <Bloco cru>
-              <BlocoDeMotor agentSlug={agente.slug} agentName={agente.name} motor={v.painel.motor} aoAtualizar={v.buscar} />
+              <LinhaDoMotor painel={v.painel} trocando={v.aplicandoMotor} fecharHref={fecharHref} />
             </Bloco>
           ) : null}
           {/* A conta Claude é da máquina: no motor Anthropic a gaveta só leva até ela (Rica, 29/11). */}

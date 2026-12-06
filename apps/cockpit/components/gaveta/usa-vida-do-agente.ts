@@ -3,7 +3,7 @@
 /**
  * Estado e rede da gaveta nova — o MESMO ciclo do `BlocoDeAcoes` (leitura do
  * `/painel` com backoff, Destravar com a trava do compact, Ligar com as
- * releituras do boot, Desligar armado, pulso, operação de motor), copiado sem
+ * releituras do boot, Desligar armado, pulso, troca de motor), copiado sem
  * mudar regra. O `bloco-de-acoes.tsx` foi removido; os porquês de cada linha
  * moram nos comentários dele, no `git log`. Aqui o
  * hook devolve só o que a forma nova precisa desenhar.
@@ -29,8 +29,7 @@ import {
   type Impedimento,
 } from '../shell/acoes-rapidas';
 import { usaPulso } from '../shell/faixa-do-pulso';
-import { sinalizarPainel } from '../shell/operacao-de-motor.ts';
-import { usaOperacaoDeMotor } from '../shell/usa-operacao-de-motor.ts';
+import { usaTrocaDeMotor } from '../shell/usa-troca-de-motor.ts';
 import { usaCompact } from '../../lib/compact';
 import { usePainelAberto } from '../shell/superficie-otimista';
 import { publicarPainel } from '../shell/sincronizacao-painel';
@@ -55,8 +54,8 @@ export function usaVidaDoAgente(agentSlug: string, abertoDoServidor: boolean) {
   const [destrava, setDestrava] = useState<FaseDestrava>('ocioso');
   const [ligar, setLigar] = useState<FaseDestrava>('ocioso');
   const [retentativa, setRetentativa] = useState(0);
-  const operacao = usaOperacaoDeMotor(agentSlug);
-  const aplicandoMotor = operacao.fase === 'aplicando';
+  const { troca } = usaTrocaDeMotor(agentSlug);
+  const aplicandoMotor = troca?.estado === 'andando';
 
   const { estado: estadoCompact, cancelar: cancelarCompact } = usaCompact(agentSlug);
   const compactEmVoo = estadoCompact.fase === 'compactando';
@@ -101,7 +100,6 @@ export function usaVidaDoAgente(agentSlug: string, abertoDoServidor: boolean) {
           if (signal?.aborted || !leituras.ativa || minha !== leituras.sequencia || novo.slug !== agentSlug) return;
           setPainel(novo);
           publicarPainel(novo);
-          sinalizarPainel(novo);
           setCarga('pronto');
         })
         .catch(() => {
@@ -111,6 +109,12 @@ export function usaVidaDoAgente(agentSlug: string, abertoDoServidor: boolean) {
     },
     [agentSlug, leituras],
   );
+
+  // A troca que o servidor encerrou mudou o motor e a vida do agente: relê.
+  const fimDaTroca = troca && troca.estado !== 'andando' ? troca.id : null;
+  useEffect(() => {
+    if (fimDaTroca) buscar();
+  }, [fimDaTroca, buscar]);
 
   const { faseDe: faseBruta, acionar: acionarBruta } = usaAcaoBruta(
     agentSlug,
@@ -243,7 +247,7 @@ export function usaVidaDoAgente(agentSlug: string, abertoDoServidor: boolean) {
     pulso,
     semSinal,
     dePe,
-    operacao,
+    troca,
     aplicandoMotor,
     confirmaCompact,
     compactEmVoo,

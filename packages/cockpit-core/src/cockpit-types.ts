@@ -426,6 +426,45 @@ export type PainelMotor = {
   session_may_diverge?: boolean;
 };
 
+/** Um modelo que o cockpit oferece numa família (`services/motor_catalog.py`).
+ *  `esforcos_aplicaveis` é o que a troca aceita de fato — o proxy do Codex
+ *  ainda não leva todos os degraus que o modelo conhece. */
+export type ModeloDoCatalogo = {
+  modelo: string;
+  nome: string;
+  modelo_resolvido: string;
+  esforcos: string[];
+  esforcos_aplicaveis: string[];
+  recomendado: boolean;
+};
+
+export type NomeDoPassoDaTroca = 'conferida' | 'turno_livre' | 'gravada' | 'desligado' | 'subindo' | 'confirmada';
+export type EstadoDoPassoDaTroca = 'pendente' | 'andando' | 'ok' | 'falhou';
+
+/** Um passo da troca de motor. `timestamp` (ms) é a última vez que ele mudou;
+ *  `detalhe` já vem em pt-BR do servidor. */
+export type PassoDaTroca = {
+  nome: NomeDoPassoDaTroca;
+  estado: EstadoDoPassoDaTroca;
+  detalhe: string;
+  timestamp: number;
+};
+
+export type EscolhaDeMotor = { familia: MotorFamilia; modelo: string; esforco: string };
+
+/** A troca de motor conduzida pelo servidor (`/troca-de-motor`). A aba que
+ *  recarrega lê a mesma, por `GET …/troca-de-motor/atual`. */
+export type TrocaDeMotor = {
+  id: string;
+  slug: string;
+  escolha: EscolhaDeMotor & { force: boolean };
+  estado: 'andando' | 'ok' | 'falhou';
+  passos: PassoDaTroca[];
+  modelo_confirmado: string | null;
+  criada_em: number;
+  encerrada_em: number | null;
+};
+
 export type AgentPainelResponse = {
   slug: string;
   generated_at: number;
@@ -434,6 +473,8 @@ export type AgentPainelResponse = {
   /** Presente quando o back é novo (Fase 2). Ausente = API antiga, e o controle
    *  de motor some em vez de nascer fingido. */
   motor?: PainelMotor;
+  /** O que cada família oferece. Ausente = API antiga, sem troca de motor. */
+  catalogo?: Partial<Record<MotorFamilia, ModeloDoCatalogo[]>>;
   model?: PainelModel | null;
   effort: PainelEffort;
   permission: PainelPermission;

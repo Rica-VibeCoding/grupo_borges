@@ -1,12 +1,9 @@
 import { fetchAgentPainel } from '@grupo_borges/cockpit-core/api';
 import type { AgentPainelResponse } from '@grupo_borges/cockpit-core/cockpit-types';
 
-import { leiaOperacao } from './operacao-de-motor.ts';
-
-/** `fundo`: o painel chegou sem ser resposta a uma ação do Rica NESTE chip —
- *  o reenvio da troca em espera, a convergência do esforço, a barra do chat
- *  (28/09). Quem recebe atualiza o dado, mas não fecha a gaveta que ele pode
- *  ter aberto nesse meio-tempo nem mexe no "salvando" de outra ação. */
+/** `fundo`: o painel chegou sem ser resposta a uma ação do Rica NESTE chip
+ *  (a barra do chat, por exemplo). Quem recebe atualiza o dado, mas não fecha
+ *  o que ele pode ter aberto nesse meio-tempo. */
 export type ContextoDoPainel = { fundo: boolean };
 
 const ouvintes = new Map<string, Set<(painel: AgentPainelResponse, contexto: ContextoDoPainel) => void>>();
@@ -17,12 +14,12 @@ const ouvintes = new Map<string, Set<(painel: AgentPainelResponse, contexto: Con
  * modelo ali já é o `state_model` do banco, que vence o `agents.yaml`.
  *
  * O cache NÃO pode ressuscitar o motor velho de uma troca (armadilha do
- * ae5c41b). Por isso: cada envio de troca ESQUECE o agente (`esquecerPainel`,
- * que também invalida leitura já em voo); com troca em curso — esperando ou
- * trocando — nada entra nem sai daqui; o mesmo com religar em curso, que
- * também esquece ao disparar; e só vale painel lido DEPOIS do último
- * esquecimento. Quem diz se há troca em curso é a store da espera, que se
- * registra em `definirTrocaEmCurso` (`esperas-de-troca-cliente.ts`). */
+ * ae5c41b). Por isso: começar e terminar uma troca ESQUECE o agente
+ * (`esquecerPainel`, que também invalida leitura já em voo); com troca em
+ * curso nada entra nem sai daqui; e só vale painel lido DEPOIS do último
+ * esquecimento. Quem diz se há troca em curso é a leitura da troca do
+ * servidor, que se registra em `definirTrocaEmCurso`
+ * (`troca-de-motor-cliente.ts`). */
 const guardados = new Map<string, AgentPainelResponse>();
 const esquecimentos = new Map<string, number>();
 let trocaEmCurso: (slug: string) => boolean = () => false;
@@ -31,24 +28,14 @@ export function definirTrocaEmCurso(consulta: (slug: string) => boolean): void {
   trocaEmCurso = consulta;
 }
 
-/** Sem troca em curso e sem religar em curso: só aí o painel guardado vale.
- *  Religando (desligando, subindo, confirmando, agrupando escolhas) o motor
- *  pode estar mudando por um caminho que não passa pela espera da troca. */
+/** Sem troca em curso: só aí o painel guardado vale. */
 function quieto(slug: string): boolean {
-  const fase = leiaOperacao(slug).fase;
-  return (fase === 'ocioso' || fase === 'concluido') && !trocaEmCurso(slug);
+  return !trocaEmCurso(slug);
 }
 
 /** Marca de uma leitura que começa agora; `null` = não pode guardar. */
 export function marcaDaLeitura(slug: string): number | null {
   return quieto(slug) ? esquecimentos.get(slug) ?? 0 : null;
-}
-
-/** Marca de uma leitura que o EXECUTOR da troca faz depois do próprio envio:
- *  o envio já esqueceu o agente, então ela descreve o motor novo mesmo com a
- *  espera ainda marcando "trocando" no instante em que sai. */
-export function marcaDoEnvio(slug: string): number {
-  return esquecimentos.get(slug) ?? 0;
 }
 
 /* O PISO de cada agente: o `generated_at` da primeira leitura MARCADA (iniciada

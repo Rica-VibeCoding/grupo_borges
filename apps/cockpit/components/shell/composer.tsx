@@ -83,9 +83,6 @@ export type ComposerProps = {
   agentSlug: string;
   agentName: string;
   motor: Motor;
-  /** Repasse direto para o SeletorMotor: a Tara tem `requested` no painel,
-   *  o Claude não (ver `contratoSeparaPedido` em motor.ts). */
-  esforcoCobrePedido: boolean;
 };
 
 /** O `/compact` com argumentos (`/compact foca no deploy`) também é compact —
@@ -97,7 +94,6 @@ export function Composer({
   agentSlug,
   agentName,
   motor,
-  esforcoCobrePedido,
 }: ComposerProps) {
   // O campo é PERSISTIDO por agente: recarregar a página (no iPhone, puxar a
   // tela pra baixo) não pode apagar o que ele escreveu e não mandou. Ver
@@ -597,7 +593,7 @@ export function Composer({
         />
         <BaseDaCaixa
           agentSlug={agentSlug} agentName={agentName} motor={motor}
-          esforcoCobrePedido={esforcoCobrePedido} formaDaCaixa={formaDaCaixa} modo={modo}
+          formaDaCaixa={formaDaCaixa} modo={modo}
           gravador={gravador} faseVoz={faseVoz} vozAparencia={vozAparencia}
           niveisVoz={niveisVoz} anexo={anexo} botaoAnexoRef={botaoAnexoRef}
           travaCompact={travaCompact} temConteudo={temConteudo} despachoEmCena={despachoEmCena}

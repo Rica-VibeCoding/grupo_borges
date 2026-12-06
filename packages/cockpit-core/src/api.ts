@@ -8,7 +8,7 @@ import type {
   AgentDocResolved,
   AgentDocsResponse,
   AgentPainelResponse,
-  MotorFamilia,
+  EscolhaDeMotor,
   PerguntaMotor,
   AgentSkillsResponse,
   AgentTablesResponse,
@@ -23,6 +23,7 @@ import type {
   TaskHandoffResponse,
   TaskEvent,
   TaskStatus,
+  TrocaDeMotor,
 } from './cockpit-types';
 import { safeUUID } from './ids.ts';
 
@@ -327,30 +328,31 @@ export async function patchOrdemDaTropa(
   return res.json();
 }
 
-export type AgentMotorFamiliaChangeResponse = {
-  slug: string;
-  /** O override gravado em `agent_state.motor_familia`. `null` = herda o yaml. */
-  override: MotorFamilia | null;
-  source: string;
-  session_may_diverge: boolean;
-  /** Sempre `false`: sessão viva não troca de motor — vale no próximo boot. */
-  runtime_switch: boolean;
-  written: boolean;
-};
-
-/** Troca a família de motor do agente (Fase 2) — persist-only. `familia: null`
- *  limpa a escolha e o agente volta a herdar o `agents.yaml`. A sessão viva não
- *  muda: quem aplica é o boot (Desligar + Ligar). */
-export async function patchAgentMotorFamilia(
+/** Pede a troca de motor; quem conduz é o servidor (202 com a operação).
+ *  Erros chegam como `AgentInputError` com o código em `detail`:
+ *  409 `agent_busy_confirm_required` (turno em voo — reenviar com `force`),
+ *  409 `troca_de_motor_em_curso`, 422 com o motivo em pt-BR. */
+export async function postTrocaDeMotor(
   slug: string,
-  familia: MotorFamilia | null,
-): Promise<AgentMotorFamiliaChangeResponse> {
-  const res = await fetch(`/api/agents/${encodeURIComponent(slug)}/motor-familia`, {
-    method: 'PATCH',
+  escolha: EscolhaDeMotor,
+  force = false,
+): Promise<TrocaDeMotor> {
+  const res = await fetch(`/api/agents/${encodeURIComponent(slug)}/troca-de-motor`, {
+    method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ familia }),
+    body: JSON.stringify({ ...escolha, force }),
   });
-  if (!res.ok) throw new Error(await errorDetail(res, `patchAgentMotorFamilia failed: ${res.status}`));
+  if (!res.ok) {
+    const detail = await errorDetail(res, `postTrocaDeMotor failed: ${res.status}`);
+    throw new AgentInputError(detail, res.status, detail);
+  }
+  return res.json();
+}
+
+/** A troca mais recente do agente (andando primeiro), ou `null`. */
+export async function fetchTrocaDeMotorAtual(slug: string, signal?: AbortSignal): Promise<TrocaDeMotor | null> {
+  const res = await fetch(`/api/agents/${encodeURIComponent(slug)}/troca-de-motor/atual`, { cache: 'no-store', signal });
+  if (!res.ok) throw new Error(await errorDetail(res, `fetchTrocaDeMotorAtual failed: ${res.status}`));
   return res.json();
 }
 
@@ -647,46 +649,6 @@ export async function postAgentLigar(
   });
   if (!res.ok) {
     const detail = await errorDetail(res, `postAgentLigar failed: ${res.status}`);
-    throw new AgentInputError(detail, res.status, detail);
-  }
-  return res.json();
-}
-
-export type AplicarMotorResponse = {
-  /** A sessão tmux foi encerrada. Já desligado conta como sucesso. */
-  desligado: boolean;
-  scopes_resistiram: string[];
-  /** O CLI apareceu dentro da janela do driver. `false` NÃO quer dizer que o
-   *  boot falhou — o script segue subindo canal e `/rename` depois disso; quem
-   *  confirma de verdade é a releitura do painel. */
-  religado: boolean;
-  attempted: boolean;
-  sent_at: number;
-};
-
-/**
- * A OPERAÇÃO ÚNICA: desliga e religa o agente de uma vez, que é o que aplica a
- * escolha de família, modelo e esforço das famílias persist-only.
- *
- * Os dois passos moram no servidor de propósito — entre eles o agente está no
- * chão, e uma aba fechada no intervalo o deixaria desligado sem ninguém para
- * religá-lo.
- *
- * `force` é a resposta ao 409 `agent_busy_confirm_required`: o agente está no
- * meio de um turno e desligar mata o que ele está fazendo. Sem confirmação
- * explícita do Rica na tela, nunca.
- */
-export async function postAgentAplicarMotor(
-  slug: string,
-  options?: { force?: boolean },
-): Promise<AplicarMotorResponse> {
-  const res = await fetch(`/api/agents/${encodeURIComponent(slug)}/aplicar-motor`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ confirm: true, force: options?.force ?? false }),
-  });
-  if (!res.ok) {
-    const detail = await errorDetail(res, `postAgentAplicarMotor failed: ${res.status}`);
     throw new AgentInputError(detail, res.status, detail);
   }
   return res.json();

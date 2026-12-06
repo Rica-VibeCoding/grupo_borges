@@ -12,7 +12,7 @@ import { BotaoAnexo } from './gaveta-anexo';
 import { IconeDescartar } from './icones';
 import { emCaptura, type ModoDaFala } from './modo-da-fala';
 import { type Motor } from './motor';
-import { SeletorMotor } from './seletor-motor';
+import { ChipDoMotor } from './chip-do-motor';
 import { SlotDaConversa, SlotDeDespacho, SlotDeEntrada, SlotDeEstado } from './slots-da-base';
 import { TROCA_DE_FILEIRA } from './troca-de-fileira';
 import type { Gravador } from './usa-gravador';
@@ -46,7 +46,6 @@ export type BaseDaCaixaProps = {
   agentSlug: string;
   agentName: string;
   motor: Motor;
-  esforcoCobrePedido: boolean;
   formaDaCaixa: string;
   modo: ModoDaFala;
   gravador: Gravador;
@@ -66,7 +65,7 @@ export type BaseDaCaixaProps = {
 };
 
 export function BaseDaCaixa({
-  agentSlug, agentName, motor, esforcoCobrePedido, formaDaCaixa, modo, gravador, faseVoz,
+  agentSlug, agentName, motor, formaDaCaixa, modo, gravador, faseVoz,
   vozAparencia, niveisVoz, anexo, botaoAnexoRef, travaCompact, temConteudo, despachoEmCena,
   sinalRecusa, setSinalRecusa, pararEmCena, parando, interromper,
 }: BaseDaCaixaProps) {
@@ -169,12 +168,7 @@ export function BaseDaCaixa({
             />
           </div>
           <div className="ck-troca-da-fala-face" data-face="acoes">
-            <SeletorMotor
-              agentSlug={agentSlug}
-              agentName={agentName}
-              motor={motor}
-              esforcoCobrePedido={esforcoCobrePedido}
-            />
+            <ChipDoMotor agentSlug={agentSlug} agentName={agentName} motor={motor} />
           </div>
         </div>
         {/* TRÊS SLOTS, UM ASSUNTO CADA. Até 20/08 havia um só, com quatro

@@ -11,7 +11,8 @@
  * (a rota é `force-dynamic`, sem prerender — ver o comentário do `Provider` em
  * `superficie-otimista.tsx` sobre o boundary), então `?painel=mcps` nasce na
  * tela de MCPs como antes. `painel=mcps` = MCPs; `painel=conversas` = o
- * Histórico (F9 das conversas, 01/10); qualquer outro valor = detalhes.
+ * Histórico (F9 das conversas, 01/10); `painel=motor` = Trocar motor (06/12);
+ * qualquer outro valor = detalhes.
  */
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
@@ -21,9 +22,9 @@ import { levaSoNoCliente } from './rede-de-navegacao';
 import { cliqueSimples } from './superficie-otimista';
 import { useHrefDoPainel } from './use-href-do-painel';
 
-export function VistaDaGaveta({ detalhes, mcps, conversas }: { detalhes: ReactNode; mcps: ReactNode; conversas: ReactNode }) {
+export function VistaDaGaveta({ detalhes, mcps, conversas, motor }: { detalhes: ReactNode; mcps: ReactNode; conversas: ReactNode; motor: ReactNode }) {
   const painel = useSearchParams()?.get('painel');
-  return <>{painel === 'mcps' ? mcps : painel === 'conversas' ? conversas : detalhes}</>;
+  return <>{painel === 'mcps' ? mcps : painel === 'conversas' ? conversas : painel === 'motor' ? motor : detalhes}</>;
 }
 
 /** Link entre as visões da gaveta (detalhes ⇄ MCPs ⇄ Histórico). Empilha como o `<Link>`

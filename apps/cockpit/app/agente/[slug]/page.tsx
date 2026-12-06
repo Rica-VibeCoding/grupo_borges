@@ -3,11 +3,12 @@ import { fetchAgent } from '@grupo_borges/cockpit-core/api';
 import type { Agent } from '@grupo_borges/cockpit-core/cockpit-types';
 import { GavetaNova } from '@/components/gaveta/gaveta-nova';
 import { PainelDeConversas } from '@/components/gaveta/painel-de-conversas';
+import { PainelDoMotor } from '@/components/gaveta/painel-do-motor';
 import { PagerDoAgente } from '@/components/conversa/pager-do-agente';
 import { BarraDeTelas } from '@/components/shell/barra-de-telas';
 import { Composer } from '@/components/shell/composer';
 import { PainelMcp } from '@/components/shell/mcp-painel';
-import { contratoSeparaPedido, leMotor } from '@/components/shell/motor';
+import { leMotor } from '@/components/shell/motor';
 import { Regua } from '@/components/shell/regua';
 import { GavetaPainel, LinkFechaPainel } from '@/components/shell/superficie-otimista';
 import { LinkDaGaveta, VistaDaGaveta } from '@/components/shell/vista-da-gaveta';
@@ -139,7 +140,6 @@ export default async function AgentePage({
             agentSlug={agente.slug}
             agentName={agente.name}
             motor={motor}
-            esforcoCobrePedido={contratoSeparaPedido(agente)}
           />
         }
       >
@@ -160,12 +160,13 @@ export default async function AgentePage({
         rotulo="detalhes do agente"
         aberto={false}
       >
-        {/* As três visões vão prontas; quem escolhe é o cliente, pela URL
+        {/* As quatro visões vão prontas; quem escolhe é o cliente, pela URL
             (`VistaDaGaveta`) — abrir, fechar e trocar de visão não voltam ao
             servidor. */}
         <VistaDaGaveta
           mcps={<VistaMcp agentSlug={agente.slug} fecharHref={fecharHref} />}
           conversas={<PainelDeConversas agentSlug={agente.slug} fecharHref={fecharHref} />}
+          motor={<PainelDoMotor agentSlug={agente.slug} fecharHref={fecharHref} />}
           detalhes={<GavetaNova agente={agente} fecharHref={fecharHref} agora={agora} />}
         />
       </GavetaPainel>
