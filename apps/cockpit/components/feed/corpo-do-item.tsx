@@ -32,6 +32,8 @@ import { AnexoImagemView } from './cartao-anexo-imagem.tsx';
 import { AnexoVideoView } from './cartao-anexo-video.tsx';
 import { mesmasPropsDoItem } from './mesmo-item.ts';
 import { veioDaLateral } from '../../lib/lateral.ts';
+import { MarcoDoEncerrar } from './marco-do-encerrar.tsx';
+import { ehRitualDeEncerrar } from './ritual-de-encerrar.ts';
 
 type Props = {
   item: ItemDoFeed;
@@ -97,6 +99,10 @@ function CorpoDoItem({ item, lookup, agentSlug, estaRodando = false }: Props) {
             legenda={video.legenda}
           />
         );
+      }
+      // O ritual do /encerrar vira divisa, não fala (Rica, 06/12).
+      if (ehRitualDeEncerrar(semEnvelopeDeColagem(item.text))) {
+        return <MarcoDoEncerrar texto={semEnvelopeDeColagem(item.text)} />;
       }
       // Balão — ordem do Rica, 30/07: "o meu vai em balão, o de vcs fica
       // solto". `w-fit` segura a caixa no tamanho do texto dentro do
