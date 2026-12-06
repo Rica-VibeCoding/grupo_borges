@@ -23,8 +23,8 @@ description: Troca de motor (família, modelo, esforço) dos agentes pelo cockpi
 
 ## Gaveta
 
-- Ao trocar de família, a gaveta marca o último modelo usado NAQUELA família: `motor.ultimo_por_familia` do painel (última troca com `modelo_confirmado`; Anthropic sem histórico cai no `model_default` do card). Sem nada, o recomendado.
-- Recarregar MCP com o "Switch model?" aberto na tela volta 409 `pergunta_motor_aberta` e o painel cita a pergunta — o Enter do reload responderia a pergunta.
+- Ao trocar de família, a gaveta marca o último modelo usado NAQUELA família: `motor.ultimo_por_familia` do painel. Fonte: o mais recente entre trocas encerradas com o último passo `ok` (`modelo_confirmado`) e a tabela `agent_motor_ultimo_modelo`, que guarda o modelo VIVO da sessão (statusline, senão `state_model`) quando o executor sai da família — cobre o `/model` dado fora da gaveta. Anthropic sem histórico cai no `model_default` só se ele resolver no catálogo. Ordem: atual (se no catálogo) → último da família → recomendado.
+- Recarregar MCP com o "Switch model?" aberto na tela volta 409 `pergunta_motor_aberta` (checado antes do `/mcp` e de novo antes do Enter) e o painel cita a pergunta — o Enter do reload responderia a pergunta. A recarga pendente fica no `sessionStorage` (`mcp-reload-pendente:<slug>`), então o botão volta depois de fechar a gaveta para responder.
 - As rotas velhas `PATCH /motor-familia` e `POST /aplicar-motor` NÃO são lixo: o menu de motor do terminal (`ze_claude/ze-shared/scripts/ze-gramatica.sh`) chama as duas.
 
 ## Arsenal × VPS
