@@ -17,7 +17,7 @@ import { corDaCota } from '@/components/shell/cota';
 import { fetchCotasDosProvedores, type ProvedorDeCota } from '@/lib/cotas-dos-provedores';
 import { leituraDaJanela } from '@/lib/maquinas';
 
-import { Janela } from './janela-da-cota';
+import { GRADE_DAS_JANELAS, Janela } from './janela-da-cota';
 
 const INTERVALO_MS = 60_000;
 
@@ -85,7 +85,7 @@ export function BlocoDoProvedor({ provedor, agora }: { provedor: ProvedorDeCota;
         ) : null}
       </div>
 
-      <div className="grid items-center" style={{ gridTemplateColumns: '5ch minmax(0, 1fr) 4ch auto', columnGap: 'var(--ck-space-2)', rowGap: 'var(--ck-space-2)' }}>
+      <div className="grid items-center" style={GRADE_DAS_JANELAS}>
         {janelas.map((janela) => (
           <Janela key={janela.rotulo} janela={janela} grossa={janela.rotulo === '7d'} />
         ))}

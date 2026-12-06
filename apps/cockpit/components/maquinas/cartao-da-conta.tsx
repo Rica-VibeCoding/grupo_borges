@@ -23,7 +23,7 @@ import { MIOLO_ACESO, MIOLO_DA_PASTILHA, TRILHO_DA_PASTILHA } from '@/components
 import { leituraDaJanela, ordemDasContas } from '@/lib/maquinas';
 
 import { BlocoDoProvedor, usaCotasDosProvedores } from './bloco-do-provedor';
-import { Janela } from './janela-da-cota';
+import { GRADE_DAS_JANELAS, Janela } from './janela-da-cota';
 import { PilulaDaMaquina } from './linha-aberta';
 
 const INTERVALO_MS = 60_000;
@@ -245,7 +245,19 @@ function BlocoDaConta({
                 <IconeVisto tamanho={14} className="shrink-0" />
                 em uso
               </span>
-            ) : null}
+            ) : fase === 'confirmando' ? null : (
+              // Na 1ª linha, ao lado do nome (Rica, 06/12); a margem negativa guarda o alvo de toque sem crescer o bloco.
+              <span className="flex shrink-0" style={{ marginBlock: 'calc(var(--ck-space-2) * -1)', marginLeft: 'var(--ck-space-2)' }}>
+                <PilulaDaMaquina
+                  aria-label={`Usar a conta ${conta.id} no ${nomeDaMaquina}`}
+                  disabled={fase === 'trocando'}
+                  aria-busy={fase === 'trocando' || undefined}
+                  aoTocar={() => setFase('confirmando')}
+                >
+                  {fase === 'trocando' ? 'Trocando…' : 'Usar esta'}
+                </PilulaDaMaquina>
+              </span>
+            )}
           </span>
           <span className="truncate" style={{ fontSize: 'var(--ck-text-xs)', color: 'var(--ck-text-secondary)' }}>
             {conta.email}
@@ -268,52 +280,40 @@ function BlocoDaConta({
       </div>
 
       {/* Uma grade só para as três linhas (subgrid): as barras começam e terminam juntas. */}
-      <div className="grid items-center" style={{ gridTemplateColumns: '5ch minmax(0, 1fr) 4ch auto', columnGap: 'var(--ck-space-2)', rowGap: 'var(--ck-space-2)' }}>
+      <div className="grid items-center" style={GRADE_DAS_JANELAS}>
         <Janela janela={semana} grossa />
-        <Janela janela={cinco} />
+        {/* A conta sem 5h (woodpro) não desenha a linha: o bloco fica com a altura dos outros. */}
+        {cinco.semJanela ? null : <Janela janela={cinco} />}
         {/* O Fable tem semana própria, e só vem na conta que tem acesso a ele. */}
         {fable.pct === null ? null : <Janela janela={fable} />}
       </div>
 
-      {ativa ? null : (
+      {fase === 'confirmando' ? (
         <div className="flex items-center justify-end" style={{ gap: 'var(--ck-space-2)', minHeight: 'var(--ck-touch-min)' }}>
-          {fase === 'confirmando' ? (
-            <>
-              <span id={idDoAviso} className="min-w-0 flex-1" style={{ fontSize: 'var(--ck-text-sm)', color: 'var(--ck-text-secondary)' }}>
-                Todos os agentes do {nomeDaMaquina} passam a usar esta.
-              </span>
-              <PilulaDaMaquina aria-describedby={idDoAviso} aoTocar={() => void confirma()}>
-                Trocar
-              </PilulaDaMaquina>
-              <button
-                type="button"
-                autoFocus
-                onClick={() => setFase('parado')}
-                className="ck-veil ck-abertos-cancelar shrink-0"
-                style={{
-                  minHeight: 'var(--ck-touch-min)',
-                  padding: '0 var(--ck-space-3)',
-                  marginRight: 'calc(var(--ck-space-3) * -1)',
-                  borderRadius: 'var(--ck-radius-pill)',
-                  fontSize: 'var(--ck-text-sm)',
-                  color: 'var(--ck-text-secondary)',
-                }}
-              >
-                Cancelar
-              </button>
-            </>
-          ) : (
-            <PilulaDaMaquina
-              aria-label={`Usar a conta ${conta.id} no ${nomeDaMaquina}`}
-              disabled={fase === 'trocando'}
-              aria-busy={fase === 'trocando' || undefined}
-              aoTocar={() => setFase('confirmando')}
-            >
-              {fase === 'trocando' ? 'Trocando…' : 'Usar esta'}
-            </PilulaDaMaquina>
-          )}
+          <span id={idDoAviso} className="min-w-0 flex-1" style={{ fontSize: 'var(--ck-text-sm)', color: 'var(--ck-text-secondary)' }}>
+            Todos os agentes do {nomeDaMaquina} passam a usar esta.
+          </span>
+          <PilulaDaMaquina aria-describedby={idDoAviso} aoTocar={() => void confirma()}>
+            Trocar
+          </PilulaDaMaquina>
+          <button
+            type="button"
+            autoFocus
+            onClick={() => setFase('parado')}
+            className="ck-veil ck-abertos-cancelar shrink-0"
+            style={{
+              minHeight: 'var(--ck-touch-min)',
+              padding: '0 var(--ck-space-3)',
+              marginRight: 'calc(var(--ck-space-3) * -1)',
+              borderRadius: 'var(--ck-radius-pill)',
+              fontSize: 'var(--ck-text-sm)',
+              color: 'var(--ck-text-secondary)',
+            }}
+          >
+            Cancelar
+          </button>
         </div>
-      )}
+      ) : null}
 
       {falha ? (
         <p role="alert" style={{ fontSize: 'var(--ck-text-xs)', color: 'var(--ck-state-fail)' }}>

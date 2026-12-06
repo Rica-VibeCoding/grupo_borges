@@ -8,6 +8,19 @@
 import { corDaCota } from '@/components/shell/cota';
 import type { JanelaDaConta } from '@/lib/maquinas';
 
+/**
+ * A grade das linhas de cota. Altura fixa de duas linhas (Rica, 06/12): conta
+ * Claude, DeepSeek e Codex têm a mesma altura, e trocar de aba não pula o cartão.
+ */
+export const GRADE_DAS_JANELAS = {
+  gridTemplateColumns: '5ch minmax(0, 1fr) 4ch auto',
+  gridAutoRows: '1rem',
+  alignContent: 'start',
+  columnGap: 'var(--ck-space-2)',
+  rowGap: 'var(--ck-space-2)',
+  minHeight: 'calc(2rem + var(--ck-space-2))',
+} as const;
+
 export function Janela({ janela, grossa = false }: { janela: JanelaDaConta; grossa?: boolean }) {
   const apagada = janela.pct === null;
   return (
