@@ -23,7 +23,7 @@ export type Troca = {
   enviada: boolean;
 };
 
-type EstadoLateral = { aberta: boolean; trocas: Troca[] };
+type EstadoLateral = { aberta: boolean; abertura: number; trocas: Troca[] };
 
 const TETO_DE_TROCAS = 5;
 const INTERVALO_DA_CONSULTA_MS = 1500;
@@ -31,7 +31,7 @@ const INTERVALO_DA_CONSULTA_MS = 1500;
 const DESISTE_DA_CONSULTA_MS = 100_000;
 /** O `max_length` da API. */
 export const TETO_DA_PERGUNTA = 2000;
-const VAZIO: EstadoLateral = { aberta: false, trocas: [] };
+const VAZIO: EstadoLateral = { aberta: false, abertura: 0, trocas: [] };
 
 const estados = new Map<string, EstadoLateral>();
 const ouvintes = new Map<string, Set<() => void>>();
@@ -137,7 +137,25 @@ export function marcarEnviada(slug: string, id: string) {
 }
 
 export function alternar(slug: string, aberta?: boolean) {
-  gravar(slug, (e) => ({ ...e, aberta: aberta ?? !e.aberta }));
+  gravar(slug, (e) => {
+    const proxima = aberta ?? !e.aberta;
+    return { ...e, aberta: proxima, abertura: proxima && !e.aberta ? e.abertura + 1 : e.abertura };
+  });
+}
+
+export function alternarAoToque(slug: string, aoAbrir?: () => void) {
+  alternar(slug);
+  if (ler(slug).aberta) aoAbrir?.();
+}
+
+export function prepararConclusaoPraPrincipal(slug: string, id: string) {
+  const { abertura } = ler(slug);
+  return (aceito: boolean) => {
+    if (!aceito) return;
+    marcarEnviada(slug, id);
+    const atual = ler(slug);
+    if (atual.aberta && atual.abertura === abertura) alternar(slug, false);
+  };
 }
 
 export function usaLateral(slug: string): EstadoLateral {

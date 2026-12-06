@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { ler, perguntar, TETO_DA_PERGUNTA, textoPraPrincipal, veioDaLateral } from './lateral.ts';
+import { alternar, ler, perguntar, prepararConclusaoPraPrincipal, TETO_DA_PERGUNTA, textoPraPrincipal, veioDaLateral } from './lateral.ts';
 
 const json = (corpo: unknown, status = 200) =>
   new Response(JSON.stringify(corpo), { status, headers: { 'Content-Type': 'application/json' } });
@@ -45,4 +45,26 @@ test('a fala mandada da lateral pro principal é reconhecida pelo feed', () => {
   const texto = textoPraPrincipal({ id: 'x', pergunta: 'Teste', resposta: 'ok', falhou: false, enviada: false });
   assert.equal(veioDaLateral(texto), true);
   assert.equal(veioDaLateral('Fecha a cozinha do Marcelo'), false);
+});
+
+test('aceite tardio marca a troca enviada e preserva a lateral reaberta', async (t) => {
+  t.mock.method(globalThis, 'fetch', async () => json({ estado: 'respondida', texto: 'feito' }));
+  const slug = 'teste-aceite-tardio';
+  alternar(slug);
+  await perguntar(slug, 'primeira pergunta');
+  const [primeira] = ler(slug).trocas;
+  const aoConcluirPost = prepararConclusaoPraPrincipal(slug, primeira.id);
+
+  alternar(slug, false);
+  alternar(slug);
+  await perguntar(slug, 'segunda pergunta');
+  aoConcluirPost(true);
+
+  const { aberta, trocas: [segunda, anterior] } = ler(slug);
+  assert.equal(anterior.enviada, true);
+  assert.equal(aberta, true);
+  assert.equal(segunda.enviada, false);
+
+  prepararConclusaoPraPrincipal(slug, segunda.id)(true);
+  assert.equal(ler(slug).aberta, false);
 });

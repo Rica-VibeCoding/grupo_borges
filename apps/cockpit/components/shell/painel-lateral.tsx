@@ -8,7 +8,7 @@
  * resposta pelo envio normal — fila, compact e tudo que já protege o campo.
  */
 import { useState } from 'react';
-import { alternar, marcarEnviada, textoPraPrincipal, usaLateral, type Troca } from '../../lib/lateral';
+import { alternar, prepararConclusaoPraPrincipal, textoPraPrincipal, usaLateral, type Troca } from '../../lib/lateral';
 import faixa from './faixa-do-composer.module.css';
 import { IconeDescartar } from './icones';
 import styles from './painel-lateral.module.css';
@@ -30,12 +30,7 @@ export function PainelLateral({
     if (mandando || enviando) return;
     setMandando(troca.id);
     try {
-      await mandarPraPrincipal(textoPraPrincipal(troca), (aceito) => {
-        if (!aceito) return;
-        marcarEnviada(agentSlug, troca.id);
-        // Mandou, acabou o lado: volta à caixa do principal (Rica, 06/12).
-        alternar(agentSlug, false);
-      });
+      await mandarPraPrincipal(textoPraPrincipal(troca), prepararConclusaoPraPrincipal(agentSlug, troca.id));
     } finally {
       setMandando(null);
     }

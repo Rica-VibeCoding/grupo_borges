@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
+import { alternarAoToque, ler } from '../../lib/lateral.ts';
 import {
   ITENS_DA_FAIXA,
   descreveNova,
@@ -19,6 +20,18 @@ describe('a faixa acima do composer (Rica, 06/12, prévia A)', () => {
       assert.equal(rotulo.includes('/'), false, rotulo);
       assert.equal(rotulo, rotulo.toLowerCase());
     }
+  });
+
+  it('a pílula foca a caixa só ao abrir a lateral', () => {
+    const slug = 'teste-foco-da-lateral';
+    const focos: boolean[] = [];
+    const focar = () => focos.push(ler(slug).aberta);
+
+    alternarAoToque(slug, focar);
+    assert.equal(ler(slug).aberta, true);
+    alternarAoToque(slug, focar);
+    assert.equal(ler(slug).aberta, false);
+    assert.deepEqual(focos, [true]);
   });
 
   it('a Nova ocupada diz só "interromper"; a frase inteira vai no nome acessível', () => {
