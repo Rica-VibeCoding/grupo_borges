@@ -13,10 +13,10 @@
  * - **Sessão** — o interruptor É o ciclo de vida: ligado = "Ativo" (azul),
  *   um toque desliga direto (sem armar, pedido do Rica 01/10); desligado,
  *   tocar liga. Dentro: o pulso, a porta do Histórico de conversas
- *   (`?painel=conversas`) com a Nova conversa ao lado (F16, `porta-e-nova`),
- *   a pesquisa (só onde existe) e os comandos. A porta tomou o lugar do
- *   Destravar, que saiu da gaveta (Rica, 01/10), e aparece com o agente ligado
- *   e desligado; a Nova, só ligado.
+ *   (`?painel=conversas`, `porta-e-nova`) e a pesquisa (só onde existe). A
+ *   porta tomou o lugar do Destravar, que saiu da gaveta (Rica, 01/10), e
+ *   aparece com o agente ligado e desligado. A Nova conversa e os comandos
+ *   moram na faixa acima do composer (06/12).
  * - **Motor e conta** — os blocos de sempre, cada um num bloco preto.
  * - **MCPs** — a área tracejada com "+", porta para `?painel=mcps`.
  * - **Conversa** — só quando a gaveta abre pela tela de voz.
@@ -44,7 +44,7 @@ import { LinkDaGaveta } from '../shell/vista-da-gaveta';
 import { CartaoDaConversa } from './cartao-da-conversa';
 import { Heroi } from './heroi';
 import { Bloco, Cartao, Interruptor, Mais, Pilula } from './pecas';
-import { PortaENova } from './porta-e-nova';
+import { PortaDasConversas } from './porta-e-nova';
 import { usaVidaDoAgente } from './usa-vida-do-agente';
 
 type Vida = ReturnType<typeof usaVidaDoAgente>;
@@ -174,7 +174,7 @@ function CartaoDaSessao({ v, agentSlug, fecharHref }: { v: Vida; agentSlug: stri
         </Bloco>
       ) : null}
 
-      {pronto ? <PortaENova agentSlug={agentSlug} fecharHref={fecharHref} comNova={v.dePe && !v.aplicandoMotor} /> : null}
+      {pronto ? <PortaDasConversas fecharHref={fecharHref} /> : null}
 
       {pronto && v.dePe && !v.aplicandoMotor && podePesquisar(agentSlug) ? <LinhaDaPesquisa agentSlug={agentSlug} /> : null}
 

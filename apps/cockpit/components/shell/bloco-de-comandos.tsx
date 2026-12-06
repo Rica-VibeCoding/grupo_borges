@@ -16,6 +16,10 @@
  * **05/12 — saiu da gaveta para a faixa acima da caixa** (Rica): os comandos e a
  * Conversa lateral numa linha fixa, que o compact toma enquanto corre.
  *
+ * **06/12 — prévia A** (Rica): quatro colunas iguais, tinta por função, rótulo
+ * sem a barra, e a Nova conversa desceu da gaveta para cá (`nova-da-faixa.tsx`).
+ * A ordem mora em `ITENS_DA_FAIXA`.
+ *
  * O que não é óbvio e mora aqui:
  *
  * - **O `/compact` acende a máquina compartilhada ANTES do POST.** Quem manda
@@ -34,6 +38,8 @@ import { postAgentInput } from '../../lib/acoes-no-agente.ts';
 import { CONFIRMA_ACAO_MS, RECIBO_MS, type Impedimento } from './acoes-rapidas';
 import {
   COMANDOS,
+  ITENS_DA_FAIXA,
+  ROTULO_LATERAL,
   comandoInerte,
   descreveComando,
   diagnosticaComando,
@@ -45,6 +51,7 @@ import {
 import { IconeDescartar } from './icones';
 import { usaCompact } from '../../lib/compact';
 import { alternar, usaLateral } from '../../lib/lateral';
+import { PilulaDaNova, usaNovaDaFaixa } from './nova-da-faixa';
 import styles from './faixa-do-composer.module.css';
 
 export type BlocoDeComandosProps = {
@@ -64,6 +71,7 @@ export function BlocoDeComandos({ agentSlug }: BlocoDeComandosProps) {
     estadoCompact.fase === 'compactando' || estadoCompact.fase === 'concluindo';
 
   const lateral = usaLateral(agentSlug);
+  const nova = usaNovaDaFaixa(agentSlug);
 
   useEffect(() => () => {
     if (timer.current) clearTimeout(timer.current);
@@ -118,7 +126,28 @@ export function BlocoDeComandos({ agentSlug }: BlocoDeComandosProps) {
   return (
     <>
       <div role="group" aria-label="comandos" className={styles.faixa}>
-        {COMANDOS.map((comando) => {
+        {ITENS_DA_FAIXA.map((item) => {
+          if (item === 'lateral') {
+            return (
+              <button
+                key={item}
+                type="button"
+                onClick={() => alternar(agentSlug)}
+                aria-pressed={lateral.aberta}
+                aria-label="conversa lateral"
+                title="pergunta ao agente sem parar o que ele está fazendo; não entra no histórico"
+                data-funcao="lateral"
+                className={styles.alvo}
+              >
+                <span className={styles.chip}>
+                  <span className={styles.rotulo}>{ROTULO_LATERAL}</span>
+                </span>
+              </button>
+            );
+          }
+          if (item === 'nova') return nova.mostra ? <PilulaDaNova key={item} nova={nova} /> : null;
+          const comando = COMANDOS.find((c) => c.id === item);
+          if (!comando) return null;
           const fase = faseDe(comando);
           const inerte = comandoInerte(fase);
           return (
@@ -129,26 +158,20 @@ export function BlocoDeComandos({ agentSlug }: BlocoDeComandosProps) {
               aria-busy={fase === 'enviando'}
               aria-disabled={inerte}
               // Fora do ocioso o rótulo já é a frase inteira — ver
-              // `descreveComando`. Estático aqui esconderia "Confirmar?" e
-              // "Compactando…" de quem não vê a tela (WCAG 2.5.3).
+              // `descreveComando`. Estático aqui esconderia "confirmar?" e
+              // "compactando…" de quem não vê a tela (WCAG 2.5.3).
               aria-label={descreveComando(comando, fase)}
               title={comando.descricao}
               data-fase={fase}
+              data-funcao={comando.id}
               className={styles.alvo}
             >
-              <span className={styles.chip}>{rotulaComando(comando, fase)}</span>
+              <span className={styles.chip}>
+                <span className={styles.rotulo}>{rotulaComando(comando, fase)}</span>
+              </span>
             </button>
           );
         })}
-        <button
-          type="button"
-          onClick={() => alternar(agentSlug)}
-          aria-pressed={lateral.aberta}
-          title="pergunta ao agente sem parar o que ele está fazendo; não entra no histórico"
-          className={styles.alvo}
-        >
-          <span className={styles.chip}>Conversa lateral</span>
-        </button>
       </div>
 
       {armado?.aviso ? (
@@ -157,27 +180,35 @@ export function BlocoDeComandos({ agentSlug }: BlocoDeComandosProps) {
         </p>
       ) : null}
 
+      {nova.falha ? <AvisoDaFaixa texto={nova.falha} aoDispensar={nova.larga} /> : null}
+
       {falha ? (
-        <div className="flex items-start justify-between" style={{ gap: 'var(--ck-space-3)' }} role="alert">
-          <span className={styles.aviso}>
-            {falha.resumo} — {falha.saida}
-          </span>
-          <button
-            type="button"
-            onClick={() => setFalha(null)}
-            aria-label="Dispensar aviso"
-            className="ck-veil flex shrink-0 items-center justify-center"
-            style={{
-              minHeight: 'var(--ck-touch-min)',
-              minWidth: 'var(--ck-touch-min)',
-              borderRadius: 'var(--ck-radius-chip)',
-              color: 'var(--ck-text-secondary)',
-            }}
-          >
-            <IconeDescartar tamanho={13} />
-          </button>
-        </div>
+        <AvisoDaFaixa texto={`${falha.resumo} — ${falha.saida}`} aoDispensar={() => setFalha(null)} />
       ) : null}
     </>
+  );
+}
+
+/** O erro de um item da faixa, com o × de dispensar: o mesmo para os
+ *  comandos e para a Nova. */
+function AvisoDaFaixa({ texto, aoDispensar }: { texto: string; aoDispensar: () => void }) {
+  return (
+    <div className="flex items-start justify-between" style={{ gap: 'var(--ck-space-3)' }} role="alert">
+      <span className={styles.aviso}>{texto}</span>
+      <button
+        type="button"
+        onClick={aoDispensar}
+        aria-label="Dispensar aviso"
+        className="ck-veil flex shrink-0 items-center justify-center"
+        style={{
+          minHeight: 'var(--ck-touch-min)',
+          minWidth: 'var(--ck-touch-min)',
+          borderRadius: 'var(--ck-radius-chip)',
+          color: 'var(--ck-text-secondary)',
+        }}
+      >
+        <IconeDescartar tamanho={13} />
+      </button>
+    </div>
   );
 }

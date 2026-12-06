@@ -15,7 +15,7 @@ Medida (espaço, largura, toque, raio, ritmo) é da §B do `globals.css`; aqui s
    de luz de 1px no topo da superfície elevada. Fundo escuro não tem sombra.
 4. **Acromático onde não há significado.** Superfície, texto e borda têm croma zero. Matiz é
    reservado a estado e tons de estado (§2), diff, link, seleção, ouro do pulso, verde dos atalhos
-   de tela, acentos da gaveta (§8), a pílula Mostrar/Esconder e os tons dos cartões de medidas e da conta Claude da tela Abertos (§8). Foco não tem cor (§9.17).
+   de tela, acentos da gaveta (§8), a pílula Mostrar/Esconder, os tons dos cartões de medidas e da conta Claude da tela Abertos (§8) e as tintas da faixa do composer (§8). Foco não tem cor (§9.17).
 5. **A temperatura sobe quando a máquina precisa de você:** violeta (pensando) → dourado do pulso
    (executando, no feed; ciano só fora dele) → **âmbar (espera humano)** → verde (feito) / coral
    (falhou). Âmbar é o único estado que chama o Rica; dourado e âmbar são vizinhos (1,1:1 entre si),
@@ -50,6 +50,10 @@ superfície onde passa 4.5:1 — `canvas`, gaveta (`gv-camada`, `gv-bloco`) e fl
 **Tom de estado** (`--ck-tom-voce/ze/pensa/prepara/erro/ocupado/desligado`): a cor de quem está com a
 vez, consumida pela pílula do agente e pela tela de voz; aponta para os estados. `--ck-conversa-*` é apelido.
 `--ck-alert-*` (`> [!NOTE]` do markdown) **copia** os valores de estado, sem `var()`: são independentes.
+
+**Faixa do composer** (`--ck-fx-<função>-fundo` / `-fio`, Rica 06/12): uma tinta por função — lateral azul 265,
+compact argila 60, encerrar violeta 305, nova verde-água 175 (longe do 150 de "concluído") —, fundo L 0.29 C 0.03 e fio L 0.52 C 0.07, texto branco.
+É identidade, não estado: âmbar e coral ficam de fora. Só a faixa usa.
 
 **Diff:** `--ck-diff-add`, `--ck-diff-del` (= `state-fail`), fundos `-bg` a 12%, nunca cor cheia. Menos do saldo é U+2212 (`−`); o marcador de linha do diff é `-`.
 
@@ -346,8 +350,9 @@ dele não usa o matiz do link.
 **Carga sem pulo:** enquanto o dado não volta, reserva a altura que ele vai ocupar.
 
 **Conversas** (`?painel=conversas`, `gaveta/painel-de-conversas.tsx`) — terceira visão da gaveta,
-porta no lugar do antigo Destravar. Na fileira da gaveta (`porta-e-nova.tsx`) o peso é por luz: **Nova conversa** é a
-única pílula clara, os comandos ficam cinza cheio e a porta **Conversas** fica só em contorno (Rica, 25/10). Lista só com título e tempo; o toque abre a **leitura** por cima
+porta no lugar do antigo Destravar. Na fileira da gaveta (`porta-e-nova.tsx`) fica só a porta **Conversas**, em contorno; a **Nova conversa** desceu
+para a faixa do composer (06/12), em quatro colunas iguais com as tintas da §2 e rótulo minúsculo sem a barra
+(`lateral · compact · encerrar · + nova`), sem rolagem a 390 px (abaixo de 360 px, 2×2); ocupada, só o nome vira "interromper". Lista só com título e tempo; o toque abre a **leitura** por cima
 (`.ck-surge`, título por `layoutId`), com ⭐, Concluída, Renomear, 🗑 e o **Continuar esta** no rodapé —
 pílula clara, sem âmbar e sem confirmação: ocupado, só o nome muda; na espera, enche por dentro com as
 etapas reais da troca. Barra indeterminada só na espera vista do painel. "Em uso agora" some com a conversa de

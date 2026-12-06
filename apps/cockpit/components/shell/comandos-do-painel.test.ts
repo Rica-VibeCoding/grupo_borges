@@ -41,23 +41,24 @@ describe('a lista', () => {
 });
 
 describe('rótulo', () => {
-  it('em repouso é o comando literal — é ele que sai no terminal', () => {
-    assert.equal(rotulaComando(acha('compact'), 'ocioso'), '/compact');
+  it('em repouso é o comando sem a barra (Rica, 06/12); o literal continua saindo no terminal', () => {
+    assert.equal(rotulaComando(acha('compact'), 'ocioso'), 'compact');
+    assert.equal(acha('compact').comando, '/compact');
   });
 
   it('armado é sempre o curto, nunca a frase que não cabe no botão', () => {
-    assert.equal(rotulaComando(acha('encerrar'), 'confirmando'), 'Confirmar?');
+    assert.equal(rotulaComando(acha('encerrar'), 'confirmando'), 'confirmar?');
   });
 
   it('com a espera do compact correndo, diz a espera', () => {
-    assert.equal(rotulaComando(acha('compact'), 'aguardando'), 'Compactando…');
+    assert.equal(rotulaComando(acha('compact'), 'aguardando'), 'compactando…');
   });
 });
 
 describe('nome acessível', () => {
   it('em repouso soma rótulo e descrição, rótulo primeiro (WCAG 2.5.3)', () => {
     const texto = descreveComando(acha('encerrar'), 'ocioso');
-    assert.equal(texto.startsWith('/encerrar: '), true);
+    assert.equal(texto.startsWith('encerrar: '), true);
     assert.match(texto, /salva memória/);
   });
 
@@ -67,9 +68,9 @@ describe('nome acessível', () => {
   });
 
   it('fora do ocioso não promete o que a fase não está fazendo', () => {
-    // "Enviando… apaga o contexto desta conversa" seria a promessa errada no
+    // "enviando… apaga o contexto desta conversa" seria a promessa errada no
     // instante errado.
-    assert.equal(descreveComando(acha('encerrar'), 'enviando'), 'Enviando…');
+    assert.equal(descreveComando(acha('encerrar'), 'enviando'), 'enviando…');
   });
 });
 

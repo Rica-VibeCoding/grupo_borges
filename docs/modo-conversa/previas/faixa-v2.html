@@ -1,0 +1,267 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Faixa do composer v2 — prévia A e B</title>
+<style>
+/* Tokens copiados de apps/cockpit/app/globals.css (§A, §B, lateral). As 4 tintas por função
+   (--fx-*) são PROPOSTA desta prévia: se aprovadas, entram na §A pelo dono dela. */
+:root {
+  --ck-surface-canvas: oklch(0.215 0 0);
+  --ck-surface-nav: oklch(0.250 0 0);
+  --ck-surface-composer: oklch(0.285 0 0);
+  --ck-surface-raised: oklch(0.315 0 0);
+  --ck-text-primary: oklch(0.96 0 0);
+  --ck-text-secondary: oklch(0.76 0 0);
+  --ck-text-tertiary: oklch(0.62 0 0);
+  --ck-edge-composer: rgb(255 255 255 / 0.14);
+  --ck-edge-composer-foco: rgb(255 255 255 / 0.28);
+  --ck-edge-light: rgb(255 255 255 / 0.07);
+  --ck-lateral-caixa: oklch(0.26 0.035 265 / 0.9);
+  --ck-lateral-acento: oklch(0.65 0.11 265);
+  --ck-lateral-bolha: oklch(0.36 0.07 265);
+  --ck-lateral-rotulo: oklch(0.79 0.05 265);
+  --ck-lateral-tinta: oklch(0.96 0.015 265);
+  --ck-gv-fundo: oklch(0.145 0 0);
+  --ck-surface-composer-material: color-mix(in oklch, var(--ck-surface-raised) 60%, transparent);
+  --ck-text-sm: 0.8125rem;
+  --ck-text-base: 0.9375rem;
+  --ck-text-md: 1rem;
+  --ck-space-1: 4px; --ck-space-2: 8px; --ck-space-3: 12px; --ck-space-4: 16px; --ck-space-5: 24px;
+  --ck-touch-min: 44px;
+  --ck-radius-pill: 9999px;
+  --ck-radius-caixa: 16px;
+  --ck-dur-fast: 120ms;
+  --ck-ease: cubic-bezier(0.2, 0, 0.2, 1);
+
+  /* Matiz por função — longe do âmbar (só "espera você") e do coral (só falha). */
+  --fx-h-lateral: 265;  /* o azul que a lateral já tem */
+  --fx-h-compact: 60;   /* argila, o matiz da conta Claude */
+  --fx-h-encerrar: 305; /* violeta */
+  --fx-h-nova: 175;     /* verde-água, longe do "concluído" */
+}
+
+* { box-sizing: border-box; margin: 0; }
+body {
+  background: oklch(0.13 0 0);
+  color: var(--ck-text-primary);
+  font-family: "Geist", "Geist Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  padding: 32px 24px 64px;
+}
+h1 { font-size: 20px; font-weight: 600; text-wrap: balance; }
+.sub { color: var(--ck-text-secondary); font-size: 14px; margin-top: 8px; max-width: 70ch; text-wrap: pretty; }
+.variacoes { display: flex; flex-wrap: wrap; gap: 48px; margin-top: 32px; }
+.variacao h2 { font-size: 16px; font-weight: 600; margin-bottom: 16px; }
+.par { display: flex; flex-wrap: wrap; gap: 24px; }
+.legenda-frame { font-size: 12px; color: var(--ck-text-secondary); margin-bottom: 8px; }
+.escolha { margin-top: 16px; font-size: 14px; color: var(--ck-text-secondary); max-width: 804px; text-wrap: pretty; }
+.escolha b { color: var(--ck-text-primary); font-weight: 600; }
+
+/* ---------- o celular: 390 de largura, só o pé do chat ---------- */
+.tela {
+  width: 390px;
+  background: var(--ck-surface-canvas);
+  border-radius: 28px;
+  outline: 1px solid rgb(255 255 255 / 0.08);
+  overflow: clip;
+  padding: 24px 16px 20px;      /* 358 úteis */
+  display: flex; flex-direction: column; gap: 8px;
+}
+.feed { display: flex; flex-direction: column; gap: 12px; font-size: var(--ck-text-base); line-height: 1.55; padding-bottom: 8px; }
+.feed .rica { align-self: flex-end; max-width: 80%; background: var(--ck-surface-raised); border-radius: 16px; padding: 8px 12px; }
+.feed .ze { color: var(--ck-text-primary); text-wrap: pretty; }
+.feed .passo { font-family: ui-monospace, "Geist Mono", monospace; font-size: var(--ck-text-sm); color: var(--ck-text-secondary); }
+
+/* ---------- a faixa ---------- */
+.faixa { display: flex; align-items: center; gap: var(--ck-space-2); min-height: var(--ck-touch-min); }
+.alvo {
+  all: unset; cursor: pointer;
+  flex: 1 1 0; min-width: 0;
+  display: inline-flex; align-items: center;
+  min-height: var(--ck-touch-min);
+  border-radius: var(--ck-radius-pill);
+  font-size: var(--ck-text-sm); font-weight: 500; white-space: nowrap;
+  -webkit-tap-highlight-color: transparent;
+}
+.chip {
+  flex: 1; height: 32px;
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  padding: 0 var(--ck-space-2);
+  border: 1px solid var(--ck-edge-composer);
+  border-radius: var(--ck-radius-pill);
+  background: var(--ck-surface-nav);
+  overflow: clip;
+  transition: background-color var(--ck-dur-fast) var(--ck-ease), border-color var(--ck-dur-fast) var(--ck-ease);
+}
+.chip svg { width: 14px; height: 14px; flex: none; }
+.alvo:focus-visible { outline: none; }
+.alvo:focus-visible .chip { border-color: var(--ck-edge-composer-foco); }
+
+/* A — pílula tingida: fundo e fio no matiz da função, texto branco. Colunas iguais. */
+.A .alvo { color: var(--ck-text-primary); }
+.A .alvo .chip {
+  background: oklch(0.29 0.03 var(--h));
+  border-color: oklch(0.52 0.07 var(--h));
+}
+.A .alvo:hover .chip { background: oklch(0.32 0.035 var(--h)); }
+.A .alvo:active .chip { background: oklch(0.35 0.04 var(--h)); }
+
+/* B — pílula cinza de hoje, palavra na tinta da função; a Nova é a única pílula clara. */
+.B .alvo { color: oklch(0.82 0.08 var(--h)); flex: 1 1 auto; }
+.B .alvo:hover .chip { background: var(--ck-surface-composer); }
+.B .alvo:active .chip { background: var(--ck-surface-raised); }
+.B .alvo.nova { color: var(--ck-gv-fundo); }
+.B .alvo.nova .chip { background: var(--ck-text-primary); border-color: transparent; }
+.B .alvo.nova:hover .chip { background: oklch(0.9 0 0); }
+
+.lateral  { --h: var(--fx-h-lateral); }
+.compact  { --h: var(--fx-h-compact); }
+.encerrar { --h: var(--fx-h-encerrar); }
+.nova     { --h: var(--fx-h-nova); }
+
+/* Lateral LIGADA — igual nas duas: o azul que a caixa já veste, com o ponto. */
+.alvo.lateral[aria-pressed='true'] { color: var(--ck-lateral-tinta); }
+.alvo.lateral[aria-pressed='true'] .chip { background: var(--ck-lateral-bolha); border-color: var(--ck-lateral-acento); }
+.alvo.lateral[aria-pressed='true'] .chip::before {
+  content: ''; width: 7px; height: 7px; border-radius: 50%; background: currentColor; flex: none;
+}
+
+/* ---------- a caixa do composer, em repouso (uma fileira) ---------- */
+.caixa {
+  display: flex; align-items: center; gap: var(--ck-space-1);
+  min-height: 56px; padding: 6px;
+  border: 1px solid var(--ck-edge-composer);
+  border-radius: var(--ck-radius-caixa);
+  background: var(--ck-surface-composer-material);
+  backdrop-filter: blur(36px);
+}
+.caixa[data-lateral='ligada'] { border-color: var(--ck-lateral-acento); background: var(--ck-lateral-caixa); }
+.ic { width: 44px; height: 44px; display: grid; place-items: center; color: var(--ck-text-secondary); flex: none; }
+.ic svg { width: 20px; height: 20px; }
+.campo { flex: 1; font-size: var(--ck-text-md); color: var(--ck-text-tertiary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.caixa[data-lateral='ligada'] .campo { color: var(--ck-lateral-rotulo); }
+.motor { font-size: var(--ck-text-sm); color: var(--ck-text-secondary); padding: 0 6px; white-space: nowrap; }
+
+@media (prefers-reduced-motion: reduce) { .chip { transition: none; } }
+</style>
+</head>
+<body>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="mais" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="mic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></symbol>
+</svg>
+
+<h1>Faixa acima do composer — duas propostas</h1>
+<p class="sub">Celular a 390 px, a faixa sem a barra "/", uma tinta por função e a Nova conversa descida da gaveta. As quatro pílulas cabem numa linha, sem rolagem, com alvo de toque de 44 px.</p>
+
+<div class="variacoes">
+
+  <!-- ===================== A ===================== -->
+  <section class="variacao A">
+    <h2>A — pílulas tingidas, colunas iguais</h2>
+    <div class="par">
+      <div>
+        <p class="legenda-frame">Normal</p>
+        <div class="tela">
+          <div class="feed">
+            <div class="rica">Fecha a cozinha do Marcelo e manda o orçamento</div>
+            <div class="passo">Edit  orcamentos/marcelo-cozinha.ts</div>
+            <div class="ze">Orçamento da cozinha fechado em R$ 18.420,00, com o tampo em quartzo. Mandei o PDF para o Marcelo.</div>
+          </div>
+          <div class="faixa" role="group" aria-label="comandos">
+            <button class="alvo lateral" aria-pressed="false" title="pergunta ao agente sem parar o que ele está fazendo"><span class="chip">lateral</span></button>
+            <button class="alvo compact" title="resume a conversa para liberar contexto"><span class="chip">compact</span></button>
+            <button class="alvo encerrar" title="fecha a sessão pela régua da casa"><span class="chip">encerrar</span></button>
+            <button class="alvo nova" aria-label="Nova conversa"><span class="chip"><svg><use href="#mais"/></svg>nova</span></button>
+          </div>
+          <div class="caixa">
+            <span class="ic"><svg><use href="#mais"/></svg></span>
+            <span class="campo">Mensagem para o Daniel</span>
+            <span class="motor">Opus 5.5</span>
+            <span class="ic"><svg><use href="#mic"/></svg></span>
+          </div>
+        </div>
+      </div>
+      <div>
+        <p class="legenda-frame">Lateral ligada</p>
+        <div class="tela">
+          <div class="feed">
+            <div class="rica">Fecha a cozinha do Marcelo e manda o orçamento</div>
+            <div class="passo">Edit  orcamentos/marcelo-cozinha.ts</div>
+            <div class="ze">Orçamento da cozinha fechado em R$ 18.420,00, com o tampo em quartzo. Mandei o PDF para o Marcelo.</div>
+          </div>
+          <div class="faixa" role="group" aria-label="comandos">
+            <button class="alvo lateral" aria-pressed="true"><span class="chip">lateral</span></button>
+            <button class="alvo compact"><span class="chip">compact</span></button>
+            <button class="alvo encerrar"><span class="chip">encerrar</span></button>
+            <button class="alvo nova" aria-label="Nova conversa"><span class="chip"><svg><use href="#mais"/></svg>nova</span></button>
+          </div>
+          <div class="caixa" data-lateral="ligada">
+            <span class="ic"><svg><use href="#mais"/></svg></span>
+            <span class="campo">Pergunta lateral</span>
+            <span class="motor">Opus 5.5</span>
+            <span class="ic"><svg><use href="#mic"/></svg></span>
+          </div>
+        </div>
+      </div>
+    </div>
+    <p class="escolha"><b>Cor:</b> fundo e fio da pílula no matiz da função (azul, argila, violeta, verde), texto branco; todas com o mesmo peso. <b>Rótulo:</b> tudo minúsculo, como comando — "lateral", "compact", "encerrar", "+ nova" —, quatro colunas iguais de 84 px.</p>
+  </section>
+
+  <!-- ===================== B ===================== -->
+  <section class="variacao B">
+    <h2>B — palavra colorida, Nova acesa</h2>
+    <div class="par">
+      <div>
+        <p class="legenda-frame">Normal</p>
+        <div class="tela">
+          <div class="feed">
+            <div class="rica">Fecha a cozinha do Marcelo e manda o orçamento</div>
+            <div class="passo">Edit  orcamentos/marcelo-cozinha.ts</div>
+            <div class="ze">Orçamento da cozinha fechado em R$ 18.420,00, com o tampo em quartzo. Mandei o PDF para o Marcelo.</div>
+          </div>
+          <div class="faixa" role="group" aria-label="comandos">
+            <button class="alvo lateral" aria-pressed="false"><span class="chip">Lateral</span></button>
+            <button class="alvo compact"><span class="chip">Compact</span></button>
+            <button class="alvo encerrar"><span class="chip">Encerrar</span></button>
+            <button class="alvo nova" aria-label="Nova conversa"><span class="chip"><svg><use href="#mais"/></svg>Nova</span></button>
+          </div>
+          <div class="caixa">
+            <span class="ic"><svg><use href="#mais"/></svg></span>
+            <span class="campo">Mensagem para o Daniel</span>
+            <span class="motor">Opus 5.5</span>
+            <span class="ic"><svg><use href="#mic"/></svg></span>
+          </div>
+        </div>
+      </div>
+      <div>
+        <p class="legenda-frame">Lateral ligada</p>
+        <div class="tela">
+          <div class="feed">
+            <div class="rica">Fecha a cozinha do Marcelo e manda o orçamento</div>
+            <div class="passo">Edit  orcamentos/marcelo-cozinha.ts</div>
+            <div class="ze">Orçamento da cozinha fechado em R$ 18.420,00, com o tampo em quartzo. Mandei o PDF para o Marcelo.</div>
+          </div>
+          <div class="faixa" role="group" aria-label="comandos">
+            <button class="alvo lateral" aria-pressed="true"><span class="chip">Lateral</span></button>
+            <button class="alvo compact"><span class="chip">Compact</span></button>
+            <button class="alvo encerrar"><span class="chip">Encerrar</span></button>
+            <button class="alvo nova" aria-label="Nova conversa"><span class="chip"><svg><use href="#mais"/></svg>Nova</span></button>
+          </div>
+          <div class="caixa" data-lateral="ligada">
+            <span class="ic"><svg><use href="#mais"/></svg></span>
+            <span class="campo">Pergunta lateral</span>
+            <span class="motor">Opus 5.5</span>
+            <span class="ic"><svg><use href="#mic"/></svg></span>
+          </div>
+        </div>
+      </div>
+    </div>
+    <p class="escolha"><b>Cor:</b> pílula cinza de hoje, só a palavra na tinta da função; a Nova é a única pílula clara, o peso que ela já tinha na gaveta. <b>Rótulo:</b> inicial maiúscula — "Lateral", "Compact", "Encerrar", "+ Nova" —, cada pílula na largura da palavra.</p>
+  </section>
+
+</div>
+</body>
+</html>

@@ -94,8 +94,8 @@ export function LinkFechaPainel({
   );
 }
 
-/** O fechar do `LinkFechaPainel` sem o link: uma ação que termina no chat (a
- *  Nova conversa da gaveta, F16). Fora do provider, o roteador de sempre. */
+/** O fechar do `LinkFechaPainel` sem o link: uma ação que termina no chat (nasceu
+ *  para a Nova conversa da gaveta, F16). Fora do provider, o roteador de sempre. */
 export function usaFechaPainel(hrefRecebido: string): () => void {
   const ctx = useContext(painel.Ctx);
   const href = useHrefDoPainel(hrefRecebido);

@@ -11,11 +11,10 @@
  *
  * TRÊS COISAS QUE ESTE MÓDULO DECIDE:
  *
- * 1. **O rótulo é o comando literal.** `/compact`, não "Compactar". O botão
- *    manda exatamente esse texto para o terminal do agente, e escrever a versão
- *    traduzida obrigaria a explicar embaixo qual comando ela dispara — texto
- *    explicativo que ele mandou tirar da gaveta em 30/07. Nome de comando é nome
- *    próprio: não traduz (R.1), e é o que ele já digita no campo hoje.
+ * 1. **O rótulo é o nome do comando, sem a barra.** `compact`, não "Compactar"
+ *    nem `/compact` (Rica, 06/12: "tirar a barra"). O botão manda o comando
+ *    literal (`comando`) para o terminal; o rótulo é a palavra, em minúsculo,
+ *    como os outros itens da faixa. Nome de comando é nome próprio: não traduz.
  *
  * 2. **A ORDEM É A ESCADA DE CUSTO, crescente da esquerda para a direita** — a
  *    mesma régua da linha de ações (`Destravar · Resume · Desligar`, ordem dele
@@ -40,9 +39,10 @@ export type ComandoId = 'compact' | 'encerrar';
 
 export type Comando = {
   id: ComandoId;
-  /** O texto que sai no terminal do agente — e, letra por letra, o rótulo do
-   *  botão. Ver a decisão 1 do cabeçalho. */
+  /** O texto que sai no terminal do agente. */
   comando: string;
+  /** O que o botão mostra: o comando sem a barra. Ver a decisão 1. */
+  rotulo: string;
   /** O que ele faz, por extenso. Vira `title` e entra no `aria-label` somado ao
    *  rótulo (2.5.3: o nome acessível tem que CONTER o texto visível). */
   descricao: string;
@@ -58,6 +58,7 @@ export const COMANDOS: readonly Comando[] = [
   {
     id: 'compact',
     comando: '/compact',
+    rotulo: 'compact',
     descricao:
       'resume a conversa para liberar contexto — o agente continua de onde parou, e a barra acima do campo mostra a espera',
     confirma: false,
@@ -66,6 +67,7 @@ export const COMANDOS: readonly Comando[] = [
   {
     id: 'encerrar',
     comando: '/encerrar',
+    rotulo: 'encerrar',
     descricao:
       'fecha a sessão pela régua da casa: salva memória, registra pendência e sobe o que ficou por commitar',
     confirma: false,
@@ -82,11 +84,45 @@ export const COMANDOS: readonly Comando[] = [
 export type FaseComando = 'ocioso' | 'confirmando' | 'enviando' | 'entregue' | 'aguardando';
 
 export function rotulaComando(comando: Comando, fase: FaseComando): string {
-  if (fase === 'confirmando') return 'Confirmar?';
-  if (fase === 'enviando') return 'Enviando…';
-  if (fase === 'entregue') return 'Enviado';
-  if (fase === 'aguardando') return 'Compactando…';
-  return comando.comando;
+  if (fase === 'confirmando') return 'confirmar?';
+  if (fase === 'enviando') return 'enviando…';
+  if (fase === 'entregue') return 'enviado';
+  if (fase === 'aguardando') return 'compactando…';
+  return comando.rotulo;
+}
+
+/**
+ * A FAIXA, da esquerda para a direita (Rica, 06/12, prévia A): a lateral na
+ * ponta esquerda, por ser de outra natureza (pergunta sem parar o agente); os
+ * comandos na escada de custo; a Nova na ponta direita, porque faz o `/clear`
+ * (estacionando antes) e é a mais cara — longe do dedo que escorrega.
+ */
+export const ITENS_DA_FAIXA = ['lateral', 'compact', 'encerrar', 'nova'] as const;
+export type ItemDaFaixa = (typeof ITENS_DA_FAIXA)[number];
+
+export const ROTULO_LATERAL = 'lateral';
+
+/** A Nova conversa na faixa. Ocupado, só o nome muda ("interromper", ~72 px,
+ *  cabe nos ~73 px de texto da coluna a 390 px; a frase inteira vai no nome acessível, que contém o
+ *  rótulo visível — WCAG 2.5.3). */
+export function rotulaNova(enviando: boolean, interrompe: boolean): string {
+  if (enviando) return 'abrindo…';
+  return interrompe ? 'interromper' : 'nova';
+}
+
+export function descreveNova(enviando: boolean, interrompe: boolean): string {
+  if (enviando) return 'abrindo a conversa nova…';
+  return interrompe ? 'interromper e abrir uma conversa nova' : 'nova conversa';
+}
+
+/** O rótulo em repouso de cada item, na ordem da faixa. */
+export function rotulosDaFaixa(): string[] {
+  return ITENS_DA_FAIXA.map((item) => {
+    if (item === 'lateral') return ROTULO_LATERAL;
+    if (item === 'nova') return rotulaNova(false, false);
+    const comando = COMANDOS.find((c) => c.id === item);
+    return comando ? rotulaComando(comando, 'ocioso') : item;
+  });
 }
 
 /** O que o leitor de tela anuncia. Fora do ocioso o rótulo já é a frase inteira

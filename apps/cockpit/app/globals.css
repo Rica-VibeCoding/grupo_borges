@@ -77,6 +77,20 @@
   --ck-lateral-rotulo: oklch(0.79 0.05 265);     /* #a9b8de título, placeholder */
   --ck-lateral-tinta: oklch(0.96 0.015 265);     /* #eef2ff texto na bolha */
 
+  /* -- faixa do composer: uma tinta por função (Rica, 06/12, prévia A) -----
+   * Identidade, não estado: fundo e fio da pílula no matiz da função, texto
+   * branco (≥ 11:1). Fio ≥ 3,1:1 sobre o canvas. Fora do âmbar (espera você)
+   * e do coral (falhou). A lateral é o azul dela; ligada, veste `--ck-lateral-*`.
+   * Prévia: docs/modo-conversa/previas/faixa-v2.html. */
+  --ck-fx-lateral-fundo: oklch(0.29 0.03 265);
+  --ck-fx-lateral-fio: oklch(0.52 0.07 265);
+  --ck-fx-compact-fundo: oklch(0.29 0.03 60);    /* argila, o matiz da conta Claude */
+  --ck-fx-compact-fio: oklch(0.52 0.07 60);
+  --ck-fx-encerrar-fundo: oklch(0.29 0.03 305);  /* violeta */
+  --ck-fx-encerrar-fio: oklch(0.52 0.07 305);
+  --ck-fx-nova-fundo: oklch(0.29 0.03 175);      /* verde-água, começo — 25° longe */
+  --ck-fx-nova-fio: oklch(0.52 0.07 175);        /* do verde de "concluído" (150) */
+
   /* -- diff: remoção e falha são o MESMO vermelho, de propósito ----------- */
   --ck-diff-add: oklch(0.76 0.14 148);           /* #6dc97d  6.3:1 no pior caso */
   --ck-diff-del: oklch(0.74 0.16 22);            /* = state-fail */

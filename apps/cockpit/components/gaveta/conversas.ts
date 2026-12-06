@@ -87,8 +87,8 @@ export function resumoDaLeitura(conversa: Pick<Conversa, 'atualizada_em' | 'turn
 
 /** O cartão "Em uso agora" some com a conversa de agora vazia (rodada 2): uma
  *  conversa recém-aberta não tem o que mostrar. Ação em curso ou troca recém-feita
- *  seguram o cartão — é onde elas aparecem. A Nova conversa saiu daqui para a
- *  gaveta (F16): sem conversa conhecida, o cartão não tem o que mostrar. */
+ *  seguram o cartão — é onde elas aparecem. A Nova conversa saiu daqui (F16;
+ *  hoje mora na faixa acima do composer): sem conversa conhecida, o cartão não tem o que mostrar. */
 export function mostraEmUso(atual: Pick<Conversa, 'turnos'> | null, comAcao: boolean): boolean {
   if (comAcao) return true;
   return atual ? atual.turnos > 0 : false;

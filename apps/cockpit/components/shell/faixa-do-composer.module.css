@@ -1,14 +1,13 @@
 /* A FAIXA RESERVADA acima da caixa (Rica, 05/12): os comandos e a conversa lateral numa linha só.
- * O compact, quando corre, toma o lugar dela — a caixa não pula. */
+ * O compact, quando corre, toma o lugar dela — a caixa não pula.
+ * 06/12 (prévia A): quatro colunas iguais — lateral · compact · encerrar · nova —, sem rolagem:
+ * a 390 px cada uma tem ~84 px. */
 .faixa {
   display: flex;
   align-items: center;
   gap: var(--ck-space-2);
   min-height: var(--ck-touch-min);
-  overflow-x: auto;
-  scrollbar-width: none;
 }
-.faixa::-webkit-scrollbar { display: none; }
 
 /* Alvo de 44px (§4), desenho de 32px: a pílula mora dentro do alvo. */
 .alvo {
@@ -53,6 +52,42 @@
   height: 7px;
   border-radius: 50%;
   background: currentColor;
+}
+
+/* Na faixa: coluna igual, pílula na largura toda da coluna, tinta da função. */
+.faixa > .alvo { flex: 1 1 0; min-width: 0; }
+.faixa .chip {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  justify-content: center;
+  gap: var(--ck-space-1);
+  /* Recuo de 4px: a 390 px sobram ~73 px de texto, onde "interromper" (~72) cabe. */
+  padding: 0 var(--ck-space-1);
+}
+.rotulo { position: relative; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.faixa .alvo[data-funcao='lateral'] .chip { background-color: var(--ck-fx-lateral-fundo); border-color: var(--ck-fx-lateral-fio); }
+.faixa .alvo[data-funcao='compact'] .chip { background-color: var(--ck-fx-compact-fundo); border-color: var(--ck-fx-compact-fio); }
+.faixa .alvo[data-funcao='encerrar'] .chip { background-color: var(--ck-fx-encerrar-fundo); border-color: var(--ck-fx-encerrar-fio); }
+.faixa .alvo[data-funcao='nova'] .chip { background-color: var(--ck-fx-nova-fundo); border-color: var(--ck-fx-nova-fio); }
+/* Hover e toque: o véu de luz da casa por cima da tinta, que fica. */
+.faixa .alvo:hover .chip { background-image: linear-gradient(var(--ck-overlay-hover), var(--ck-overlay-hover)); }
+.faixa .alvo:active .chip { background-image: linear-gradient(var(--ck-overlay-pressed), var(--ck-overlay-pressed)); }
+/* Lateral ligada vence a tinta: o azul da caixa, com o ponto (regra de cima). */
+.faixa .alvo[data-funcao='lateral'][aria-pressed='true'] .chip {
+  border-color: var(--ck-lateral-acento);
+  background-color: var(--ck-lateral-bolha);
+}
+/* Foco de teclado: a borda clareia para o cinza do texto secundário (≥ 2:1
+ * sobre o fio tingido; branco 28% sumia). Cinza, nunca cor (§9.17). Vem depois
+ * da lateral ligada para vencê-la também. */
+.faixa .alvo:focus-visible .chip,
+.faixa .alvo[data-funcao][aria-pressed='true']:focus-visible .chip { border-color: var(--ck-text-secondary); }
+
+/* Abaixo de 360 px as quatro não cabem sem cortar: a faixa vira 2×2. */
+@media (max-width: 359px) {
+  .faixa { flex-wrap: wrap; }
+  .faixa > .alvo { flex: 1 1 calc(50% - var(--ck-space-2)); }
 }
 
 .aviso {

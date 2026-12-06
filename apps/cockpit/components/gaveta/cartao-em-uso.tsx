@@ -7,7 +7,7 @@
  *
  * Rodada 2: só título e turnos (a nota mora na leitura), e o cartão some com a
  * conversa de agora vazia (`mostraEmUso`). A Nova conversa saiu daqui para a
- * gaveta, ao lado da porta do Histórico (F16): um lugar só.
+ * gaveta (F16) e, em 06/12, para a faixa acima do composer: um lugar só.
  *
  * Desligado, o cartão vira "Última em uso".
  */

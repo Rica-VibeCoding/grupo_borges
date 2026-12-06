@@ -551,7 +551,7 @@ export function Composer({
         faseVoz={faseVoz}
         avisoDoTetoDoStt={avisoDoTetoDoStt}
       />
-      {/* A FAIXA RESERVADA (Rica, 05/12): comandos e Conversa lateral. O
+      {/* A FAIXA RESERVADA (Rica, 05/12): lateral, comandos e, desde 06/12, a Nova conversa. O
           compact toma o lugar dela enquanto corre; a lateral aberta também.
           Colada na caixa, abaixo da fila e da linha da voz: as duas reservam
           espaço mesmo vazias e afastavam a faixa ~35px da caixa (Rica, 05/12). */}

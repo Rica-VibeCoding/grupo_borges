@@ -1,7 +1,8 @@
 'use client';
 
 /**
- * A troca de um toque, fora do Histórico (F16): a Nova conversa da gaveta e o
+ * A troca de um toque, fora do Histórico (F16): a Nova conversa da faixa do
+ * composer (desceu da gaveta em 06/12) e o
  * "Voltar pra anterior" do chat.
  *
  * Mesma régua do Continuar esta: parado, um toque troca; ocupado, o botão já

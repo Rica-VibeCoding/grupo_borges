@@ -5,7 +5,7 @@ import { monta, operacao } from './troca-bancada.test.ts';
 
 beforeEach(() => troca.limpaTrocasNoChat());
 for (const estado of ['aceito', 'morto', 'adotada', 'conferindo'] as const) {
-  test(`R7: Nova conversa fecha gaveta e mostra troca ${estado} sem outro POST`, () => {
+  test(`R7: Nova conversa (faixa do composer) segue a troca ${estado} sem outro POST e avisa quem chamou`, () => {
     const h = monta('./usa-troca-direta.ts', 'usaTrocaDireta', {
       postConversaNova: async () => { assert.fail('não duplica a troca em curso'); },
     }, ['pavan', 'Pavan']);
