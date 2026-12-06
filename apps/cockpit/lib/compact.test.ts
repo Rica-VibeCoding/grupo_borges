@@ -256,6 +256,26 @@ test('retomada — início velho demais é limpo e a máquina nasce ociosa', () 
   c.dispose();
 });
 
+test('retomada — refresh com o /compact ainda na fila, depois dos 6 min, volta na fila', () => {
+  const storage = storageFalso();
+  storage.setItem(
+    'cockpit:compact:v1:caseiro',
+    JSON.stringify({ duracoes: [], inicio: 1_000, marco: null, fila: true }),
+  );
+  const agendador = agendadorFalso();
+  const c = createControleCompact('caseiro', {
+    agora: () => 1_000 + ESCAPE_COMPACT_MS + 60_000,
+    agendar: agendador.agendar,
+    cancelar: agendador.cancelar,
+    storage,
+  });
+  c.retomarDoStorage();
+  assert.equal(c.getEstado().fase, 'compactando');
+  assert.equal(c.getEstado().noPane, false, 'continua na fila, sem cronômetro do compact');
+  assert.equal(agendador.timers.at(-1)?.atrasoMs, ESCAPE_COMPACT_MS);
+  c.dispose();
+});
+
 test('storage quebrado (JSON inválido, durações sujas) não derruba a máquina', () => {
   const storage = storageFalso();
   storage.setItem('cockpit:compact:v1:caseiro', '{não é json');
@@ -417,6 +437,15 @@ test('reconciliar — /compact na fila do turno em voo espera além dos 6 min e 
   c.reconciliar(true, false);
   assert.equal(c.getEstado().noPane, true);
   assert.equal(agendador.timers.at(-1)?.atrasoMs, ESCAPE_COMPACT_MS, 'o prazo do compact larga quando ele começa');
+  c.dispose();
+});
+
+test('reconciliar — pane vazio antes de a fila aparecer não arma a graça (o Enter pode demorar)', () => {
+  const { c, agendador } = controleComSinal();
+  c.reconciliar(false, false);
+  c.reconciliar(false, false);
+  assert.equal(agendador.timers.filter((t) => !t.cancelado && t.atrasoMs === GRACA_FIM_DO_PANE_MS).length, 0);
+  assert.equal(c.getEstado().fase, 'compactando');
   c.dispose();
 });
 

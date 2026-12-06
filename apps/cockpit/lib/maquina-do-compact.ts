@@ -11,6 +11,7 @@ import {
 
 import {
   duracoesDe,
+  esperaGuardada,
   gravarRegistro,
   lerRegistro,
   type ArmazenamentoCompact,
@@ -82,7 +83,7 @@ export function createControleCompact(
   let timerEscape: ReturnType<typeof setTimeout> | undefined;
   let timerHold: ReturnType<typeof setTimeout> | undefined;
   let visto = false, emGraca = false; // `visto`: o pane já acusou ESTE compact
-  let filaEmGraca = false; // a fila sumiu sem o compact começar; o escape é a graça
+  let filaVista = false, filaEmGraca = false; // a fila sumiu sem o compact começar: graça
   let duracoes = duracoesDe(lerRegistro(storage, agentSlug));
   /** Última hora do servidor que o feed reportou. Só sobe. */
   let relogioDoServidorMs: number | null = null;
@@ -97,7 +98,7 @@ export function createControleCompact(
     ultimoConcluido: null,
   };
 
-  function persistir(proximo: { inicio: number | null; marco: number | null }): void {
+  function persistir(proximo: { inicio: number | null; marco: number | null; fila?: boolean }): void {
     gravarRegistro(storage, agentSlug, { duracoes, ...proximo });
   }
 
@@ -137,10 +138,10 @@ export function createControleCompact(
     if (descartado) return;
     limparTimers();
     visto = false;
-    filaEmGraca = false;
+    filaVista = filaEmGraca = false;
     const desdeMs = agora();
     const marcoServidorMs = relogioDoServidorMs;
-    persistir({ inicio: desdeMs, marco: marcoServidorMs });
+    persistir({ inicio: desdeMs, marco: marcoServidorMs, fila: true });
     transicionar({
       ...estado,
       fase: 'compactando',
@@ -204,9 +205,11 @@ export function createControleCompact(
       emGraca = true;
     } else if (!visto && naFila) {
       // Turno em voo com o `/compact` na fila do CC: espera o quanto o turno durar.
+      filaVista = true;
       filaEmGraca = false;
       armarEscape(ESCAPE_COMPACT_MS);
-    } else if (!visto && naFila === false && !filaEmGraca) {
+    } else if (!visto && filaVista && naFila === false && !filaEmGraca) {
+      // Só a fila VISTA que some conta: antes do Enter o pane ainda não mostra nada.
       armarEscape(GRACA_FIM_DO_PANE_MS);
       filaEmGraca = true;
     }
@@ -257,25 +260,20 @@ export function createControleCompact(
   function retomarDoStorage(): void {
     if (descartado || retomou) return;
     retomou = true;
-    const registro = lerRegistro(storage, agentSlug);
-    const inicio = registro.inicio;
-    if (typeof inicio !== 'number' || !Number.isFinite(inicio)) return;
-    const decorrido = agora() - inicio;
-    if (decorrido < 0 || decorrido >= ESCAPE_COMPACT_MS) {
-      persistir({ inicio: null, marco: null });
-      return;
-    }
+    const espera = esperaGuardada(lerRegistro(storage, agentSlug), agora(), ESCAPE_COMPACT_MS);
+    if (!espera) return persistir({ inicio: null, marco: null });
     // O marco do servidor volta junto: sem ele a espera retomada não teria
     // linha de base e o primeiro resumo VELHO do replay concluiria na hora.
-    const marco = registro.marco;
+    // Na fila, o relógio e o prazo largam quando o pane acusar o compact.
+    filaVista = espera.naFila;
     transicionar({
       ...estado,
       fase: 'compactando',
-      desdeMs: inicio,
-      noPane: true,
-      marcoServidorMs: typeof marco === 'number' && Number.isFinite(marco) ? marco : null,
+      desdeMs: espera.inicio,
+      noPane: !espera.naFila,
+      marcoServidorMs: espera.marco,
     });
-    armarEscape(ESCAPE_COMPACT_MS - decorrido);
+    armarEscape(espera.naFila ? ESCAPE_COMPACT_MS : ESCAPE_COMPACT_MS - (agora() - espera.inicio));
   }
 
   return {

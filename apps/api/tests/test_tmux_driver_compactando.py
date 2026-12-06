@@ -59,6 +59,10 @@ def test_fila_do_cc_aparece_no_pane() -> None:
     fila_limpa = "❯\u00a0Press up to edit queued messages\n  esc to interrupt\n"
     assert parse_fila_from_pane(fila_limpa) is True
     assert parse_fila_from_pane(PANE_COMPACTANDO + fila_limpa) is True
+    # O CC 2.1.337 também escreve a variante com Enter no mesmo rodapé.
+    assert parse_fila_from_pane(
+        "❯ Press up to edit queued messages, Enter to send them now\n  esc to interrupt\n"
+    ) is True
     assert parse_fila_from_pane(PANE_COMPACTANDO_COM_RODAPE) is False
     assert parse_fila_from_pane(PANE_OCIOSO) is False
     assert parse_fila_from_pane(None) is None

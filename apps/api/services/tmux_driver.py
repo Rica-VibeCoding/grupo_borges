@@ -2906,7 +2906,7 @@ async def send_named_key(session_name: str, key: str) -> bool:
 
 
 _CC_COMPACT_QUEUED = re.compile(
-    r"^[^\S\n]*❯[^\S\n]+Press up to edit queued messages[^\S\n]*\n.*\besc to interrupt\b",
+    r"^[^\S\n]*❯[^\S\n]+Press up to edit queued messages\b[^\n]*\n.*\besc to interrupt\b",
     re.MULTILINE | re.DOTALL,
 )
 
