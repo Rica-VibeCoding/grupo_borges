@@ -58,6 +58,8 @@ class Settings(BaseSettings):
     allowed_workspace_roots: str = ""  # caminhos absolutos separados por ':'
     tmux_socket_overrides: str = ""  # JSON sessão → socket; vazio usa o template
     local_claude_telemetry: bool = False
+    # API que lê a cota do DeepSeek e do Codex (`routers/cotas.py`); vazio = esta mesma.
+    cotas_origem: str = ""
     jsonl_backfill_current: bool = False
     channel_attachment_root: str = ""  # vazio conserva /home/clawd/.claude/channels
     # Endereço da API que o agente usa no `curl` do estacionar (Nova conversa).

@@ -11,7 +11,9 @@ vêm prontos da operadora, sem conta nossa (pedido dele):
   `account/rateLimits/read` do `codex app-server` é a leitura oficial de cota do
   próprio Codex, a que alimenta o `/status` dele.
 
-São da casa, não da máquina: a mesma leitura vale em qualquer aba. Provedor que
+São da casa, não da máquina: a mesma leitura vale em qualquer aba. O cofre e a
+conta do Codex moram na VPS; o cockpit do Arsenal aponta `GB_COTAS_ORIGEM` para a
+API da VPS e repassa a leitura dela. Provedor que
 não leu fica de fora da resposta, e a tela não desenha a aba dele.
 """
 from __future__ import annotations
@@ -29,6 +31,8 @@ import httpx
 from fastapi import APIRouter
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
+
+from config import get_settings
 
 router = APIRouter()
 
@@ -186,12 +190,22 @@ def _ler_codex() -> dict | None:
     return {"id": "codex", "nome": "Codex", "plano": _PLANO_CODEX.get(plano or "", "ChatGPT"), "janelas": janelas}
 
 
+def _ler_da_origem(origem: str) -> list[dict]:
+    try:
+        resposta = httpx.get(f"{origem.rstrip('/')}/api/cotas", timeout=40)
+        provedores = resposta.json().get("provedores") if resposta.status_code == 200 else None
+    except (httpx.HTTPError, ValueError):
+        return []
+    return provedores if isinstance(provedores, list) else []
+
+
 def _ler_provedores() -> list[dict]:
     global _cache
     with _trava:
         if _cache and time.monotonic() - _cache[0] < _CACHE_TTL_S:
             return _cache[1]
-        lidos = [p for p in (_ler_deepseek(), _ler_codex()) if p]
+        origem = get_settings().cotas_origem
+        lidos = _ler_da_origem(origem) if origem else [p for p in (_ler_deepseek(), _ler_codex()) if p]
         _cache = (time.monotonic(), lidos)
         return lidos
 
