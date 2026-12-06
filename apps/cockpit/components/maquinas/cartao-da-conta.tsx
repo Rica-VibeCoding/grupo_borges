@@ -20,8 +20,10 @@ import type { ContaDaMaquina, ContasResponse } from '@grupo_borges/cockpit-core/
 import { corDaCota } from '@/components/shell/cota';
 import { IconeVisto } from '@/components/shell/icones';
 import { MIOLO_ACESO, MIOLO_DA_PASTILHA, TRILHO_DA_PASTILHA } from '@/components/shell/pastilha-do-chrome';
-import { leituraDaJanela, ordemDasContas, type JanelaDaConta } from '@/lib/maquinas';
+import { leituraDaJanela, ordemDasContas } from '@/lib/maquinas';
 
+import { BlocoDoProvedor, usaCotasDosProvedores } from './bloco-do-provedor';
+import { Janela } from './janela-da-cota';
 import { PilulaDaMaquina } from './linha-aberta';
 
 const INTERVALO_MS = 60_000;
@@ -47,6 +49,8 @@ export function CartaoDaConta({
   // Pedido de leitura que saiu antes de uma troca terminar traria a conta de
   // antes como ativa: só vale a resposta da geração em que saiu.
   const geracao = useRef(0);
+  // DeepSeek e Codex: abas a mais na mesma pastilha, depois das contas (Rica, 06/12).
+  const provedores = usaCotasDosProvedores();
 
   useEffect(() => {
     const controle = new AbortController();
@@ -93,7 +97,8 @@ export function CartaoDaConta({
 
   const resposta = leitura && 'contas' in leitura ? leitura.contas : null;
   const contas = resposta ? ordemDasContas(resposta) : [];
-  const aberta = contas.find((c) => c.conta.id === vista) ?? contas[0] ?? null;
+  const provedorAberto = provedores.find((p) => `provedor:${p.id}` === vista) ?? null;
+  const aberta = provedorAberto ? null : (contas.find((c) => c.conta.id === vista) ?? contas[0] ?? null);
 
   return (
     <section
@@ -114,8 +119,14 @@ export function CartaoDaConta({
         </p>
       ) : (
         <>
-          {contas.length > 1 ? (
-            <div role="radiogroup" aria-label="Ver a conta" className="flex self-start" style={{ ...TRILHO_DA_PASTILHA, gap: '2px' }}>
+          {contas.length + provedores.length > 1 ? (
+            // Com DeepSeek e Codex são quatro abas: em tela estreita a pastilha rola de lado em vez de quebrar.
+            <div
+              role="radiogroup"
+              aria-label="Ver a conta"
+              className="flex max-w-full self-start overflow-x-auto"
+              style={{ ...TRILHO_DA_PASTILHA, gap: '2px', scrollbarWidth: 'none' }}
+            >
               {/* Ordem fixa pelo nome: o botão não muda de lugar quando a conta em uso troca. */}
               {[...contas].sort((a, b) => a.conta.id.localeCompare(b.conta.id)).map(({ conta, ativa }) => {
                 const marcada = conta.id === aberta?.conta.id;
@@ -127,7 +138,7 @@ export function CartaoDaConta({
                     aria-checked={marcada}
                     aria-label={ativa ? `${conta.id}, em uso` : conta.id}
                     onClick={() => setVista(conta.id)}
-                    className="flex items-center"
+                    className="flex shrink-0 items-center whitespace-nowrap"
                     style={{
                       ...MIOLO_DA_PASTILHA,
                       gap: '4px',
@@ -140,8 +151,29 @@ export function CartaoDaConta({
                   </button>
                 );
               })}
+              {provedores.map((p) => {
+                const marcada = provedorAberto?.id === p.id;
+                return (
+                  <button
+                    key={p.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={marcada}
+                    onClick={() => setVista(`provedor:${p.id}`)}
+                    className="flex shrink-0 items-center whitespace-nowrap"
+                    style={{
+                      ...MIOLO_DA_PASTILHA,
+                      background: marcada ? MIOLO_ACESO : 'transparent',
+                      color: marcada ? 'var(--ck-text-primary)' : 'var(--ck-text-secondary)',
+                    }}
+                  >
+                    {p.nome}
+                  </button>
+                );
+              })}
             </div>
           ) : null}
+          {provedorAberto ? <BlocoDoProvedor provedor={provedorAberto} agora={agora} /> : null}
           {aberta ? (
             // `key`: trocar de conta na pastilha zera a confirmação que estava aberta na outra.
             <BlocoDaConta
@@ -288,54 +320,6 @@ function BlocoDaConta({
           Não trocou: {falha}
         </p>
       ) : null}
-    </div>
-  );
-}
-
-function Janela({ janela, grossa = false }: { janela: JanelaDaConta; grossa?: boolean }) {
-  const apagada = janela.pct === null;
-  return (
-    <div
-      role="meter"
-      aria-label={janela.nome}
-      aria-valuemin={0}
-      aria-valuemax={100}
-      aria-valuenow={janela.pct ?? undefined}
-      aria-valuetext={janela.falado}
-      className="grid items-center"
-      style={{
-        gridColumn: '1 / -1',
-        gridTemplateColumns: 'subgrid',
-        opacity: janela.semJanela ? 0.5 : undefined,
-      }}
-    >
-      <span aria-hidden className="ck-tabular" style={{ fontSize: 'var(--ck-text-xs)', color: 'var(--ck-text-secondary)' }}>
-        {janela.rotulo}
-      </span>
-      <span
-        aria-hidden
-        className="block overflow-hidden"
-        style={{ height: grossa ? '6px' : '3px', borderRadius: 'var(--ck-radius-pill)', background: 'var(--ck-surface-composer)' }}
-      >
-        <span
-          className="block"
-          style={{
-            height: '100%',
-            borderRadius: 'var(--ck-radius-pill)',
-            transform: `scaleX(${apagada ? 0 : (janela.pct ?? 0) / 100})`,
-            transformOrigin: 'left',
-            transition: 'transform var(--ck-dur-calm) var(--ck-ease)',
-            background: apagada ? 'transparent' : corDaCota(janela.pct ?? 0),
-          }}
-        />
-      </span>
-      {/* Na semana o número grande já está no topo do bloco; nas finas ele vem ao lado da barra. */}
-      <span aria-hidden className="ck-tabular text-right" style={{ fontSize: 'var(--ck-text-xs)', fontWeight: 500, color: 'var(--ck-text-primary)' }}>
-        {grossa || janela.semJanela ? '' : apagada ? '—' : `${janela.pct}%`}
-      </span>
-      <span aria-hidden className="ck-tabular truncate text-right" style={{ fontSize: 'var(--ck-text-xs)', color: 'var(--ck-text-secondary)' }}>
-        {janela.detalhe}
-      </span>
     </div>
   );
 }

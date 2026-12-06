@@ -36,6 +36,7 @@ from orchestrator.watchdog import Watchdog
 from orchestrator.worktree import SubsessionSweeper, sweep_orphan_worktrees_sync
 from routers import agents as agents_router
 from routers import contas as contas_router
+from routers import cotas as cotas_router
 from routers import conversas as conversas_router
 from routers import ask_user as ask_user_router
 from routers import events as events_router
@@ -251,6 +252,7 @@ app.include_router(fleet_router.router, prefix="/api/fleet", tags=["fleet"])
 app.include_router(faxina_router.router, prefix="/api/faxina", tags=["faxina"])
 app.include_router(aprendizado_router.router, prefix="/api/aprendizado", tags=["aprendizado"])
 app.include_router(contas_router.router, prefix="/api/contas", tags=["contas"])
+app.include_router(cotas_router.router, prefix="/api/cotas", tags=["contas"])
 app.include_router(tasks_router.router, prefix="/api/tasks", tags=["tasks"])
 app.include_router(tasks_router.reviews_router, prefix="/api/reviews", tags=["reviews"])
 app.include_router(task_commits_router.router, prefix="/api/task-commits", tags=["tasks"])
