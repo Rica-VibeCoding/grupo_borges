@@ -4939,6 +4939,7 @@ async def post_agent_ligar(slug: str, request: Request) -> dict[str, Any]:
 
 
 _TROCA_CONFIRMACAO_S = 60.0
+_TROCA_STATUSLINE_INTERVALO_S = 1.0
 _TROCA_BOOT_LOG = Path.home() / "logs" / "subir-frota.log"
 
 
@@ -5102,6 +5103,37 @@ async def post_sessao_iniciada(
     return {"aceito": op_id is not None}
 
 
+async def _relato_statusline_do_boot(
+    agent: dict[str, Any], op_id: str, inicio_ms: int, sessao_anterior: str | None,
+    modelo_esperado: str,
+) -> tuple[str, str, str | None] | None:
+    runtime = await claude_runtime.runtime_for_agent(agent)
+    if runtime is None or not runtime.session_id:
+        return None
+    session_id = runtime.session_id
+    inicio_boot_ms = runtime.iniciado_em_ms if runtime.troca_motor_id == op_id else None
+    # O boot usa --continue e pode manter o UUID. Nesse caso, só o processo
+    # marcado por esta troca e um arquivo escrito depois dele confirmam.
+    if session_id == sessao_anterior and inicio_boot_ms is None:
+        return None
+    if inicio_boot_ms is None:
+        status = await asyncio.to_thread(claude_runtime.read_status, session_id)
+    else:
+        status = await asyncio.to_thread(claude_runtime.read_status, session_id, desde_ms=inicio_boot_ms)
+    if not status:
+        return None
+    atualizado = _int_or_none(status.get("updated_at"))
+    if atualizado is None or atualizado < max(inicio_ms, inicio_boot_ms or 0) // 1000:
+        return None
+    bloco_modelo = status.get("model")
+    modelo = bloco_modelo.get("id") if isinstance(bloco_modelo, dict) else None
+    if not isinstance(modelo, str) or motor_catalog.resolver_relato(modelo) != modelo_esperado:
+        return None
+    bloco_esforco = status.get("effort")
+    nivel = _string_or_none(bloco_esforco.get("level")) if isinstance(bloco_esforco, dict) else None
+    return session_id, modelo, nivel
+
+
 async def _executar_troca_de_motor(
     request: Request, operacao: dict[str, Any], escolha: proxy_catalog.Modelo, evento: asyncio.Event,
 ) -> None:
@@ -5120,12 +5152,12 @@ async def _executar_troca_de_motor(
     try:
         await registrar("andando", "Verificando se há turno em andamento.")
         agent = await _get_agent_or_404(request, slug)
-        runtime = await claude_runtime.runtime_for_agent(agent) if familia == "anthropic" else None
-        quente = (
-            runtime is not None and (_effective_model_family(agent) or "anthropic") == "anthropic"
-        )
-        if quente and runtime.session_id:
-            cc = await asyncio.to_thread(claude_runtime.read_status, runtime.session_id)
+        familia_atual = _effective_model_family(agent) or "anthropic"
+        runtime = await claude_runtime.runtime_for_agent(agent)
+        sessao_anterior = runtime.session_id if runtime is not None else None
+        quente = familia == familia_atual == "anthropic" and runtime is not None
+        if quente and sessao_anterior:
+            cc = await asyncio.to_thread(claude_runtime.read_status, sessao_anterior)
             bloco = cc.get("model") if cc else None
             modelo = bloco.get("id") if isinstance(bloco, dict) else None
             if isinstance(modelo, str) and modelo:
@@ -5160,7 +5192,7 @@ async def _executar_troca_de_motor(
 
         passo = "subindo"
         prazo = time.time() + _TROCA_CONFIRMACAO_S
-        session_id = runtime.session_id if quente and runtime else None
+        session_id = sessao_anterior if quente else None
         await registrar(
             "andando", "Aplicando na sessão aberta." if quente else "Disparando o boot da frota.",
             aguardar=("quente" if quente else "boot", prazo, session_id),
@@ -5204,10 +5236,26 @@ async def _executar_troca_de_motor(
 
         passo = "confirmada"
         await registrar("andando", "Aguardando o modelo reportado pelo Claude Code.")
-        try:
-            await asyncio.wait_for(evento.wait(), max(0, prazo - time.time()))
-        except TimeoutError:
-            pass
+        esforco_boot = None
+        while not evento.is_set() and time.time() < prazo:
+            if not quente:
+                relato = await _relato_statusline_do_boot(
+                    agent, op_id, operacao["criada_em"], sessao_anterior, escolha.modelo_resolvido,
+                )
+                if relato is not None:
+                    sid, modelo_statusline, nivel = relato
+                    if await db.registrar_relato_motor(
+                        slug, sid, modelo_statusline, "boot", operacao_id=op_id, boot_identificado=True,
+                    ):
+                        origem = "statusline do Claude Code"
+                        esforco_boot = nivel
+                        break
+            restante = max(0, prazo - time.time())
+            intervalo = restante if quente else min(restante, _TROCA_STATUSLINE_INTERVALO_S)
+            try:
+                await asyncio.wait_for(evento.wait(), intervalo)
+            except TimeoutError:
+                pass
         atual = await db.troca_motor_atual(slug)
         modelo = atual["modelo_confirmado"]
         fallback = None if quente else await asyncio.to_thread(_fallback_da_largada, op_id)
@@ -5221,6 +5269,9 @@ async def _executar_troca_de_motor(
             await registrar("falhou", f"{verbo} {modelo}. Esperado: {escolha.modelo_resolvido}.")
             return
         confirmacao = f"Modelo {modelo} confirmado via {origem}."
+        if esforco_boot is not None and esforco_boot != esforco:
+            await registrar("falhou", f"{confirmacao} A statusline reportou esforço {esforco_boot}, mas o pedido foi {esforco}.")
+            return
         if quente:
             await registrar("andando", f"{confirmacao} Confirmando o esforço {esforco}.")
             aplicado = await patch_agent_effort(

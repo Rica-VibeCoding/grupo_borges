@@ -2,7 +2,10 @@
 from __future__ import annotations
 
 import asyncio
+import json
+import os
 import sys
+import time
 from pathlib import Path
 from unittest.mock import AsyncMock, Mock
 
@@ -45,6 +48,7 @@ async def cockpit(tmp_path, monkeypatch):
     boot = AsyncMock(return_value={"attempted": True, "confirmed": False})
     monkeypatch.setattr(agents.tmux_driver, "shutdown_agent", desligar)
     monkeypatch.setattr(agents.tmux_driver, "boot_agent", boot)
+    monkeypatch.setattr(claude_runtime, "runtime_for_agent", AsyncMock(return_value=None))
     monkeypatch.setattr(agents, "_TROCA_BOOT_LOG", tmp_path / "boot.log")
     monkeypatch.setattr(agents.desligamento_deliberado, "marcar", Mock())
     monkeypatch.setattr(agents.desligamento_deliberado, "desmarcar", Mock())
@@ -62,6 +66,22 @@ async def cockpit(tmp_path, monkeypatch):
         yield client, db, agent, desligar, boot
         await agents.concluir_trocas_de_motor(app)
     await db.shutdown()
+
+
+@pytest.fixture
+def statusline(tmp_path, monkeypatch):
+    monkeypatch.setattr(claude_runtime, "Path", lambda caminho: tmp_path if caminho == "/tmp" else Path(caminho))
+
+    def gravar(sid, updated_at, *, escrita_em_ms=None, **campos):
+        caminho = tmp_path / f"cc-status-{sid}.json"
+        caminho.write_text(json.dumps({
+            "session_id": sid, "updated_at": updated_at, "model": {"id": MODELO}, **campos,
+        }))
+        if escrita_em_ms is not None:
+            ns = escrita_em_ms * 1_000_000
+            os.utime(caminho, ns=(ns, ns))
+
+    return gravar
 
 
 async def esperar(client, condicao):
@@ -205,6 +225,127 @@ async def test_boot_sem_relato_expira_mesmo_com_tmux_confirmado(cockpit, monkeyp
     })
     assert atrasado.json() == {"aceito": False}
     assert (await client.get(f"{TROCA}/atual")).json() == falhou
+
+
+@pytest.mark.parametrize("nivel", ["max", None, "high"])
+async def test_boot_codex_proxy_confirma_pela_statusline(cockpit, monkeypatch, statusline, nivel):
+    client, _, agent, _, boot = cockpit
+    monkeypatch.setattr(agents, "_TROCA_STATUSLINE_INTERVALO_S", 0.01)
+    runtime = claude_runtime.runtime_for_agent
+    runtime.return_value = claude_runtime.ClaudeRuntime("anterior", "idle")
+
+    async def ligar(session, *, model, troca_motor_id):
+        relato = await client.post(HOOK, json={
+            "session_id": "nova", "cwd": agent["workspace_path"], "source": "resume",
+            "hook_event_name": "SessionStart", "tmux_session": session, "operacao_id": troca_motor_id,
+        })
+        assert relato.json() == {"aceito": False}
+
+        async def runtime_apos_boot(alvo):
+            assert alvo["tmux_session"] == agent["tmux_session"]
+            if runtime.await_count > 2:
+                campos = {"effort": {"level": nivel}} if nivel is not None else {}
+                statusline("nova", int(time.time()), **campos)
+            return claude_runtime.ClaudeRuntime("nova", "idle")
+
+        runtime.side_effect = runtime_apos_boot
+        return {"attempted": True, "confirmed": False}
+
+    boot.side_effect = ligar
+    assert (await client.post(TROCA, json=ESCOLHA)).status_code == 202
+    terminou = await esperar(client, lambda op: op["estado"] != "andando")
+    detalhe = terminou["passos"][-1]["detalhe"]
+    assert terminou["modelo_confirmado"] == MODELO, detalhe
+    assert "via statusline do Claude Code" in detalhe
+    if nivel == "high":
+        assert terminou["estado"] == "falhou"
+        assert "high" in detalhe and "max" in detalhe
+    else:
+        assert terminou["estado"] == "ok"
+
+
+@pytest.mark.parametrize("motivo", ["velha", "outra sessão", "sessão anterior", "outro modelo"])
+async def test_boot_ignora_statusline_sem_confirmacao_valida(cockpit, monkeypatch, statusline, motivo):
+    client, db, _, _, boot = cockpit
+    monkeypatch.setattr(agents, "_TROCA_CONFIRMACAO_S", 0.12)
+    monkeypatch.setattr(agents, "_TROCA_STATUSLINE_INTERVALO_S", 0.01)
+    runtime = claude_runtime.runtime_for_agent
+    runtime.return_value = claude_runtime.ClaudeRuntime("anterior", "idle")
+
+    async def ligar(*_, **__):
+        troca = await db.troca_motor_atual("pavan")
+        inicio = troca["criada_em"] // 1000
+        sid = "anterior" if motivo == "sessão anterior" else "nova"
+        runtime.return_value = claude_runtime.ClaudeRuntime(sid, "idle")
+        if motivo == "outra sessão":
+            statusline("outra", inicio)
+            statusline(sid, inicio, session_id="outra")
+        elif motivo == "outro modelo":
+            statusline(sid, inicio, model={"id": "gpt-6.2-sol[1m]"})
+        else:
+            statusline(sid, inicio - 1 if motivo == "velha" else inicio)
+        return {"attempted": True, "confirmed": False}
+
+    boot.side_effect = ligar
+    assert (await client.post(TROCA, json=ESCOLHA)).status_code == 202
+    terminou = await esperar(client, lambda op: op["estado"] == "falhou")
+    assert terminou["modelo_confirmado"] is None
+    assert "não confirmou o modelo" in terminou["passos"][-1]["detalhe"]
+
+
+@pytest.mark.parametrize("status", ["nova", "velha no mesmo segundo", "boot de outra troca"])
+async def test_boot_com_continue_pode_manter_o_id_da_conversa(cockpit, monkeypatch, statusline, status):
+    client, db, _, _, boot = cockpit
+    monkeypatch.setattr(agents, "_TROCA_CONFIRMACAO_S", 0.12)
+    monkeypatch.setattr(agents, "_TROCA_STATUSLINE_INTERVALO_S", 0.01)
+    runtime = claude_runtime.runtime_for_agent
+    runtime.return_value = claude_runtime.ClaudeRuntime("retomada", "idle")
+
+    async def ligar(*_, troca_motor_id, **__):
+        troca = await db.troca_motor_atual("pavan")
+        inicio = troca["criada_em"] // 1000 + 1
+        runtime.return_value = claude_runtime.ClaudeRuntime(
+            "retomada", "idle", iniciado_em_ms=inicio * 1000 + 100,
+            troca_motor_id=troca_motor_id if status != "boot de outra troca" else "outra",
+        )
+        deslocamento = 50 if status == "velha no mesmo segundo" else 200
+        statusline("retomada", inicio, escrita_em_ms=inicio * 1000 + deslocamento)
+        return {"attempted": True, "confirmed": False}
+
+    boot.side_effect = ligar
+    assert (await client.post(TROCA, json=ESCOLHA)).status_code == 202
+    terminou = await esperar(client, lambda op: op["estado"] != "andando")
+    if status == "nova":
+        assert terminou["estado"] == "ok"
+        assert terminou["modelo_confirmado"] == MODELO
+        assert "via statusline do Claude Code" in terminou["passos"][-1]["detalhe"]
+    else:
+        assert terminou["estado"] == "falhou"
+        assert terminou["modelo_confirmado"] is None
+
+
+async def test_familia_null_com_sessao_viva_aplica_sonnet_a_quente(cockpit, monkeypatch, statusline):
+    client, db, _, desligar, boot = cockpit
+    agent = await db.get_agent("pavan")
+    assert agent["model_family"] is None and agent["motor_familia"] is None
+    claude_runtime.runtime_for_agent.return_value = claude_runtime.ClaudeRuntime("viva", "idle")
+    statusline("viva", int(time.time()), model={"id": "claude-opus-5-5"})
+    modelo = AsyncMock(return_value=agents.ModelChangeResponse(
+        model="sonnet", tmux_delivered=True, state_persisted=True, confirmed=True, runtime_switch=True,
+    ))
+    monkeypatch.setattr(agents, "_change_agent_model", modelo)
+    monkeypatch.setattr(agents, "patch_agent_effort", AsyncMock(return_value=agents.AgentPainelEffortPatchResponse(
+        slug="pavan", effort="medium", source="teste", tmux_delivered=True, confirmed=True,
+    )))
+
+    payload = {"familia": "anthropic", "modelo": "sonnet", "esforco": "medium"}
+    assert (await client.post(TROCA, json=payload)).status_code == 202
+    terminou = await esperar(client, lambda op: op["estado"] != "andando")
+    assert terminou["estado"] == "ok", terminou
+    assert terminou["modelo_confirmado"] == "claude-sonnet-5-5"
+    modelo.assert_awaited_once()
+    desligar.assert_not_called()
+    boot.assert_not_called()
 
 
 @pytest.mark.parametrize(("mesmo_modelo", "confirmou_na_tela"), [(False, False), (False, True), (True, False)])

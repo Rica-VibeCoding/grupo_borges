@@ -23,6 +23,8 @@ _pane_locks: dict[str, Lock] = {}
 class ClaudeRuntime(NamedTuple):
     session_id: str | None
     status: str | None
+    iniciado_em_ms: int | None = None
+    troca_motor_id: str | None = None
 
 
 def _read_registration(pid: int, workspace: Path) -> ClaudeRuntime:
@@ -39,7 +41,13 @@ def _read_registration(pid: int, workspace: Path) -> ClaudeRuntime:
                 and isinstance(sid, str) and tmux_driver._SESSION_ID_PATTERN.fullmatch(sid)
                 and Path(data["cwd"]).resolve() == workspace):
             status = data.get("status")
-            return ClaudeRuntime(sid, status if status in ("idle", "busy") else None)
+            inicio = data.get("startedAt")
+            troca = next((item.partition(b"=")[2] for item in env if item.startswith(b"FROTA_TROCA_ID=")), b"")
+            return ClaudeRuntime(
+                sid, status if status in ("idle", "busy") else None,
+                inicio if type(inicio) is int and inicio > 0 else None,
+                os.fsdecode(troca) or None,
+            )
     except (OSError, ValueError, TypeError, AttributeError, KeyError):
         pass
     return ClaudeRuntime(None, None)
@@ -140,9 +148,14 @@ async def current_session_id(db: GrupoBorgesDB, agent: dict) -> str | None:
     return await session_from_db(db, agent["slug"])
 
 
-def read_status(session_id: str) -> dict | None:
+def read_status(session_id: str, *, desde_ms: int | None = None) -> dict | None:
     try:
-        payload = json.loads((Path("/tmp") / f"cc-status-{session_id}.json").read_text())
+        with (Path("/tmp") / f"cc-status-{session_id}.json").open() as arquivo:
+            # No --continue, o arquivo antigo tem o mesmo nome. O descritor
+            # vincula a data ao JSON lido mesmo se a statusline substituir o arquivo.
+            if desde_ms is not None and os.fstat(arquivo.fileno()).st_mtime_ns < desde_ms * 1_000_000:
+                return None
+            payload = json.load(arquivo)
     except (OSError, ValueError):
         return None
     if not isinstance(payload, dict) or payload.get("session_id") != session_id:
