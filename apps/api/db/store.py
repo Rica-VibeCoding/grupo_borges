@@ -987,6 +987,23 @@ class GrupoBorgesDB:
             ).fetchone()
         return self._troca_motor_publica(row) if row else None
 
+    async def ultimos_modelos_por_familia(self, slug: str) -> dict[str, str]:
+        return await asyncio.to_thread(self._ultimos_modelos_por_familia, slug)
+
+    def _ultimos_modelos_por_familia(self, slug: str) -> dict[str, str]:
+        ultimos: dict[str, str] = {}
+        with self._connect() as conn:
+            for row in conn.execute(
+                """
+                SELECT familia, modelo FROM troca_motor
+                WHERE slug = ? AND modelo_confirmado IS NOT NULL
+                ORDER BY criada_em DESC, rowid DESC
+                """,
+                (slug,),
+            ):
+                ultimos.setdefault(row["familia"], row["modelo"])
+        return ultimos
+
     async def passo_troca_motor(
         self, op_id: str, nome: str, estado: str, detalhe: str, *,
         aguardar: tuple[str, float, str | None] | None = None,

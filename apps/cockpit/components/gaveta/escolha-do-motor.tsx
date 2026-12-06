@@ -18,7 +18,7 @@ import {
   esforcoQueCabe,
   escolhaInicial,
   mesmaEscolha,
-  modeloDeEntrada,
+  modeloAoVoltar,
   nomeDaFamilia,
   previsaoDoAplicar,
 } from '../shell/regua-da-troca';
@@ -51,10 +51,11 @@ function Segmento<T extends string>({ nome, itens, marcado, escolhe }: {
   );
 }
 
-export function Escolher({ agentSlug, nome, catalogos, agora, noAr }: {
+export function Escolher({ agentSlug, nome, catalogos, ultimoPorFamilia, agora, noAr }: {
   agentSlug: string;
   nome: string;
   catalogos: Partial<Record<MotorFamilia, ModeloDoCatalogo[]>>;
+  ultimoPorFamilia?: Partial<Record<MotorFamilia, string>>;
   agora: { familia: MotorFamilia; modelo: string | null; esforco: string | null };
   noAr: boolean;
 }) {
@@ -74,7 +75,8 @@ export function Escolher({ agentSlug, nome, catalogos, agora, noAr }: {
     setRecusa(null);
     setPergunta(null);
     const lista = catalogos[familia] ?? [];
-    const alvo = familia === agora.familia ? achaNoCatalogo(lista, agora.modelo) ?? modeloDeEntrada(lista) : modeloDeEntrada(lista);
+    const ultimo = familia === agora.familia ? agora.modelo : ultimoPorFamilia?.[familia];
+    const alvo = modeloAoVoltar(lista, ultimo);
     setEscolha(alvo ? { familia, modelo: alvo.modelo, esforco: esforcoQueCabe(alvo, escolha?.esforco) } : null);
   }
 

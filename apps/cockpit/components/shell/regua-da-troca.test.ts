@@ -12,6 +12,7 @@ import {
   formataDuracao,
   linhasDosPassos,
   mesmaEscolha,
+  modeloAoVoltar,
   momentoDaTela,
   previsaoDoAplicar,
   progresso,
@@ -72,6 +73,20 @@ describe('catálogo e escolha', () => {
       { familia: 'codex-proxy', modelo: 'gpt-6.2-sol[1m]', esforco: 'medium' },
     );
     assert.equal(escolhaInicial({}, { familia: 'opencode', modelo: null, esforco: null }), null);
+  });
+
+  it('volta ao último modelo da família pelo alias', () => {
+    assert.equal(modeloAoVoltar(CODEX, 'gpt-6-astra[1m]')?.modelo, 'gpt-6-astra[1m]');
+  });
+
+  it('seleciona o modelo padrão Anthropic pelo id resolvido', () => {
+    assert.equal(modeloAoVoltar([ANTHROPIC[1]!, ANTHROPIC[0]!], 'claude-opus-5-5')?.modelo, 'opus');
+  });
+
+  it('sem o último modelo no catálogo, escolhe o recomendado ou o primeiro', () => {
+    assert.equal(modeloAoVoltar(CODEX, 'gpt-5-velho'), CODEX[0]);
+    assert.equal(modeloAoVoltar(ANTHROPIC, undefined), ANTHROPIC[0]);
+    assert.equal(modeloAoVoltar([], 'opus'), null);
   });
 
   it('Aplicar só vale para escolha diferente da de agora', () => {

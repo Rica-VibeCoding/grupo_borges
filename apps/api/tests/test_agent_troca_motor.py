@@ -53,7 +53,7 @@ async def cockpit(tmp_path, monkeypatch):
     monkeypatch.setattr(agents.desligamento_deliberado, "marcar", Mock())
     monkeypatch.setattr(agents.desligamento_deliberado, "desmarcar", Mock())
     monkeypatch.setattr(agents, "_TROCA_CONFIRMACAO_S", 1)
-    monkeypatch.setattr(proxy_catalog, "catalogo", lambda: (
+    monkeypatch.setattr(proxy_catalog, "catalogo", lambda *, forcar=False: (
         proxy_catalog.Modelo(
             MODELO, "GPT-6 Astra", "gpt-6-astra", ("high", "max", "ultra"), ("high", "max"),
         ),
@@ -452,6 +452,43 @@ async def test_anthropic_mesmo_opus_sem_relato(cockpit, monkeypatch, fonte_model
     assert "tela do Claude Code" in detalhe
     assert ("esforço confirmado" if esforco_mudou else "não confirmou o esforço") in detalhe
     assert comandos == (["/model opus", "/effort high"] if fonte_modelo == "resposta" else ["/effort high"])
+
+
+@pytest.mark.parametrize("com_historico_anthropic", [False, True])
+async def test_painel_devolve_ultimo_modelo_por_familia(cockpit, monkeypatch, com_historico_anthropic):
+    client, db, _, _, _ = cockpit
+    monkeypatch.setattr(
+        agents.tmux_driver, "list_session_inventory",
+        AsyncMock(return_value=agents.tmux_driver.TmuxSessionInventory(set(), set())),
+    )
+    trocas = [("codex-proxy", MODELO, "gpt-6-astra")]
+    if com_historico_anthropic:
+        trocas.append(("anthropic", "sonnet", "claude-sonnet-5-5"))
+    trocas.extend([
+        ("codex-proxy", "gpt-6-luna[1m]", "gpt-6-luna"),
+        ("anthropic", "haiku", None),
+        ("codex-proxy", MODELO, None),
+    ])
+    for familia, modelo, confirmado in trocas:
+        op = await db.criar_troca_motor("pavan", familia, modelo, "high", False)
+        await db.passo_troca_motor(
+            op["id"], "gravada", "ok", "Escolha gravada.",
+            aguardar=("boot", time.time() + 60, None),
+        )
+        if confirmado is not None:
+            assert await db.registrar_relato_motor("pavan", None, confirmado, "boot") == op["id"]
+        await db.passo_troca_motor(
+            op["id"], "confirmada", "ok" if confirmado else "falhou", "Fim da troca.",
+        )
+
+    resposta = await client.get("/api/agents/pavan/painel")
+    assert resposta.status_code == 200
+    motor = resposta.json()["motor"]
+    assert motor["familia"] == "codex-proxy"
+    assert motor["ultimo_por_familia"] == {
+        "codex-proxy": "gpt-6-luna[1m]",
+        "anthropic": "sonnet" if com_historico_anthropic else "claude-opus-5-5",
+    }
 
 
 @pytest.mark.parametrize(("familia", "modelo", "novo_esforco", "confirmado"), [

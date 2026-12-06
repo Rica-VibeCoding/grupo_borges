@@ -304,6 +304,7 @@ class AgentPainelMotor(BaseModel):
     override: str | None = None
     source: str
     session_may_diverge: bool = True
+    ultimo_por_familia: dict[str, str] = Field(default_factory=dict)
 
 
 class AgentPainelResponse(BaseModel):
@@ -930,7 +931,7 @@ async def get_agent_painel(slug: str, request: Request) -> AgentPainelResponse:
         quotas_task = asyncio.to_thread(_build_opencode_painel_quotas, opencode_usage)
     else:
         quotas_task = asyncio.to_thread(_build_painel_quotas, cc_status)
-    contexto, effort, permission, quotas, subagents, catalogo = await asyncio.gather(
+    contexto, effort, permission, quotas, subagents, catalogo, ultimos_modelos = await asyncio.gather(
         asyncio.to_thread(_build_painel_contexto, agent, cc_status),
         # Tara: o pedido mora em agent_state (vira env var no próximo boot),
         # mas o nível em vigor é o que a statusline da sessão reporta — o
@@ -953,7 +954,11 @@ async def get_agent_painel(slug: str, request: Request) -> AgentPainelResponse:
             f: motor_catalog.catalogo(f) for f in motor_catalog.FAMILIAS
             if f == "anthropic" or not tmux_driver.local_launcher_enabled()
         }),
+        db.ultimos_modelos_por_familia(slug),
     )
+    if model_default := agent.get("model_default"):
+        ultimos_modelos.setdefault("anthropic", model_default)
+    motor.ultimo_por_familia = ultimos_modelos
     return AgentPainelResponse(
         slug=slug,
         generated_at=int(time.time()),

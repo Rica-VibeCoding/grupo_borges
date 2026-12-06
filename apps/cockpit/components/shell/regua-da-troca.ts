@@ -75,9 +75,16 @@ export function esforcoQueCabe(modelo: ModeloDoCatalogo, desejado: string | null
   return ok[0] ?? 'high';
 }
 
-/** Ao trocar de família: o recomendado, senão o primeiro. */
+/** Sem um modelo conhecido: o recomendado, senão o primeiro. */
 export function modeloDeEntrada(catalogo: readonly ModeloDoCatalogo[]): ModeloDoCatalogo | null {
   return catalogo.find((m) => m.recomendado) ?? catalogo[0] ?? null;
+}
+
+export function modeloAoVoltar(
+  catalogo: readonly ModeloDoCatalogo[],
+  ultimo: string | null | undefined,
+): ModeloDoCatalogo | null {
+  return achaNoCatalogo(catalogo, ultimo) ?? modeloDeEntrada(catalogo);
 }
 
 /** A escolha com que a gaveta abre: o motor de agora, quando o catálogo o conhece. */
@@ -86,7 +93,7 @@ export function escolhaInicial(
   agora: { familia: MotorFamilia; modelo: string | null; esforco: string | null },
 ): EscolhaDeMotor | null {
   const catalogo = catalogos?.[agora.familia] ?? [];
-  const modelo = achaNoCatalogo(catalogo, agora.modelo) ?? modeloDeEntrada(catalogo);
+  const modelo = modeloAoVoltar(catalogo, agora.modelo);
   if (!modelo) return null;
   return { familia: agora.familia, modelo: modelo.modelo, esforco: esforcoQueCabe(modelo, agora.esforco) };
 }

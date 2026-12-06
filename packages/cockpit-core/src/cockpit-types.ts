@@ -424,6 +424,7 @@ export type PainelMotor = {
   override: MotorFamilia | null;
   source: string;
   session_may_diverge?: boolean;
+  ultimo_por_familia?: Partial<Record<MotorFamilia, string>>;
 };
 
 /** Um modelo que o cockpit oferece numa família (`services/motor_catalog.py`).

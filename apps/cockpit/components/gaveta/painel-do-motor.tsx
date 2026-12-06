@@ -121,6 +121,7 @@ export function PainelDoMotor({ agentSlug, fecharHref }: { agentSlug: string; fe
             agentSlug={agentSlug}
             nome={nome}
             catalogos={catalogos}
+            ultimoPorFamilia={painel.motor.ultimo_por_familia}
             agora={{ familia: painel.motor.familia, modelo: painel.model?.value ?? null, esforco: painel.effort.value ?? null }}
             noAr={vida.dePe}
           />
