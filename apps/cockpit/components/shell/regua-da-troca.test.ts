@@ -79,6 +79,22 @@ describe('catálogo e escolha', () => {
     assert.equal(modeloAoVoltar(CODEX, 'gpt-6-astra[1m]')?.modelo, 'gpt-6-astra[1m]');
   });
 
+  it('volta ao último modelo da família atual quando o modelo em uso não está no catálogo', () => {
+    const ultimo = 'gpt-6-astra';
+    assert.equal(modeloAoVoltar(CODEX, 'gpt-5-velho', ultimo), CODEX[1]);
+    assert.equal(modeloAoVoltar(CODEX, null, ultimo), CODEX[1]);
+    assert.equal(modeloAoVoltar(CODEX, 'gpt-6.2-sol', ultimo), CODEX[0]);
+  });
+
+  it('a gaveta abre no último modelo da família atual quando o modelo em uso não está no catálogo', () => {
+    for (const modelo of [null, 'gpt-5-velho']) {
+      assert.deepEqual(
+        escolhaInicial(CATALOGOS, { familia: 'codex-proxy', modelo, esforco: 'max' }, { 'codex-proxy': 'gpt-6-astra' }),
+        { familia: 'codex-proxy', modelo: 'gpt-6-astra[1m]', esforco: 'max' },
+      );
+    }
+  });
+
   it('seleciona o modelo padrão Anthropic pelo id resolvido', () => {
     assert.equal(modeloAoVoltar([ANTHROPIC[1]!, ANTHROPIC[0]!], 'claude-opus-5-5')?.modelo, 'opus');
   });

@@ -59,7 +59,7 @@ export function Escolher({ agentSlug, nome, catalogos, ultimoPorFamilia, agora, 
   agora: { familia: MotorFamilia; modelo: string | null; esforco: string | null };
   noAr: boolean;
 }) {
-  const [escolha, setEscolha] = useState<EscolhaDeMotor | null>(() => escolhaInicial(catalogos, agora));
+  const [escolha, setEscolha] = useState<EscolhaDeMotor | null>(() => escolhaInicial(catalogos, agora, ultimoPorFamilia));
   const [enviando, setEnviando] = useState(false);
   const [pergunta, setPergunta] = useState<'ocupado' | null>(null);
   const [recusa, setRecusa] = useState<string | null>(null);
@@ -75,8 +75,8 @@ export function Escolher({ agentSlug, nome, catalogos, ultimoPorFamilia, agora, 
     setRecusa(null);
     setPergunta(null);
     const lista = catalogos[familia] ?? [];
-    const ultimo = familia === agora.familia ? agora.modelo : ultimoPorFamilia?.[familia];
-    const alvo = modeloAoVoltar(lista, ultimo);
+    const atualDaFamilia = familia === agora.familia ? agora.modelo : null;
+    const alvo = modeloAoVoltar(lista, atualDaFamilia, ultimoPorFamilia?.[familia]);
     setEscolha(alvo ? { familia, modelo: alvo.modelo, esforco: esforcoQueCabe(alvo, escolha?.esforco) } : null);
   }
 

@@ -82,18 +82,20 @@ export function modeloDeEntrada(catalogo: readonly ModeloDoCatalogo[]): ModeloDo
 
 export function modeloAoVoltar(
   catalogo: readonly ModeloDoCatalogo[],
-  ultimo: string | null | undefined,
+  atual: string | null | undefined,
+  ultimo?: string,
 ): ModeloDoCatalogo | null {
-  return achaNoCatalogo(catalogo, ultimo) ?? modeloDeEntrada(catalogo);
+  return achaNoCatalogo(catalogo, atual) ?? achaNoCatalogo(catalogo, ultimo) ?? modeloDeEntrada(catalogo);
 }
 
 /** A escolha com que a gaveta abre: o motor de agora, quando o catálogo o conhece. */
 export function escolhaInicial(
   catalogos: Partial<Record<MotorFamilia, ModeloDoCatalogo[]>> | undefined,
   agora: { familia: MotorFamilia; modelo: string | null; esforco: string | null },
+  ultimoPorFamilia?: Partial<Record<MotorFamilia, string>>,
 ): EscolhaDeMotor | null {
   const catalogo = catalogos?.[agora.familia] ?? [];
-  const modelo = modeloAoVoltar(catalogo, agora.modelo);
+  const modelo = modeloAoVoltar(catalogo, agora.modelo, ultimoPorFamilia?.[agora.familia]);
   if (!modelo) return null;
   return { familia: agora.familia, modelo: modelo.modelo, esforco: esforcoQueCabe(modelo, agora.esforco) };
 }

@@ -155,7 +155,7 @@ async def test_ocupado_exige_force_e_so_reserva_uma_operacao(cockpit):
 async def test_passos_gravam_antes_do_boot_e_confirmam_so_o_modelo_reportado(
     cockpit, monkeypatch, familia, reportado, estado,
 ):
-    client, _, agent, desligar, boot = cockpit
+    client, db, agent, desligar, boot = cockpit
     assert (await client.get(f"{TROCA}/atual")).json() is None
     if familia == "anthropic":
         monkeypatch.setenv("COCKPIT_LANCADOR", "/opt/agente.sh")
@@ -211,6 +211,7 @@ async def test_passos_gravam_antes_do_boot_e_confirmam_so_o_modelo_reportado(
         assert reportado in atual["passos"][-1]["detalhe"]
         assert "Fallback no boot" in atual["passos"][-2]["detalhe"]
         assert "antigo" not in atual["passos"][-2]["detalhe"]
+        assert familia not in await db.ultimos_modelos_por_familia("pavan")
 
 
 async def test_boot_sem_relato_expira_mesmo_com_tmux_confirmado(cockpit, monkeypatch):
@@ -490,9 +491,77 @@ async def test_painel_devolve_ultimo_modelo_por_familia(cockpit, monkeypatch, co
     motor = resposta.json()["motor"]
     assert motor["familia"] == "codex-proxy"
     assert motor["ultimo_por_familia"] == {
-        "codex-proxy": "gpt-6-luna[1m]",
-        "anthropic": "sonnet" if com_historico_anthropic else "claude-opus-5-5",
+        "codex-proxy": "gpt-6-luna",
+        "anthropic": "claude-sonnet-5-5" if com_historico_anthropic else "claude-opus-5-5",
     }
+
+
+@pytest.mark.parametrize(("origem", "modelo"), [
+    ("composer", "sonnet"),
+    ("terminal", "claude-haiku-5-5"),
+])
+async def test_saida_da_familia_lembra_troca_fora_da_gaveta(cockpit, monkeypatch, statusline, origem, modelo):
+    client, db, agent, _, boot = cockpit
+    anterior = await db.criar_troca_motor("pavan", "anthropic", "opus", "high", False)
+    await db.passo_troca_motor(
+        anterior["id"], "gravada", "ok", "Escolha gravada.",
+        aguardar=("boot", time.time() + 60, None),
+    )
+    await db.registrar_relato_motor("pavan", None, "claude-opus-5-5", "boot")
+    await db.passo_troca_motor(anterior["id"], "confirmada", "ok", "Troca confirmada.")
+
+    if origem == "composer":
+        monkeypatch.setattr(agents.tmux_driver, "capture_pane_excerpt", AsyncMock(
+            return_value="Sonnet 5.5 - 00:01 - [...] 1%",
+        ))
+        resposta = await client.post("/api/agents/pavan/model", json={"model": modelo})
+        assert resposta.json()["state_persisted"] is True
+    else:
+        sessao = "sessao-de-saida"
+        claude_runtime.runtime_for_agent.return_value = claude_runtime.ClaudeRuntime(sessao, "idle")
+        statusline(sessao, int(time.time()), model={"id": modelo})
+        assert (await db.get_agent("pavan"))["state_model"] == "opus"
+
+    async def ligar(session, *, model, troca_motor_id):
+        reportado = "claude-fable-5-2" if model else "gpt-6-astra"
+        statusline("nova", int(time.time()), model={"id": reportado})
+        claude_runtime.runtime_for_agent.return_value = claude_runtime.ClaudeRuntime("nova", "idle")
+        resposta = await client.post(HOOK, json={
+            "session_id": "nova", "cwd": agent["workspace_path"], "source": "resume",
+            "model": reportado,
+            "tmux_session": session, "operacao_id": troca_motor_id,
+        })
+        assert resposta.json() == {"aceito": True}
+        return {"attempted": True}
+
+    boot.side_effect = ligar
+    assert (await client.post(TROCA, json=ESCOLHA)).status_code == 202
+    assert (await esperar(client, lambda op: op["estado"] != "andando"))["estado"] == "ok"
+    assert (await db.ultimos_modelos_por_familia("pavan"))["anthropic"] == modelo
+
+    volta = {"familia": "anthropic", "modelo": "fable", "esforco": "high"}
+    assert (await client.post(TROCA, json=volta)).status_code == 202
+    assert (await esperar(client, lambda op: op["estado"] != "andando"))["estado"] == "ok"
+    assert await db.ultimos_modelos_por_familia("pavan") == {
+        "anthropic": "claude-fable-5-2", "codex-proxy": "gpt-6-astra",
+    }
+
+
+@pytest.mark.parametrize(("default", "esperado"), [
+    ("gpt-6-astra[1m]", {}),
+    ("claude-opus-4-6", {}),
+    ("opus[1m]", {"anthropic": "opus[1m]"}),
+])
+async def test_painel_so_lembra_default_do_catalogo_anthropic(cockpit, monkeypatch, default, esperado):
+    client, db, agent, _, _ = cockpit
+    await db.sync_agents_from_yaml([agent | {"model_default": default}])
+    monkeypatch.setattr(agents.tmux_driver, "list_session_inventory", AsyncMock(
+        return_value=agents.tmux_driver.TmuxSessionInventory(set(), set()),
+    ))
+
+    resposta = await client.get("/api/agents/pavan/painel")
+    assert resposta.status_code == 200
+    assert resposta.json()["motor"]["ultimo_por_familia"] == esperado
 
 
 @pytest.mark.parametrize(("familia", "modelo", "novo_esforco", "confirmado"), [

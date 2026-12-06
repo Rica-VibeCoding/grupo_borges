@@ -957,7 +957,9 @@ async def get_agent_painel(slug: str, request: Request) -> AgentPainelResponse:
         db.ultimos_modelos_por_familia(slug),
     )
     if model_default := agent.get("model_default"):
-        ultimos_modelos.setdefault("anthropic", model_default)
+        resolvido = motor_catalog.resolver_relato(model_default)
+        if any(m.modelo_resolvido == resolvido for m in catalogo["anthropic"]):
+            ultimos_modelos.setdefault("anthropic", model_default)
     motor.ultimo_por_familia = ultimos_modelos
     return AgentPainelResponse(
         slug=slug,
@@ -2578,6 +2580,9 @@ async def reload_agent_mcp(slug: str, request: Request) -> McpReloadResponse:
         # clicou "Recarregar" duas vezes em 09/08 e viu os dois comandos
         # empilhados no terminal, sem nada ter recarregado.
         await asyncio.sleep(0.3)
+        _, aberta = await _le_pergunta_motor(session)
+        if aberta is not None:
+            raise _recusa_pergunta_de_outro_destino(aberta)
         await tmux_driver.press_enter(session)
     return McpReloadResponse(tmux_delivered=delivered)
 
@@ -5167,16 +5172,17 @@ async def _executar_troca_de_motor(
         await registrar("andando", "Verificando se há turno em andamento.")
         agent = await _get_agent_or_404(request, slug)
         familia_atual = _effective_model_family(agent) or "anthropic"
+        sai_da_familia = familia != familia_atual
         runtime = await claude_runtime.runtime_for_agent(agent)
         sessao_anterior = runtime.session_id if runtime is not None else None
         quente = familia == familia_atual == "anthropic" and runtime is not None
-        if quente and sessao_anterior:
+        if sessao_anterior and (quente or sai_da_familia):
             cc = await asyncio.to_thread(claude_runtime.read_status, sessao_anterior)
             bloco = cc.get("model") if cc else None
             modelo = bloco.get("id") if isinstance(bloco, dict) else None
             if isinstance(modelo, str) and modelo:
                 modelo_vivo = modelo
-                quente = _sessao_compativel(agent, modelo)
+                quente = quente and _sessao_compativel(agent, modelo)
         # O turno pode ter começado entre o POST e o executor.
         agent = await _get_agent_or_404(request, slug)
         ocupado = _esta_ocupado(agent) or bool(runtime and runtime.status == "busy")
@@ -5187,7 +5193,11 @@ async def _executar_troca_de_motor(
 
         passo = "gravada"
         await registrar("andando", "Gravando a escolha do card.")
-        await registrar("ok", "Família, modelo e esforço gravados.")
+        modelo_anterior = modelo_vivo or agent.get("state_model")
+        await registrar(
+            "ok", "Família, modelo e esforço gravados.",
+            modelo_de_saida=(familia_atual, modelo_anterior) if sai_da_familia and modelo_anterior else None,
+        )
 
         passo = "desligado"
         session = agent["tmux_session"]

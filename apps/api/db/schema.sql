@@ -105,6 +105,14 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_troca_motor_ativa ON troca_motor(slug)
     WHERE encerrada_em IS NULL;
 CREATE INDEX IF NOT EXISTS idx_troca_motor_recente ON troca_motor(slug, criada_em DESC);
 
+CREATE TABLE IF NOT EXISTS agent_motor_ultimo_modelo (
+    slug          TEXT NOT NULL REFERENCES agents(slug) ON DELETE CASCADE,
+    familia       TEXT NOT NULL,
+    modelo        TEXT NOT NULL,
+    em            INTEGER NOT NULL,
+    PRIMARY KEY (slug, familia)
+);
+
 CREATE TABLE IF NOT EXISTS agent_motor_relato (
     slug          TEXT PRIMARY KEY REFERENCES agents(slug) ON DELETE CASCADE,
     session_id    TEXT NOT NULL,

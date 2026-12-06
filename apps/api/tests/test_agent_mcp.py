@@ -435,15 +435,25 @@ def test_reload_mcp_sends_reload_plugins_to_tmux(tmp_path: Path, monkeypatch) ->
     press_enter.assert_called_once_with("daniel")
 
 
-def test_reload_mcp_recusa_pergunta_motor_aberta(tmp_path: Path, monkeypatch) -> None:
+@pytest.mark.parametrize("abre_depois_do_envio", [False, True])
+def test_reload_mcp_recusa_pergunta_motor_aberta(tmp_path: Path, monkeypatch, abre_depois_do_envio) -> None:
     request, _, _, _ = _build_request(tmp_path, monkeypatch)
     tela = (Path(__file__).parent / "fixtures" / "pergunta_motor" / "modelo-ocioso.txt").read_text(
         encoding="utf-8",
     )
+    aberta = not abre_depois_do_envio
+
+    def abrir_pergunta(_):
+        nonlocal aberta
+        aberta = True
 
     with (
-        patch("routers.agents.tmux_driver.capture_pane_excerpt", return_value=tela) as capture,
+        patch(
+            "routers.agents.tmux_driver.capture_pane_excerpt",
+            side_effect=lambda _: tela if aberta else "❯ ",
+        ) as capture,
         patch("routers.agents.tmux_driver.send_message", return_value=tmux_driver.DELIVERED) as send_message,
+        patch("routers.agents.asyncio.sleep", side_effect=abrir_pergunta),
         patch("routers.agents.tmux_driver.press_enter") as press_enter,
         pytest.raises(agents_router.HTTPException) as erro,
     ):
@@ -454,6 +464,10 @@ def test_reload_mcp_recusa_pergunta_motor_aberta(tmp_path: Path, monkeypatch) ->
         "code": "pergunta_motor_aberta",
         "pergunta": {"tipo": "modelo", "destino": "Haiku 4.5", "opcao_em_foco": "sim"},
     }
-    capture.assert_awaited_once_with("daniel")
-    send_message.assert_not_called()
+    if abre_depois_do_envio:
+        assert capture.await_count == 2
+        send_message.assert_awaited_once_with("daniel", "/reload-plugins --force")
+    else:
+        capture.assert_awaited_once_with("daniel")
+        send_message.assert_not_called()
     press_enter.assert_not_called()

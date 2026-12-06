@@ -992,26 +992,37 @@ class GrupoBorgesDB:
         return await asyncio.to_thread(self._ultimos_modelos_por_familia, slug)
 
     def _ultimos_modelos_por_familia(self, slug: str) -> dict[str, str]:
-        ultimos: dict[str, str] = {}
         with self._connect() as conn:
-            for row in conn.execute(
+            rows = conn.execute(
                 """
-                SELECT familia, modelo FROM troca_motor
-                WHERE slug = ? AND modelo_confirmado IS NOT NULL
-                ORDER BY criada_em DESC, rowid DESC
+                WITH modelos AS (
+                    SELECT familia, modelo_confirmado AS modelo, encerrada_em AS em,
+                           0 AS saida, rowid AS ordem
+                    FROM troca_motor
+                    WHERE slug = :slug AND encerrada_em IS NOT NULL AND modelo_confirmado IS NOT NULL
+                        AND json_extract(passos, '$[#-1].estado') = 'ok'
+                    UNION ALL
+                    SELECT familia, modelo, em, 1, 0
+                    FROM agent_motor_ultimo_modelo WHERE slug = :slug
+                ), recentes AS (
+                    SELECT familia, modelo,
+                           ROW_NUMBER() OVER (PARTITION BY familia ORDER BY em DESC, saida DESC, ordem DESC) AS posicao
+                    FROM modelos
+                )
+                SELECT familia, modelo FROM recentes WHERE posicao = 1
                 """,
-                (slug,),
-            ):
-                ultimos.setdefault(row["familia"], row["modelo"])
-        return ultimos
+                {"slug": slug},
+            )
+            return {row["familia"]: row["modelo"] for row in rows}
 
     async def passo_troca_motor(
         self, op_id: str, nome: str, estado: str, detalhe: str, *,
         aguardar: tuple[str, float, str | None] | None = None,
+        modelo_de_saida: tuple[str, str] | None = None,
     ) -> None:
-        await asyncio.to_thread(self._passo_troca_motor, op_id, nome, estado, detalhe, aguardar)
+        await asyncio.to_thread(self._passo_troca_motor, op_id, nome, estado, detalhe, aguardar, modelo_de_saida)
 
-    def _passo_troca_motor(self, op_id, nome, estado, detalhe, aguardar):
+    def _passo_troca_motor(self, op_id, nome, estado, detalhe, aguardar, modelo_de_saida=None):
         agora = int(time.time() * 1000)
         with self._connect() as conn, conn:
             conn.execute("BEGIN IMMEDIATE")
@@ -1024,6 +1035,14 @@ class GrupoBorgesDB:
             passo = next(passo for passo in passos if passo["nome"] == nome)
             passo.update(estado=estado, detalhe=detalhe, timestamp=agora)
             if nome == "gravada" and estado == "ok":
+                if modelo_de_saida is not None:
+                    conn.execute(
+                        """
+                        INSERT INTO agent_motor_ultimo_modelo (slug, familia, modelo, em) VALUES (?, ?, ?, ?)
+                        ON CONFLICT(slug, familia) DO UPDATE SET modelo = excluded.modelo, em = excluded.em
+                        """,
+                        (row["slug"], *modelo_de_saida, agora),
+                    )
                 proxy = row["familia"] == "codex-proxy"
                 conn.execute(
                     """
