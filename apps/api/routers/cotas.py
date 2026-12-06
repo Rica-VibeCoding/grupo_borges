@@ -205,7 +205,7 @@ def _ler_provedores() -> list[dict]:
         if _cache and time.monotonic() - _cache[0] < _CACHE_TTL_S:
             return _cache[1]
         origem = get_settings().cotas_origem
-        lidos = _ler_da_origem(origem) if origem else [p for p in (_ler_deepseek(), _ler_codex()) if p]
+        lidos = _ler_da_origem(origem) if origem else [p for p in (_ler_codex(), _ler_deepseek()) if p]  # Codex antes (Rica, 06/12)
         # Leitura vazia não entra no cache: a próxima tenta de novo, em vez de
         # esconder as abas por um minuto inteiro (no Arsenal, um repasse que
         # estourou o prazo enquanto a VPS ainda lia).
