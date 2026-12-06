@@ -485,7 +485,10 @@ batimento a API responde `mod_ausente`: o agente precisa religar para ganhar o
 mod. Painel só aparece com resposta, sem texto de ajuda (pedido do Rica);
 lateral tem cor própria — os `--ck-lateral-*` do `globals.css`, o único matiz
 que não é estado: caixa azul quando ligada, pergunta em bolha. "Mandar pro
-principal" usa o envio de retomada, com trava de toque duplo no painel.
+principal" usa o envio de retomada, com trava de toque duplo no painel, e só
+marca a troca como enviada quando o POST é aceito. A caixa lateral tem rascunho
+próprio (`ck:rascunho-lateral:<slug>`): pergunta não enviada não cai no campo
+principal (06/12).
 
 O que restou no arquivo é **JSX e fiação**: 6 estados, 5 efeitos e a árvore
 (02/10).
