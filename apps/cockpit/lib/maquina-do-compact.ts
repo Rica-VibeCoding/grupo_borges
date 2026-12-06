@@ -15,6 +15,7 @@ import {
   lerRegistro,
   type ArmazenamentoCompact,
 } from './memoria-do-compact.ts';
+import type { EstadoCompact } from './estado-do-compact.ts';
 
 /** Quanto o 100% fica na tela antes de a barra sumir — o resumo chegou, a
  *  barra completa, respira um instante e vai embora. */
@@ -23,39 +24,7 @@ export const HOLD_CONCLUSAO_MS = 400;
 /** Pane parou de compactar sem resumo: quanto ainda se espera o feed entregá-lo. */
 export const GRACA_FIM_DO_PANE_MS = 10_000;
 
-export type ConcluidoCompact = { uuid: string; duracaoMs: number };
-
-/** Snapshot plano de propósito: `useSyncExternalStore` compara por identidade,
- *  e um objeto novo por transição (nunca por render) é o contrato. */
-export type EstadoCompact = {
-  fase: 'ocioso' | 'compactando' | 'concluindo' | 'sem-retorno';
-  /** Início do compact corrente (relógio do cliente, no envio). Serve ao
-   *  CRONÔMETRO da barra e a nada mais. */
-  desdeMs: number | null;
-  /**
-   * A mesma largada, mas no relógio DO SERVIDOR — o timestamp da mensagem mais
-   * recente que o feed tinha visto quando o `/compact` saiu.
-   *
-   * Existe porque a conclusão comparava `Date.parse(m.timestamp)` (servidor,
-   * escrito no JSONL pela máquina do agente) com `desdeMs` (browser, o iPhone
-   * do Rica). Dois relógios. Com o celular adiantado mais do que a duração do
-   * compact, a guarda ficava falsa para sempre, `concluir` nunca disparava e o
-   * composer ficava travado até o escape de 6 min — e voltava travado a cada
-   * refresh, porque a retomada abaixo relê o início do storage. Foi assim que
-   * uma mensagem do Rica sumiu em 05/08.
-   *
-   * `null` quando o feed ainda não viu mensagem nenhuma: aí não há linha de
-   * base e qualquer resumo é novo por definição.
-   */
-  marcoServidorMs: number | null;
-  /** ETA usado nesta rodada — calculado no `iniciar`, fixo durante a espera. */
-  etaMs: number;
-  /** Duração medida, preenchida na fase `concluindo`. */
-  duracaoMs: number | null;
-  /** O último resumo concluído NESTA aba — é dele que o cartão lê a duração
-   *  medida. Sobrevive à volta pro `ocioso` de propósito. */
-  ultimoConcluido: ConcluidoCompact | null;
-};
+export type { ConcluidoCompact, EstadoCompact } from './estado-do-compact.ts';
 
 export type DependenciasCompact = {
   agora?: () => number;
@@ -118,6 +87,7 @@ export function createControleCompact(
   let estado: EstadoCompact = {
     fase: 'ocioso',
     desdeMs: null,
+    noPane: false,
     marcoServidorMs: null,
     etaMs: etaDoCompact(duracoes),
     duracaoMs: null,
@@ -146,6 +116,8 @@ export function createControleCompact(
     emGraca = false;
     timerEscape = agendar(() => {
       timerEscape = undefined;
+      // Na graça o pane JÁ provou que o compact acabou: a barra sai, sem aviso.
+      if (emGraca) return voltarAoOcioso();
       // O sinal se perdeu: destrava o composer e diz a verdade. Se o resumo
       // chegar depois disto, o `concluir` ainda acolhe — ver lá.
       transicionar({ ...estado, fase: 'sem-retorno', duracaoMs: null });
@@ -169,6 +141,7 @@ export function createControleCompact(
       ...estado,
       fase: 'compactando',
       desdeMs,
+      noPane: false,
       marcoServidorMs,
       etaMs: etaDoCompact(duracoes),
       duracaoMs: null,
@@ -210,6 +183,13 @@ export function createControleCompact(
   function reconciliar(emAndamento: boolean | null): void {
     if (descartado || estado.fase !== 'compactando' || emAndamento === null) return;
     if (emAndamento) {
+      if (!estado.noPane) {
+        // O marco anda junto: a duração medida (que vira ETA) não pode contar a fila.
+        const desdeMs = agora();
+        const marcoServidorMs = relogioDoServidorMs ?? estado.marcoServidorMs;
+        persistir({ inicio: desdeMs, marco: marcoServidorMs });
+        transicionar({ ...estado, desdeMs, marcoServidorMs, noPane: true });
+      }
       visto = true;
       if (emGraca) armarEscape(ESCAPE_COMPACT_MS - (agora() - (estado.desdeMs ?? agora())));
     } else if (visto && !emGraca) {
@@ -218,17 +198,22 @@ export function createControleCompact(
     }
   }
 
-  function cancelar(): void {
-    if (descartado) return;
-    limparTimers();
+  function voltarAoOcioso(): void {
     persistir({ inicio: null, marco: null });
     transicionar({
       ...estado,
       fase: 'ocioso',
       desdeMs: null,
+      noPane: false,
       marcoServidorMs: null,
       duracaoMs: null,
     });
+  }
+
+  function cancelar(): void {
+    if (descartado) return;
+    limparTimers();
+    voltarAoOcioso();
   }
 
   /**
@@ -273,6 +258,7 @@ export function createControleCompact(
       ...estado,
       fase: 'compactando',
       desdeMs: inicio,
+      noPane: true,
       marcoServidorMs: typeof marco === 'number' && Number.isFinite(marco) ? marco : null,
     });
     armarEscape(ESCAPE_COMPACT_MS - decorrido);

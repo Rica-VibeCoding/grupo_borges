@@ -199,3 +199,11 @@ test('buildRenderItems — is_meta sem comando antes continua aparecendo', () =>
   assert.equal(items.length, 1);
   assert.equal(items[0].kind, 'user');
 });
+
+test('classifyMessage — marca de interrupção de ferramenta some do feed (o grupo já diz "interrompido")', () => {
+  assert.equal(classifyMessage(userText(90, '[Request interrupted by user for tool use]')).kind, 'suppress');
+  // Sem ferramenta não há grupo: a marca é o único sinal do texto cortado.
+  assert.equal(classifyMessage(userText(92, '[Request interrupted by user]')).kind, 'plain');
+  // Quem CITA a marca no meio de uma frase continua sendo fala.
+  assert.equal(classifyMessage(userText(91, 'vi um [Request interrupted by user] ali')).kind, 'plain');
+});

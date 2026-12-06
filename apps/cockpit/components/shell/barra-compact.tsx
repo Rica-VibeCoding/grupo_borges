@@ -210,11 +210,14 @@ export function BarraCompact({
 
   const decorridoMs = estado.desdeMs === null ? 0 : Math.max(0, agoraMs - estado.desdeMs);
   const concluindo = estado.fase === 'concluindo';
+  // O `/compact` ainda na fila do CC: a barra não enche por um compact que
+  // não começou — o cronômetro mostra a espera e zera quando ele largar.
+  const naFila = !concluindo && !estado.noPane;
   const espera = faseDaEsperaCompact(decorridoMs, estado.etaMs);
-  const progresso = concluindo ? 1 : progressoDoCompact(decorridoMs, estado.etaMs);
-  const quaseLa = !concluindo && espera !== 'enchendo';
+  const progresso = concluindo ? 1 : naFila ? 0 : progressoDoCompact(decorridoMs, estado.etaMs);
+  const quaseLa = !concluindo && !naFila && espera !== 'enchendo';
 
-  const frase = concluindo ? 'Compactada' : 'Compactando';
+  const frase = concluindo ? 'Compactada' : naFila ? 'Na fila' : 'Compactando';
 
   return (
     // `.ck-barra-entra`: a entrada, com o gesto do menu do composer. Só roda na
@@ -237,12 +240,12 @@ export function BarraCompact({
         </div>
         <div
           role="progressbar"
-          aria-label="Compactando a conversa"
+          aria-label={naFila ? 'Compactação na fila' : 'Compactando a conversa'}
           aria-valuemin={0}
           aria-valuemax={100}
           // Dentro do ETA a estimativa vale e o número vai junto; no "quase lá"
           // o valor é desconhecido e a APG manda OMITIR — não é esquecimento.
-          {...(!quaseLa ? { 'aria-valuenow': Math.round(progresso * 100) } : {})}
+          {...(!quaseLa && !naFila ? { 'aria-valuenow': Math.round(progresso * 100) } : {})}
           className={styles.trilho}
         >
           <Capsula progresso={progresso} concluindo={concluindo} />

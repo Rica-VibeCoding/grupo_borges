@@ -3396,10 +3396,9 @@ async def send_agent_input(
         "delivery_id": delivery_id,
         **({"kind": "stt", "raw_text": delivered_text} if prefixo else {}),
     })
+    texto_claude = payload.origin == "text" and (agent.get("cli_default") or "claude_code") == "claude_code"
     nome_apos_clear = (
-        _nome_apos_clear(payload.text, agent["name"])
-        if payload.origin == "text" and (agent.get("cli_default") or "claude_code") == "claude_code"
-        else None
+        _nome_apos_clear(payload.text, agent["name"]) if texto_claude else None
     )
     runtime = await claude_runtime.runtime_for_agent(agent) if nome_apos_clear else None
     banco_antes = await db.latest_jsonl_session_id(slug) if nome_apos_clear else None
@@ -3429,6 +3428,10 @@ async def send_agent_input(
         asyncio.create_task(
             _rename_apos_clear(db, agent, nome_apos_clear, session_antes, banco_antes)
         )
+
+    if texto_claude and re.match(r"^/compact(\s|$)", payload.text):
+        # Em segundo plano: o POST não espera a prova (até ~8 s) e ninguém lê o desfecho.
+        asyncio.create_task(tmux_driver.compact_after_delivery(agent["tmux_session"]))
 
     return InputResponse(
         tmux_delivered=True,

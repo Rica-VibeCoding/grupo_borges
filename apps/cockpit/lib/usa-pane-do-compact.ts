@@ -27,6 +27,9 @@ export function usaPaneDoCompact(
       fetchAgentCompact(agentSlug, controlador.signal)
         .then((r) => reconciliar(r.em_andamento))
         .catch(() => undefined);
+    // Pergunta já na largada: a fila do CC dura segundos, e esperar o primeiro
+    // tique deixava a barra parada em "Na fila" com o compact já rodando.
+    perguntar();
     const timer = setInterval(perguntar, PERGUNTA_COMPACT_MS);
     return () => {
       clearInterval(timer);

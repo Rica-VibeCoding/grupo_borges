@@ -713,7 +713,7 @@ def _capture_pane_with_sgr_fallback(
     pane: libtmux.Pane,
     *,
     start: int,
-    end: int,
+    end: int | None,
     join_wrapped: bool,
 ) -> tuple[list[str], bool]:
     """Prefere ``capture-pane -e`` e degrada para a captura antiga."""
@@ -2852,6 +2852,68 @@ async def send_named_key(session_name: str, key: str) -> bool:
     Retorna False quando a sessão não existe ou libtmux falha — caller decide.
     """
     return await asyncio.to_thread(_send_named_key_sync, session_name, key)
+
+
+_CC_COMPACT_QUEUED = re.compile(
+    r"^[^\S\n]*❯[^\S\n]+Press up to edit queued messages[^\S\n]*\n.*\besc to interrupt\b",
+    re.MULTILINE | re.DOTALL,
+)
+_COMPACT_POLL_INTERVAL_S = 0.3
+
+
+def _capture_compact_tail(pane: libtmux.Pane) -> str:
+    try:
+        lines, _ = _capture_pane_with_sgr_fallback(pane, start=0, end=None, join_wrapped=True)
+    except (libtmux_exc.LibTmuxException, AttributeError, IndexError):
+        return ""
+    excerpt = _clean_pane_lines(lines, max_chars=3000) or ""
+    return "\n".join(excerpt.splitlines()[-_CC_COMPACTANDO_LINHAS_DO_FIM:])
+
+
+def _compact_after_delivery_sync(session_name: str) -> str:
+    deadline = time.monotonic() + 3.0
+    try:
+        server = _server_for(session_name)
+        if not server.has_session(session_name):
+            return "indeterminado"
+        pane = server.sessions.get(session_name=session_name).active_pane
+    except (libtmux_exc.LibTmuxException, AttributeError, IndexError):
+        return "indeterminado"
+
+    lock = _dispatch_lock_for(session_name)
+    queued_before = False
+    while time.monotonic() < deadline:
+        excerpt = _capture_compact_tail(pane)
+        if parse_compactando_from_pane(excerpt):
+            return "imediato"
+        queued = _CC_COMPACT_QUEUED.search(excerpt) is not None
+        if queued and queued_before and lock.acquire(blocking=False):
+            try:
+                # O rodapé também mostra Esc durante o compact, quando a tecla o cancelaria.
+                excerpt = _capture_compact_tail(pane)
+                if parse_compactando_from_pane(excerpt):
+                    return "imediato"
+                queued = _CC_COMPACT_QUEUED.search(excerpt) is not None
+                if queued:
+                    if time.monotonic() >= deadline or not _send_key(pane, "Escape"):
+                        return "indeterminado"
+            finally:
+                lock.release()
+            if queued:
+                # Fora do lock: o envio seguinte ao clique não pode esperar esta prova.
+                deadline = time.monotonic() + 5.0
+                while time.monotonic() < deadline:
+                    if parse_compactando_from_pane(_capture_compact_tail(pane)):
+                        return "interrompeu"
+                    time.sleep(_COMPACT_POLL_INTERVAL_S)
+                return "interrompeu_sem_prova"
+        queued_before = queued
+        time.sleep(_COMPACT_POLL_INTERVAL_S)
+    return "indeterminado"
+
+
+async def compact_after_delivery(session_name: str) -> str:
+    return await asyncio.to_thread(_compact_after_delivery_sync, session_name)
 
 
 async def send_message(

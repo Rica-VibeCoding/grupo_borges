@@ -229,6 +229,9 @@ test('retomada — início jovem no storage reabre em compactando com escape pel
   const estado = c.getEstado();
   assert.equal(estado.fase, 'compactando');
   assert.equal(estado.desdeMs, 900_000);
+  // O início guardado já é a largada real (ver `reconciliar`): o relógio não
+  // volta a zero na primeira leitura do pane depois do refresh.
+  assert.equal(estado.noPane, true);
   // O escape não rearma 6min cheios — só o que falta.
   assert.equal(agendador.timers.at(-1)?.atrasoMs, ESCAPE_COMPACT_MS - 100_000);
   c.dispose();
@@ -376,8 +379,23 @@ function controleComSinal() {
     storage: null,
   });
   c.iniciar();
-  return { c, agendador };
+  return { c, agendador, relogio };
 }
+
+test('reconciliar — o relógio da barra só larga quando o pane acusa o compact (fila não conta)', () => {
+  const { c, relogio } = controleComSinal();
+  assert.equal(c.getEstado().noPane, false, 'logo depois do clique o compact pode estar na fila');
+  relogio.avancar(120_000);
+  c.reconciliar(false);
+  assert.equal(c.getEstado().desdeMs, 1_000_000, 'pane ainda sem compact: nada muda');
+  c.reconciliar(true);
+  assert.equal(c.getEstado().noPane, true);
+  assert.equal(c.getEstado().desdeMs, 1_120_000, 'a largada é a do compact de verdade, não a do clique');
+  relogio.avancar(5_000);
+  c.reconciliar(true);
+  assert.equal(c.getEstado().desdeMs, 1_120_000, 'segunda leitura não rearma o relógio');
+  c.dispose();
+});
 
 test('reconciliar — pane que nunca compactou não derruba a espera (o /compact pode estar na fila)', () => {
   const { c } = controleComSinal();
@@ -387,14 +405,16 @@ test('reconciliar — pane que nunca compactou não derruba a espera (o /compact
   c.dispose();
 });
 
-test('reconciliar — compactava e o pane parou sem resumo: após a graça vira sem-retorno', () => {
+test('reconciliar — compactava e o pane parou sem resumo: após a graça a barra sai', () => {
   const { c, agendador } = controleComSinal();
   c.reconciliar(true);
   c.reconciliar(false);
   assert.equal(agendador.timers.at(-1)?.atrasoMs, GRACA_FIM_DO_PANE_MS);
   assert.equal(c.getEstado().fase, 'compactando', 'dá tempo do resumo chegar no feed');
   agendador.dispararUltimo();
-  assert.equal(c.getEstado().fase, 'sem-retorno');
+  // O pane já provou que o compact acabou: aviso de "sem retorno" aqui seria
+  // a barra mentindo do outro lado.
+  assert.equal(c.getEstado().fase, 'ocioso');
   c.dispose();
 });
 
@@ -424,5 +444,16 @@ test('reconciliar — leitura nula do pane não afirma nada', () => {
   c.reconciliar(null);
   assert.notEqual(agendador.timers.at(-1)?.atrasoMs, GRACA_FIM_DO_PANE_MS);
   assert.equal(c.getEstado().fase, 'compactando');
+  c.dispose();
+});
+
+test('reconciliar — a duração medida não conta o tempo na fila', () => {
+  const { c, relogio } = controleComSinal();
+  c.registrarRelogioDoServidor(5_000_000);
+  relogio.avancar(90_000);
+  c.registrarRelogioDoServidor(5_090_000); // o agente seguiu no turno, na fila
+  c.reconciliar(true);
+  c.concluir('uuid-resumo', 5_130_000);
+  assert.equal(c.getEstado().ultimoConcluido?.duracaoMs, 40_000);
   c.dispose();
 });

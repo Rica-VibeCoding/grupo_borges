@@ -109,6 +109,11 @@ const IMAGE_READ_MARKER_RE =
 // absoluto seguinte) — texto que cite o marker entre aspas/contexto NÃO
 // começa com `Base directory for this skill: /` então não casa.
 const SKILL_PREAMBLE_RE = /^\s*Base directory for this skill: \//;
+// A marca que o CC grava quando interrompe uma FERRAMENTA (Esc, ■, o botão compact
+// com o agente em turno). Em inglês e repetida: o grupo de ferramentas acima já
+// mostra "interrompido". A variante sem "for tool use" fica — sem grupo, ela é
+// o único sinal de que o texto foi cortado. Âncora nas duas pontas.
+const INTERRUPCAO_RE = /^\s*\[Request interrupted by user for tool use\]\s*$/;
 // O resumo do `/compact`. Duas âncoras, porque as duas pontas falham sozinhas:
 //
 // - `isCompactSummary: true` é a marca OFICIAL do CC no JSONL — mas o back só
@@ -177,6 +182,10 @@ export function classifyMessage(
   }
 
   if (SKILL_PREAMBLE_RE.test(text)) {
+    return { kind: 'suppress', chip: null, expandBody: null, rawRef };
+  }
+
+  if (INTERRUPCAO_RE.test(text)) {
     return { kind: 'suppress', chip: null, expandBody: null, rawRef };
   }
 
