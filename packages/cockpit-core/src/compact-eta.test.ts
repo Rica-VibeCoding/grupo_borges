@@ -5,12 +5,9 @@ import {
   ESCAPE_COMPACT_MS,
   ETA_COMPACT_PADRAO_MS,
   JANELA_DURACOES_COMPACT,
-  TETO_PROGRESSO_COMPACT,
   etaDoCompact,
-  faseDaEsperaCompact,
   formataTokens,
   mediana,
-  progressoDoCompact,
   rotuloCronometroCompact,
 } from './compact-eta.ts';
 
@@ -43,26 +40,7 @@ test('mediana — par tira a média do meio, ímpar pega o central, não muta a 
   assert.equal(mediana([5, 1, 9]), 5);
 });
 
-test('progressoDoCompact — linear no ETA e TRAVADO em 90%', () => {
-  const eta = 140_000;
-  assert.equal(progressoDoCompact(0, eta), 0);
-  assert.equal(progressoDoCompact(eta / 2, eta), 0.45);
-  // No ETA exato e muito além dele: 90%, nunca 100% no chute.
-  assert.equal(progressoDoCompact(eta, eta), TETO_PROGRESSO_COMPACT);
-  assert.equal(progressoDoCompact(eta * 10, eta), TETO_PROGRESSO_COMPACT);
-  assert.equal(TETO_PROGRESSO_COMPACT, 0.9);
-  // Relógio do cliente à frente: negativo não existe.
-  assert.equal(progressoDoCompact(-1_000, eta), 0);
-});
-
-test('faseDaEsperaCompact — enchendo até o ETA, quase-la depois, sem-retorno nos 6min', () => {
-  const eta = 140_000;
-  assert.equal(faseDaEsperaCompact(0, eta), 'enchendo');
-  assert.equal(faseDaEsperaCompact(eta, eta), 'enchendo');
-  assert.equal(faseDaEsperaCompact(eta + 1, eta), 'quase-la');
-  assert.equal(faseDaEsperaCompact(ESCAPE_COMPACT_MS - 1, eta), 'quase-la');
-  assert.equal(faseDaEsperaCompact(ESCAPE_COMPACT_MS, eta), 'sem-retorno');
-  assert.equal(faseDaEsperaCompact(ESCAPE_COMPACT_MS * 2, eta), 'sem-retorno');
+test('ESCAPE_COMPACT_MS — 6 minutos sem resumo é sem retorno', () => {
   assert.equal(ESCAPE_COMPACT_MS, 360_000);
 });
 

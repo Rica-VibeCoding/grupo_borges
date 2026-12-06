@@ -1,33 +1,20 @@
 'use client';
 
-// A BARRA DO `/compact` — a faixa fina que nasce logo acima do composer
-// quando um compact sai e morre quando o resumo chega.
+// A FAIXA DO `/compact` — nasce logo acima do composer quando um compact sai
+// e morre quando o resumo chega.
 //
-// O que ela NÃO é: uma barra de progresso de verdade. O compact não emite
-// evento intermediário nenhum — existe o envio e existe o resumo, e nada
-// entre os dois. O que se desenha aqui é uma ESTIMATIVA honesta: a barra
-// enche até 90% no ritmo do ETA (140s no primeiro uso, mediana das últimas
-// 5 durações reais do agente depois) e PARA ali. Passou do ETA, ela não
-// finge que sabe mais: respira em opacidade e o rótulo vira "quase lá".
-// Os 100% só acontecem quando o resumo existe — é o único número medido.
+// Sem barra de progresso, por ordem do Rica (06/12): o compact não emite evento
+// intermediário nenhum — existe o envio e existe o resumo, e nada entre os dois.
+// Qualquer barra seria chute desenhado como medida. O que a faixa afirma é só o
+// que se sabe: ele está compactando, há quanto tempo, e quando acabou.
 //
-// ARIA: `aria-valuenow` existe SÓ enquanto a estimativa vale (fase enchendo).
-// No "quase lá" o valor real é desconhecido, e a APG manda OMITIR o atributo
-// nesse caso — progressbar sem valuenow é o indeterminado acessível.
-//
-// Movimento: só `transform` (scaleX) e `opacity`. O deslize contínuo é uma
-// transição linear de 1s sobre ticks de 1s; quem pediu reduced-motion recebe
-// a mesma informação em saltos de ~5s (o kill global de transição faz o
-// salto, o tick mais espaçado faz o "~5s").
+// Movimento: só `transform` e `opacity`. Com reduced-motion o desenho para e o
+// cronômetro anda em saltos de ~5s.
 
 import { useEffect, useState } from 'react';
 import { AnimatePresence, MotionConfig, motion, useReducedMotion } from 'motion/react';
 
-import {
-  faseDaEsperaCompact,
-  progressoDoCompact,
-  rotuloCronometroCompact,
-} from '@grupo_borges/cockpit-core/compact-eta';
+import { rotuloCronometroCompact } from '@grupo_borges/cockpit-core/compact-eta';
 
 import type { EstadoCompact } from '../../lib/compact';
 import styles from './barra-compact.module.css';
@@ -51,9 +38,10 @@ const DOBRAS = [
  * ritmo de quem espera. Quando o resumo chega, as de fora somem dentro dela e sobra uma só,
  * acesa em `state-ok`: a conversa virou uma linha.
  */
-function Dobra({ feita }: { feita: boolean }) {
+function Dobra({ feita, quieta }: { feita: boolean; quieta: boolean }) {
   // O `reducedMotion="user"` para o `y`, mas a opacidade em laço seguiria piscando (§5).
-  const parada = useReducedMotion();
+  // Na fila ela também fica quieta: o compact ainda não começou a dobrar nada.
+  const parada = useReducedMotion() || quieta;
   return (
     <span className={styles.dobra} aria-hidden="true">
       {DOBRAS.map(({ largura, y }, i) => (
@@ -74,26 +62,6 @@ function Dobra({ feita }: { feita: boolean }) {
           }
         />
       ))}
-    </span>
-  );
-}
-
-/**
- * A estimativa numa cápsula de borda fina. O preenchimento é uma pílula inteira que entra da
- * esquerda (`translateX`), então a ponta segue redonda em qualquer ponto. A tinta por dentro
- * anda o contrário, presa ao trilho: o degradê é do caminho, e a cor da ponta diz onde ele está.
- */
-function Capsula({ progresso, concluindo }: { progresso: number; concluindo: boolean }) {
-  const desloca = (progresso - 1) * 100;
-  // Enchendo: deslize contínuo (1s linear sobre o tick de 1s). Concluindo: o salto pros 100%
-  // é o evento, então entra com a curva de entrada — e com reduced-motion o kill global vira
-  // corte seco nos dois casos, que é o pedido.
-  const transition = concluindo ? 'transform var(--ck-dur-enter) var(--ck-ease)' : 'transform 1s linear';
-  return (
-    <span className={styles.capsula}>
-      <span className={styles.cheio} style={{ transform: `translateX(${desloca}%)`, transition }}>
-        <span className={styles.tinta} style={{ transform: `translateX(${-desloca}%)`, transition }} />
-      </span>
     </span>
   );
 }
@@ -210,46 +178,36 @@ export function BarraCompact({
 
   const decorridoMs = estado.desdeMs === null ? 0 : Math.max(0, agoraMs - estado.desdeMs);
   const concluindo = estado.fase === 'concluindo';
-  // O `/compact` ainda na fila do CC: a barra não enche por um compact que
+  // O `/compact` ainda na fila do CC: o desenho não dobra por um compact que
   // não começou — o cronômetro mostra a espera e zera quando ele largar.
   const naFila = !concluindo && !estado.noPane;
-  const espera = faseDaEsperaCompact(decorridoMs, estado.etaMs);
-  const progresso = concluindo ? 1 : naFila ? 0 : progressoDoCompact(decorridoMs, estado.etaMs);
-  const quaseLa = !concluindo && !naFila && espera !== 'enchendo';
 
-  const frase = concluindo ? 'Compactada' : naFila ? 'Na fila' : 'Compactando';
+  const frase = concluindo ? 'Conversa compactada' : naFila ? 'Na fila para compactar' : 'Compactando a conversa';
 
   return (
     // `.ck-barra-entra`: a entrada, com o gesto do menu do composer. Só roda na
     // montagem — as fases seguintes reaproveitam o nó e não repetem.
     <MotionConfig reducedMotion="user">
       <div
+        role="status"
+        aria-live="polite"
         className={`ck-barra-entra mx-auto w-full ${styles.barra}`}
-        data-fase={concluindo ? 'feita' : quaseLa ? 'quase' : 'enchendo'}
+        data-fase={concluindo ? 'feita' : naFila ? 'fila' : 'dobrando'}
         style={{ maxWidth: 'var(--ck-w-composer)' }}
       >
-        <div className={styles.linha}>
-          <Dobra feita={concluindo} />
-          {/* Gira só na troca de fase; o brilho atravessa a frase enquanto ele trabalha. */}
-          <Gira chave={frase} className={styles.frase}>
-            {frase}
-          </Gira>
-          {/* O cronômetro é mono e tabular: dígito que muda de largura a cada segundo faria
-              o rótulo inteiro dançar por um número que não pede atenção nenhuma. */}
+        <span className={styles.lampada}>
+          <Dobra feita={concluindo} quieta={naFila} />
+        </span>
+        {/* Gira só na troca de fase; o brilho atravessa a frase enquanto ele trabalha. */}
+        <Gira chave={frase} className={styles.frase}>
+          {frase}
+        </Gira>
+        {/* O cronômetro é mono e tabular: dígito que muda de largura a cada segundo faria
+            o rótulo inteiro dançar por um número que não pede atenção nenhuma. Fica fora da
+            região viva: anunciar cada segundo seria ruído. */}
+        <span aria-hidden="true" className={styles.relogio}>
           <Cronometro rotulo={rotuloCronometroCompact(decorridoMs)} />
-        </div>
-        <div
-          role="progressbar"
-          aria-label={naFila ? 'Compactação na fila' : 'Compactando a conversa'}
-          aria-valuemin={0}
-          aria-valuemax={100}
-          // Dentro do ETA a estimativa vale e o número vai junto; no "quase lá"
-          // o valor é desconhecido e a APG manda OMITIR — não é esquecimento.
-          {...(!quaseLa && !naFila ? { 'aria-valuenow': Math.round(progresso * 100) } : {})}
-          className={styles.trilho}
-        >
-          <Capsula progresso={progresso} concluindo={concluindo} />
-        </div>
+        </span>
       </div>
     </MotionConfig>
   );

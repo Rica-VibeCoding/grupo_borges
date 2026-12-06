@@ -1,18 +1,12 @@
-// compact-eta — a matemática da barra de progresso do `/compact`, pura.
+// compact-eta — a matemática da espera do `/compact`, pura.
 //
 // O Claude Code NÃO emite progresso intermediário durante o compact: entre o
 // envio do `/compact` e a chegada do `isCompactSummary` não há sinal nenhum
-// (verificado no JSONL em 02/08). Portanto a barra é uma ESTIMATIVA
-// determinística, honesta sobre ser estimativa:
-//
-//   - o ETA inicial é 140 s (mediana de 63 compacts reais do histórico, 02/08);
-//     depois de cada compact concluído, a duração real entra no histórico do
-//     agente e o próximo ETA é a mediana das últimas 5.
-//   - a barra enche até 90% ao longo do ETA e PARA lá. Nunca chega em 100% no
-//     chute — 100% só existe quando o resumo chega de verdade.
-//   - estourou o ETA sem resumo: fica nos 90% ("quase lá"). Estourou 6 minutos:
-//     "sem retorno" — o composer destrava sozinho, porque o sinal se perdeu e
-//     ninguém pode ficar preso esperando.
+// (verificado no JSONL em 02/08). Por isso a faixa não tem barra (Rica, 06/12):
+// mostra só o cronômetro. O ETA (140 s no primeiro uso, mediana das últimas 5
+// durações reais depois) segue guardado na máquina do compact. Estourou 6
+// minutos sem resumo: "sem retorno" — o composer destrava sozinho, porque o
+// sinal se perdeu e ninguém pode ficar preso esperando.
 //
 // Morada no core e não no app: a régua é testável sem React e o desenho
 // (`barra-compact.tsx`) fica sendo só pixel.
@@ -24,17 +18,9 @@ export const ETA_COMPACT_PADRAO_MS = 140_000;
 /** Quantas durações reais entram na mediana do próximo ETA. */
 export const JANELA_DURACOES_COMPACT = 5;
 
-/** Teto da estimativa. A barra nunca afirma 100% antes do resumo chegar —
- *  mentir "acabou" é o defeito que esta peça existe para matar. */
-export const TETO_PROGRESSO_COMPACT = 0.9;
-
 /** Escape hatch: passou disto sem o `isCompactSummary`, o sinal se perdeu.
  *  6 min cobre o pior automático medido (300 s) com o dobro de margem. */
 export const ESCAPE_COMPACT_MS = 6 * 60_000;
-
-/** Fases da espera, derivadas do tempo decorrido — não é estado guardado, é
- *  conta em cima do relógio. */
-export type FaseEsperaCompact = 'enchendo' | 'quase-la' | 'sem-retorno';
 
 /** Mediana comum. Arrays de 1–5 entradas aqui, mas a função não depende
  *  disso. Cópia ordenada, nunca muta a entrada. */
@@ -55,25 +41,6 @@ export function etaDoCompact(duracoesReais: readonly number[]): number {
   const validas = duracoesReais.filter((d) => Number.isFinite(d) && d > 0);
   if (validas.length === 0) return ETA_COMPACT_PADRAO_MS;
   return mediana(validas.slice(-JANELA_DURACOES_COMPACT));
-}
-
-/** Progresso determinístico 0..TETO: linear no ETA, travado no teto. Tempo
- *  negativo (relógio à frente) não existe — é zero. */
-export function progressoDoCompact(decorridoMs: number, etaMs: number): number {
-  if (etaMs <= 0) return TETO_PROGRESSO_COMPACT;
-  const bruto = Math.max(0, decorridoMs) / etaMs;
-  return Math.min(TETO_PROGRESSO_COMPACT, bruto * TETO_PROGRESSO_COMPACT);
-}
-
-/** A fase da espera. Dentro do ETA a barra ainda enche (valor conhecido, a
- *  ARIA pode anunciar); passou dele o valor é DESCONHECIDO — a spec do
- *  progressbar manda omitir `aria-valuenow`, e é este retorno que manda o
- *  componente omitir. */
-export function faseDaEsperaCompact(decorridoMs: number, etaMs: number): FaseEsperaCompact {
-  const decorrido = Math.max(0, decorridoMs);
-  if (decorrido >= ESCAPE_COMPACT_MS) return 'sem-retorno';
-  if (decorrido > etaMs) return 'quase-la';
-  return 'enchendo';
 }
 
 /** Cronômetro ao lado do rótulo: "42s" até um minuto, "1m12s" depois (segundos
