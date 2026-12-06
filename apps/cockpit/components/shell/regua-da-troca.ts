@@ -65,10 +65,12 @@ export function achaNoCatalogo(
 }
 
 /** Esforço que sobrevive à troca de modelo: o mesmo se o novo aceita, senão
- *  alto, senão o primeiro que ele aceita. */
+ *  médio (o padrão da casa, também para agente desligado, sem esforço lido),
+ *  senão alto, senão o primeiro que ele aceita. */
 export function esforcoQueCabe(modelo: ModeloDoCatalogo, desejado: string | null | undefined): string {
   const ok = modelo.esforcos_aplicaveis;
   if (desejado && ok.includes(desejado)) return desejado;
+  if (ok.includes('medium')) return 'medium';
   if (ok.includes('high')) return 'high';
   return ok[0] ?? 'high';
 }

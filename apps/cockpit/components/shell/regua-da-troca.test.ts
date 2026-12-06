@@ -55,10 +55,11 @@ describe('catálogo e escolha', () => {
     assert.equal(achaNoCatalogo(CODEX, 'gpt-9'), null);
   });
 
-  it('o esforço sobrevive à troca de modelo quando cabe; senão alto; senão o primeiro aceito', () => {
+  it('o esforço sobrevive à troca de modelo quando cabe; senão médio; senão alto; senão o primeiro aceito', () => {
     assert.equal(esforcoQueCabe(CODEX[0]!, 'xhigh'), 'xhigh');
     assert.equal(esforcoQueCabe(OPENCODE[0]!, 'medium'), 'high');
-    assert.equal(esforcoQueCabe(ANTHROPIC[1]!, 'max'), 'low');
+    assert.equal(esforcoQueCabe(ANTHROPIC[1]!, 'max'), 'medium');
+    assert.equal(esforcoQueCabe(CODEX[0]!, null), 'medium');
   });
 
   it('a gaveta abre no motor de agora; modelo fora do catálogo cai no recomendado', () => {
@@ -68,7 +69,7 @@ describe('catálogo e escolha', () => {
     );
     assert.deepEqual(
       escolhaInicial(CATALOGOS, { familia: 'codex-proxy', modelo: 'gpt-5-velho', esforco: null }),
-      { familia: 'codex-proxy', modelo: 'gpt-6.2-sol[1m]', esforco: 'high' },
+      { familia: 'codex-proxy', modelo: 'gpt-6.2-sol[1m]', esforco: 'medium' },
     );
     assert.equal(escolhaInicial({}, { familia: 'opencode', modelo: null, esforco: null }), null);
   });

@@ -25,6 +25,9 @@ const ALVO_DO_CABECALHO = { minWidth: 'var(--ck-touch-min)', minHeight: 'var(--c
 
 /** Troca que a pessoa fechou com "Ficar assim" ou "Voltar ao chat", por agente. */
 const dispensadas = new Map<string, string>();
+/** Troca que esta aba viu andar, por agente. Sucesso só vira recibo para quem
+ *  acompanhou: troca que terminou bem longe daqui abre direto na escolha. */
+const acompanhadas = new Map<string, string>();
 
 function usaRelogio(ativo: boolean): number {
   const [agora, setAgora] = useState(() => Date.now());
@@ -44,7 +47,9 @@ export function PainelDoMotor({ agentSlug, fecharHref }: { agentSlug: string; fe
   const { troca } = vida;
   const [dispensada, setDispensada] = useState<string | null>(() => dispensadas.get(agentSlug) ?? null);
   const agora = usaRelogio(troca?.estado === 'andando');
-  const momento = momentoDaTela(troca, agora, dispensada);
+  if (troca?.estado === 'andando') acompanhadas.set(agentSlug, troca.id);
+  const visto = momentoDaTela(troca, agora, dispensada);
+  const momento = visto === 'pronto' && acompanhadas.get(agentSlug) !== troca?.id ? 'escolher' : visto;
 
   function dispensa() {
     if (!troca) return;
