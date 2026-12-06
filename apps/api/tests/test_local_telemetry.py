@@ -128,9 +128,11 @@ async def test_telemetry_local_com_registro_ilegivel_usa_sessao_do_banco(monkeyp
     agent = dict(slug="teste", tmux_session="teste", workspace_path="/workspace")
     db = SimpleNamespace(get_agent=AsyncMock(return_value=agent), latest_jsonl_session_id=AsyncMock(return_value=SID))
     with (patch.object(runtime, "read_runtime", AsyncMock(return_value=runtime.ClaudeRuntime(None, None))),
-          patch.object(runtime, "read_status", return_value={"session_id": SID}),
+          patch.object(runtime, "read_status", return_value={"session_id": SID, "effort": {"level": "high"}}),
           patch.object(fleet, "_read_cc_context", return_value=(18, 36000, 123))):
         status = await agents._load_cc_status(db, "teste")
+        confirmou, _ = await agents._claude_effort_convergiu(db, "teste", "high", status)
         await fleet._hydrate_cc_context_pct(db, [agent])
     assert status.session_id == SID and not status.fell_back
+    assert agents._nivel_da_sessao_viva(status) is None and not confirmou
     assert agent["context_pct"] == 18 and agent["context_tokens"] == 36000

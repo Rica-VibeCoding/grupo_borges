@@ -1039,7 +1039,7 @@ class GrupoBorgesDB:
                 )
 
     async def registrar_relato_motor(
-        self, slug: str, session_id: str, modelo: str, tipo: str, *,
+        self, slug: str, session_id: str | None, modelo: str, tipo: str, *,
         operacao_id: str | None = None, boot_identificado: bool = False,
         guardar: bool = False,
     ) -> str | None:
@@ -1051,6 +1051,7 @@ class GrupoBorgesDB:
     def _registrar_relato_motor(
         self, slug, session_id, modelo, tipo, operacao_id, boot_identificado, guardar,
     ):
+        da_tela = tipo == "tela"
         with self._connect() as conn, conn:
             if guardar:
                 conn.execute(
@@ -1070,7 +1071,10 @@ class GrupoBorgesDB:
                     AND (? = 0 OR id = ?)
                 RETURNING id
                 """,
-                (modelo, slug, tipo, time.time(), session_id, boot_identificado, operacao_id),
+                (
+                    modelo, slug, "quente" if da_tela else tipo, time.time(), session_id,
+                    boot_identificado or da_tela, operacao_id,
+                ),
             ).fetchone()
             return row["id"] if row else None
 

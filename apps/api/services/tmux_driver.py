@@ -1679,7 +1679,11 @@ def parse_session_elapsed_from_pane(excerpt: str | None) -> int | None:
 
 
 # Modelo curto no statusline do CC (último match — statusline fica no fim do pane).
-_CC_MODEL_NAME = re.compile(r"\b(Fable|Opus|Sonnet|Haiku)\s+\d+(?:\.\d+)?", re.IGNORECASE)
+_CC_MODEL_NAME = re.compile(r"\b(Fable|Opus|Sonnet|Haiku)\s+(\d+(?:\.\d+)?)\b", re.IGNORECASE)
+_CC_MODEL_STATUSLINE = re.compile(
+    rf"^[ \t]*{_CC_MODEL_NAME.pattern}(?: \([^)]*\))? [-–] (?:\d+:\d{{2}}|\[)", re.IGNORECASE,
+)
+_CC_MODEL_CHANGED = re.compile(rf"^[ \t]*⎿[ \t]+Set model to {_CC_MODEL_NAME.pattern}", re.IGNORECASE)
 
 
 def parse_model_from_pane(excerpt: str | None) -> str | None:
@@ -1695,6 +1699,22 @@ def parse_model_from_pane(excerpt: str | None) -> str | None:
     if not matches:
         return None
     return matches[-1].group(1).lower()
+
+
+def parse_confirmed_model_from_pane(excerpt: str | None, *, before: str | None = None) -> str | None:
+    """Lê a versão do rodapé ou de uma resposta nova ao `/model`."""
+    linhas = (excerpt or "").splitlines()
+    anteriores = before.splitlines() if before is not None else []
+    for linha in reversed(linhas):
+        modelo = _CC_MODEL_STATUSLINE.match(linha)
+        if modelo is None and before is not None:
+            modelo = _CC_MODEL_CHANGED.match(linha)
+            if modelo is not None and linhas.count(linha) <= anteriores.count(linha):
+                continue
+        if modelo is not None:
+            familia, versao = modelo.groups()
+            return f"claude-{familia.lower()}-{versao.replace('.', '-')}"
+    return None
 
 
 # O spinner do `/compact` no CC: "✻ Compacting conversation… (35s · ↓ 2.0k tokens)".

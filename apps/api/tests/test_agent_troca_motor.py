@@ -207,8 +207,10 @@ async def test_boot_sem_relato_expira_mesmo_com_tmux_confirmado(cockpit, monkeyp
     assert (await client.get(f"{TROCA}/atual")).json() == falhou
 
 
-@pytest.mark.parametrize("mesmo_modelo", [False, True])
-async def test_anthropic_aplica_a_quente_com_relato_e_sem_religar(cockpit, monkeypatch, mesmo_modelo):
+@pytest.mark.parametrize(("mesmo_modelo", "confirmou_na_tela"), [(False, False), (False, True), (True, False)])
+async def test_anthropic_aplica_a_quente_com_relato_e_sem_religar(
+    cockpit, monkeypatch, mesmo_modelo, confirmou_na_tela,
+):
     client, db, agent, desligar, boot = cockpit
     runtime = claude_runtime.ClaudeRuntime("conversa-viva", "idle")
     monkeypatch.setattr(claude_runtime, "runtime_for_agent", AsyncMock(return_value=runtime))
@@ -220,21 +222,21 @@ async def test_anthropic_aplica_a_quente_com_relato_e_sem_religar(cockpit, monke
         "tmux_session": agent["tmux_session"],
     }
 
-    async def modelar(_slug, pedido, _request, *, verificar_modelo_atual):
+    async def modelar(_slug, pedido, _request, *, modelo_resolvido):
         assert pedido.model == "sonnet"
-        assert not verificar_modelo_atual
+        assert modelo_resolvido == "claude-sonnet-5-5"
         fora = await client.post(HOOK, json=relato | {"session_id": "outra", "tmux_session": None})
         dentro = await client.post(HOOK, json=relato)
         assert fora.json() == {"aceito": False}
         assert dentro.json() == {"aceito": True}
         return agents.ModelChangeResponse(
-            model="sonnet", tmux_delivered=True, state_persisted=False, confirmed=False,
+            model="sonnet", tmux_delivered=True, state_persisted=confirmou_na_tela, confirmed=confirmou_na_tela,
             runtime_switch=True,
         )
 
     modelo = AsyncMock(side_effect=modelar)
     esforco = AsyncMock(return_value=agents.AgentPainelEffortPatchResponse(
-        slug="pavan", effort="xhigh", source="teste", tmux_delivered=True,
+        slug="pavan", effort="xhigh", source="teste", tmux_delivered=True, confirmed=True,
     ))
     monkeypatch.setattr(agents, "_change_agent_model", modelo)
     monkeypatch.setattr(agents, "patch_agent_effort", esforco)
@@ -245,12 +247,70 @@ async def test_anthropic_aplica_a_quente_com_relato_e_sem_religar(cockpit, monke
     terminou = await esperar(client, lambda op: op["estado"] != "andando")
     assert terminou["estado"] == "ok", terminou
     assert terminou["modelo_confirmado"] == "claude-sonnet-5-5"
+    assert "gancho do Claude Code" in terminou["passos"][-1]["detalhe"]
     assert "mantida" in terminou["passos"][3]["detalhe"]
     assert (await db.get_agent("pavan"))["motor_esforco"] == "xhigh"
     assert modelo.await_count == (0 if mesmo_modelo else 1)
     esforco.assert_awaited_once()
     desligar.assert_not_called()
     boot.assert_not_called()
+
+
+@pytest.mark.parametrize(("fonte_modelo", "esforco_mudou"), [
+    ("json", True),
+    ("rodape", True),
+    ("resposta", True),
+    ("resposta", False),
+    ("resposta_antiga", False),
+])
+async def test_anthropic_mesmo_opus_sem_relato(cockpit, monkeypatch, fonte_modelo, esforco_mudou):
+    client, db, _, desligar, boot = cockpit
+    runtime = claude_runtime.ClaudeRuntime("conversa-viva", "idle")
+    monkeypatch.setattr(claude_runtime, "runtime_for_agent", AsyncMock(return_value=runtime))
+    monkeypatch.setenv("COCKPIT_LANCADOR", "/opt/agente.sh")
+    monkeypatch.setattr(agents, "_TROCA_LEITURAS", 1)
+    monkeypatch.setattr(agents, "_TROCA_LEITURA_INTERVALO_S", 0)
+    comandos = []
+
+    async def enviar(_sessao, comando):
+        comandos.append(comando)
+        return agents.tmux_driver.DELIVERED
+
+    async def ler_pane(_sessao):
+        if fonte_modelo == "rodape":
+            return "❯ \n  Opus 5.5 - 01:17 - [█░░░] 17%"
+        if fonte_modelo == "resposta_antiga" or "/model opus" in comandos:
+            return "❯ /model opus\n  ⎿  Set model to Opus 5.5 and saved as your default\n❯ "
+        return "❯ "
+
+    def ler_status(session_id):
+        nivel = "high" if esforco_mudou and "/effort high" in comandos else "medium"
+        status = {"session_id": session_id, "effort": {"level": nivel}}
+        if fonte_modelo == "json":
+            status["model"] = {"id": "claude-opus-5-5"}
+        return status
+
+    monkeypatch.setattr(agents.tmux_driver, "send_message", enviar)
+    monkeypatch.setattr(agents.tmux_driver, "capture_pane_excerpt", ler_pane)
+    monkeypatch.setattr(claude_runtime, "read_status", ler_status)
+    assert await db.ultimo_relato_motor("pavan", runtime.session_id) is None
+
+    escolha = {"familia": "anthropic", "modelo": "opus", "esforco": "high"}
+    assert (await client.post(TROCA, json=escolha)).status_code == 202
+    terminou = await esperar(client, lambda op: op["estado"] != "andando")
+    detalhe = terminou["passos"][-1]["detalhe"]
+    desligar.assert_not_called()
+    boot.assert_not_called()
+    assert terminou["estado"] == ("ok" if esforco_mudou else "falhou"), detalhe
+    if fonte_modelo == "resposta_antiga":
+        assert terminou["modelo_confirmado"] is None
+        assert "não confirmou o modelo" in detalhe
+        assert comandos == ["/model opus"]
+        return
+    assert terminou["modelo_confirmado"] == "claude-opus-5-5", detalhe
+    assert "tela do Claude Code" in detalhe
+    assert ("esforço confirmado" if esforco_mudou else "não confirmou o esforço") in detalhe
+    assert comandos == (["/model opus", "/effort high"] if fonte_modelo == "resposta" else ["/effort high"])
 
 
 @pytest.mark.parametrize(("familia", "modelo", "novo_esforco", "confirmado"), [

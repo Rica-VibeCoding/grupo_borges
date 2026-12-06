@@ -680,13 +680,6 @@ def _chegou(desfecho: _DesfechoTroca) -> bool:
     return desfecho.confirmed or desfecho.respondida or desfecho.pergunta is not None
 
 
-def _modelo_convergiu(alvo: str) -> Any:
-    async def convergiu(excerpt: str | None) -> bool:
-        return tmux_driver.parse_model_from_pane(excerpt) == alvo
-
-    return convergiu
-
-
 class AgentCommandResponse(BaseModel):
     """Um comando de barra disponível para o agente no Claude Code."""
 
@@ -1302,6 +1295,7 @@ class _CCStatus(NamedTuple):
     path: Path | None
     payload: dict[str, Any] | None
     fell_back: bool = False
+    sessao_confirmada: bool = True
 
 
 async def _load_cc_status(db: GrupoBorgesDB, slug: str) -> _CCStatus:
@@ -1325,7 +1319,10 @@ async def _load_cc_status(db: GrupoBorgesDB, slug: str) -> _CCStatus:
     atual = confirmada or await claude_runtime.session_from_db(db, slug)
     if atual is not None and (confirmada is not None or local):
         path = Path("/tmp") / f"{_CC_STATUS_PREFIX}{atual}.json"
-        return _CCStatus(atual, path, await asyncio.to_thread(claude_runtime.read_status, atual))
+        return _CCStatus(
+            atual, path, await asyncio.to_thread(claude_runtime.read_status, atual),
+            sessao_confirmada=confirmada is not None,
+        )
     if local:
         return _CCStatus(None, None, None)
     session_ids = await db.recent_jsonl_session_ids(slug)
@@ -1350,7 +1347,7 @@ def _nivel_da_sessao_viva(status: _CCStatus) -> str | None:
     Logo após `/clear` ou religar, `_load_cc_status` cai no arquivo da sessão
     anterior (`fell_back`); o nível dele não diz nada da sessão nova.
     """
-    if status.fell_back or status.payload is None:
+    if status.fell_back or not status.sessao_confirmada or status.payload is None:
         return None
     return _cc_effort_level(status.payload)
 
@@ -1377,16 +1374,14 @@ async def _claude_effort_convergiu(
     JSON o nível efetivo do modelo, não a palavra `auto`; nesse caso exigimos
     uma atualização do arquivo ou uma mudança do nível observado.
     """
-    before_level = _cc_effort_level(before.payload)
+    before_level = _nivel_da_sessao_viva(before)
     before_updated_at = _int_or_none(before.payload.get("updated_at")) if before.payload else None
-    before_session_id = before.session_id if not before.fell_back else None
+    before_session_id = before.session_id if before.sessao_confirmada and not before.fell_back else None
 
     candidate = await _load_cc_status(db, slug)
-    if candidate.fell_back or candidate.payload is None:
-        return False, candidate
     if before_session_id is not None and candidate.session_id != before_session_id:
         return False, candidate
-    level = _cc_effort_level(candidate.payload)
+    level = _nivel_da_sessao_viva(candidate)
     if level is None:
         return False, candidate
     if target != "auto":
@@ -4386,7 +4381,7 @@ async def change_agent_model(
 
 
 async def _change_agent_model(
-    slug: str, payload: ModelChangeRequest, request: Request, *, verificar_modelo_atual: bool = True,
+    slug: str, payload: ModelChangeRequest, request: Request, *, modelo_resolvido: str | None = None,
 ) -> ModelChangeResponse:
     """Troca modelo do agente.
 
@@ -4456,6 +4451,11 @@ async def _change_agent_model(
 
     session = agent["tmux_session"]
 
+    def confirma_modelo(tela: str | None, *, antes: str | None = None) -> bool:
+        if modelo_resolvido is not None:
+            return tmux_driver.parse_confirmed_model_from_pane(tela, before=antes) == modelo_resolvido
+        return tmux_driver.parse_model_from_pane(tela) == target
+
     # Pergunta já aberta na tela: se é a deste pedido, responder É a troca; se é
     # de outro destino, quem decide é o Rica pela barra do chat, não este clique.
     excerpt, aberta = await _le_pergunta_motor(session)
@@ -4475,7 +4475,7 @@ async def _change_agent_model(
                 pergunta_aberta=_pergunta_out(aberta),
             )
         ja_respondida = True
-    elif verificar_modelo_atual and tmux_driver.parse_model_from_pane(excerpt) == target:
+    elif confirma_modelo(excerpt):
         # A statusline já mostra o modelo pedido: nada a mandar. O banco segue
         # a tela — é o valor que a sessão prova estar rodando.
         await db.upsert_agent_state(slug, model=target)
@@ -4495,8 +4495,11 @@ async def _change_agent_model(
     envio = None if ja_respondida else await _manda_comando_de_motor(session, f"/model {target}")
     desfecho = _DesfechoTroca(False, False, None)
     if ja_respondida or envio is not None:
+        async def convergiu(tela: str | None) -> bool:
+            return confirma_modelo(tela, antes=excerpt or "")
+
         desfecho = await _conduz_troca(
-            session, "modelo", target, _modelo_convergiu(target), ja_respondida=ja_respondida
+            session, "modelo", target, convergiu, ja_respondida=ja_respondida
         )
     delivered = _entregue(envio, ja_respondida, desfecho)
 
@@ -5108,6 +5111,8 @@ async def _executar_troca_de_motor(
     force = operacao["escolha"]["force"]
     passo = "turno_livre"
     quente = False
+    modelo_vivo = None
+    origem = "gancho do Claude Code"
 
     async def registrar(estado: str, detalhe: str, **kwargs: Any) -> None:
         await db.passo_troca_motor(op_id, passo, estado, detalhe, **kwargs)
@@ -5122,9 +5127,10 @@ async def _executar_troca_de_motor(
         if quente and runtime.session_id:
             cc = await asyncio.to_thread(claude_runtime.read_status, runtime.session_id)
             bloco = cc.get("model") if cc else None
-            modelo_vivo = bloco.get("id") if isinstance(bloco, dict) else None
-            if isinstance(modelo_vivo, str) and modelo_vivo:
-                quente = _sessao_compativel(agent, modelo_vivo)
+            modelo = bloco.get("id") if isinstance(bloco, dict) else None
+            if isinstance(modelo, str) and modelo:
+                modelo_vivo = modelo
+                quente = _sessao_compativel(agent, modelo)
         # O turno pode ter começado entre o POST e o executor.
         agent = await _get_agent_or_404(request, slug)
         ocupado = _esta_ocupado(agent) or bool(runtime and runtime.status == "busy")
@@ -5160,19 +5166,31 @@ async def _executar_troca_de_motor(
             aguardar=("quente" if quente else "boot", prazo, session_id),
         )
         if quente:
-            conhecido = await db.ultimo_relato_motor(slug, session_id) if session_id else None
-            if conhecido and motor_catalog.resolver_relato(conhecido) == escolha.modelo_resolvido:
-                await db.registrar_relato_motor(slug, session_id, conhecido, "quente")
-                evento.set()
+            conhecido = (
+                await db.ultimo_relato_motor(slug, session_id) if session_id and not modelo_vivo else None
+            )
+            modelo_tela = None
+            if modelo_vivo and motor_catalog.resolver_relato(modelo_vivo) == escolha.modelo_resolvido:
+                modelo_tela = modelo_vivo
+            elif conhecido and motor_catalog.resolver_relato(conhecido) == escolha.modelo_resolvido:
+                if await db.registrar_relato_motor(slug, session_id, conhecido, "quente"):
+                    evento.set()
             else:
                 aplicado = await _change_agent_model(
                     slug, ModelChangeRequest(model=escolha.modelo, force=force), request,
-                    verificar_modelo_atual=False,
+                    modelo_resolvido=escolha.modelo_resolvido,
                 )
                 if aplicado.pergunta_aberta:
                     await registrar("falhou", "O Claude deixou uma confirmação de modelo aberta.")
                     return
-            await registrar("ok", "Sessão mantida. Aguardando o relato do modelo.")
+                if aplicado.confirmed:
+                    modelo_tela = escolha.modelo_resolvido
+            if modelo_tela and await db.registrar_relato_motor(
+                slug, session_id, modelo_tela, "tela", operacao_id=op_id,
+            ):
+                origem = "tela do Claude Code"
+                evento.set()
+            await registrar("ok", "Sessão mantida durante a aplicação do modelo.")
         else:
             ligado = await tmux_driver.boot_agent(
                 session, model=escolha.modelo if familia == "anthropic" else None,
@@ -5202,14 +5220,17 @@ async def _executar_troca_de_motor(
             verbo = "A sessão reportou" if quente else "Subiu"
             await registrar("falhou", f"{verbo} {modelo}. Esperado: {escolha.modelo_resolvido}.")
             return
+        confirmacao = f"Modelo {modelo} confirmado via {origem}."
         if quente:
+            await registrar("andando", f"{confirmacao} Confirmando o esforço {esforco}.")
             aplicado = await patch_agent_effort(
                 slug, AgentPainelEffortPatchRequest(effort=esforco, force=force), request,
             )
-            if not (aplicado.confirmed or aplicado.tmux_delivered):
-                await registrar("falhou", "Modelo confirmado. O envio de /effort ficou sem confirmação.")
+            if not aplicado.confirmed:
+                await registrar("falhou", f"{confirmacao} A statusline não confirmou o esforço {esforco}.")
                 return
-        await registrar("ok", f"Modelo confirmado pelo Claude Code: {modelo}.")
+            confirmacao += f" Nível de esforço confirmado na statusline: {esforco}."
+        await registrar("ok", confirmacao)
     except Exception:
         log.exception("troca de motor %s falhou na etapa %s", op_id, passo)
         falhas = {
