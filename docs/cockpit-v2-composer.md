@@ -483,7 +483,9 @@ ferramenta, fora do histórico), por uma caixa de arquivos em `~/.claude/lateral
 (`<sid>.<id>.pergunta` → `.resposta`, batimento `<sid>.vivo` a cada 10 s). Sem
 batimento a API responde `mod_ausente`: o agente precisa religar para ganhar o
 mod. Painel só aparece com resposta, sem texto de ajuda (pedido do Rica);
-"Mandar pro principal" usa o envio normal.
+lateral tem cor própria — os `--ck-lateral-*` do `globals.css`, o único matiz
+que não é estado: caixa azul quando ligada, pergunta em bolha. "Mandar pro
+principal" usa o envio de retomada, com trava de toque duplo no painel.
 
 O que restou no arquivo é **JSX e fiação**: 6 estados, 5 efeitos e a árvore
 (02/10).
