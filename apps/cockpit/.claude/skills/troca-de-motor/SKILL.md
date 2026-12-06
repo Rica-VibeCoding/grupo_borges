@@ -29,7 +29,10 @@ description: Troca de motor (família, modelo, esforço) dos agentes pelo cockpi
 
 ## Arsenal × VPS
 
-- Arsenal só troca dentro da Anthropic (422 em outra família) e o painel só manda o catálogo `anthropic`.
+- Arsenal troca entre as três famílias desde 06/12. O motor sai do card no `--exec` do `maquina/agentes.py` (`preparar_largada`): ambiente do processo e flags lidos numa vez só. Card ou chave ilegível mantém o ambiente do agente e registra em `~/.local/state/cockpit-maquina/boot.log`.
+- OpenCode no Arsenal: a chave fica em `~/.config/cockpit-maquina/opencode.env` (modo 600) e é a mesma para todos. Codex: `claude-code-proxy.service` do usuário em `:18765`, com login próprio (`claude-code-proxy codex auth device`; o código vale 5 min). Não copiar o `auth.json` da VPS, porque um token renovado derruba o outro.
+- O `~/.claude/settings.json` do Arsenal fixa `CLAUDE_CODE_AUTO_COMPACT_WINDOW=250000` e vence o ambiente: lá todo motor compacta em 250k.
+- O `agentes.py` em uso é a cópia em `~/.local/share/cockpit-maquina/`: mudou no repo, rodar `install -m644 maquina/agentes.py` para lá.
 - Agentes do Arsenal: o id `note` aparece como **Arsenal** na tela — falar pelo nome (`maquina/README.md`).
 - Levar mudança ao Arsenal: `~/ars-build.sh` (rebase da branch `arsenal` + build do front) e `systemctl --user restart cockpit-api` (a API leva ~20 s para responder).
 
