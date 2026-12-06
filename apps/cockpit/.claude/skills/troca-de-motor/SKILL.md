@@ -42,6 +42,8 @@ description: Troca de motor (família, modelo, esforço) dos agentes pelo cockpi
 - Troca que religou à toa: o runtime não achou a sessão (registro `sessions/<pid>.json`) e o executor tratou como desligado.
 - Gaveta só mostra recibo de sucesso para a aba que viu a troca andar; falha continua aparecendo.
 
+- Buracos conhecidos, aceitos por serem raros (revisão do Codex, 06/12): família gravada pelo menu do terminal (`PATCH /motor-familia`) com statusline muda faz a gaveta tentar troca QUENTE no processo de outra família; chave nova do OpenCode no Arsenal para no "aprovar chave" do CC (a VPS pré-aprova no `subir-frota.sh`, o `agentes.py` não).
+
 ## Operar por script
 
 ```bash
