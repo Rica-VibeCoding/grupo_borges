@@ -1,0 +1,44 @@
+---
+name: troca-de-motor
+description: Troca de motor (família, modelo, esforço) dos agentes pelo cockpit — gaveta "Trocar motor", rota conduzida pelo servidor, confirmação pela statusline do Claude Code, diferenças VPS × Arsenal. Usar quando a troca falhar ("não confirmou em 60 s", modal aberto, esforço que não pega), ao mexer no código da troca, ou para trocar o motor de um agente por script.
+---
+
+# Troca de motor
+
+**Tela:** chip do motor no composer → gaveta `?painel=motor` (`components/gaveta/painel-do-motor.tsx`, `escolha-do-motor.tsx`, `andamento-da-troca.tsx`). Regras sem rede na régua pura `components/shell/regua-da-troca.ts` (+ teste). Leitura compartilhada por aba: `components/shell/troca-de-motor-cliente.ts` (1 s andando, 5 s parada).
+
+**Servidor:** `POST /api/agents/{slug}/troca-de-motor` `{familia, modelo, esforco, force}` → passos `conferida · turno_livre · gravada · desligado · subindo · confirmada`; `GET …/troca-de-motor/atual`. Executor: `_executar_troca_de_motor` em `apps/api/routers/agents.py`; tabela `troca_motor`. Prazo de confirmação 60 s.
+
+## Dois caminhos
+
+- **Quente** (Anthropic → Anthropic com sessão viva): manda `/model` e depois `/effort` na sessão, sem religar. Modelo confirmado pela tela/statusline (ou pelo gancho `PostModelSwitch`); esforço só fecha com o nível lido na statusline.
+- **Boot** (outra família, ou agente desligado): desliga e sobe. VPS: `subir-frota.sh` (`FROTA_TROCA_ID`). Arsenal: `COCKPIT_LANCADOR` → `maquina/agentes.py --troca-motor-id=` (lê o card na API local). Confirmação pela statusline da sessão nova.
+
+## Confirmação — o que vale como prova
+
+- `~/.claude/statusline.sh` grava `/tmp/cc-status-<session_id>.json` (`model.id`, `effort.level`, `updated_at`). É o relato do próprio CC.
+- **O `SessionStart` do CC (2.1.337) não traz `model`** — o gancho `ze-shared/hooks/sessao-iniciada-cockpit.py` nunca confirma boot. Não "consertar" esperando o gancho.
+- Vincular pela sessão do runtime do agente (pid → `sessions/<pid>.json`), nunca por `pane` (`%0` se repete com socket por agente) nem por cwd (há sessões extras na mesma pasta).
+- Modal "Switch model?" ganhou rodapé "Enter to confirm · Esc to cancel": `services/pergunta_motor.py` tira o rodapé antes de detectar.
+
+## Arsenal × VPS
+
+- Arsenal só troca dentro da Anthropic (422 em outra família) e o painel só manda o catálogo `anthropic`.
+- Agentes do Arsenal: o id `note` aparece como **Arsenal** na tela — falar pelo nome (`maquina/README.md`).
+- Levar mudança ao Arsenal: `~/ars-build.sh` (rebase da branch `arsenal` + build do front) e `systemctl --user restart cockpit-api` (a API leva ~20 s para responder).
+
+## Armadilhas
+
+- "Não confirmou em 60 s" com o agente certo no ar = confirmação, não troca: conferir `/tmp/cc-status-<sid>.json` antes de religar.
+- Troca que religou à toa: o runtime não achou a sessão (registro `sessions/<pid>.json`) e o executor tratou como desligado.
+- Gaveta só mostra recibo de sucesso para a aba que viu a troca andar; falha continua aparecendo.
+
+## Operar por script
+
+```bash
+curl -s -X POST 127.0.0.1:8002/api/agents/<slug>/troca-de-motor -H 'content-type: application/json' \
+  -d '{"familia":"anthropic","modelo":"opus","esforco":"medium","force":false}'
+curl -s 127.0.0.1:8002/api/agents/<slug>/troca-de-motor/atual
+```
+
+Testes: `apps/api/.venv/bin/python -m pytest apps/api/tests/test_agent_troca_motor.py apps/api/tests/test_pergunta_motor.py apps/api/tests/test_local_telemetry.py -q`; front `node --test apps/cockpit/components/shell/regua-da-troca.test.ts`. Teste de tela: Canário com `browser-harness`, um caso quente na VPS e um boot no Arsenal.

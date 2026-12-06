@@ -27,7 +27,8 @@ Modelo e esforço: desde 06/12 o `agentes.py` lê o card na API local
 (`127.0.0.1:8002`) ao ligar e relançar, e só usa o `--model`/`--effort` do
 `agentes.json` se o card estiver fora do ar (registro em
 `~/.local/state/cockpit-maquina/boot.log`). Só família Anthropic: a troca de
-motor recusa outra família nesta máquina.
+motor recusa outra família nesta máquina. Contrato e armadilhas da troca: skill `troca-de-motor`
+(`apps/cockpit/.claude/skills/troca-de-motor/`).
 
 Operação, contratos e armadilhas: skill `abertos` (`apps/cockpit/.claude/skills/abertos/`).
 

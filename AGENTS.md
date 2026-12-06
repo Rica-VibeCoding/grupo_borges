@@ -16,6 +16,8 @@ Rotas HTTPS do `tailscale serve`: `:3443` → v1 · `:3445` → API · **`:3446`
 
 ⚠️ `pkill next`, `pkill node` ou `next dev` sem porta derrubam o cockpit do Rica. Use a skill `subir-cockpit` (`apps/cockpit/.claude/skills/`).
 
+Troca de motor dos agentes (gaveta, rota, confirmação pela statusline, VPS × Arsenal): skill `troca-de-motor`, na mesma pasta.
+
 ## Antes de codar
 
 1. `git pull --rebase`
