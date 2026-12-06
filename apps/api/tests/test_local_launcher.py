@@ -10,12 +10,15 @@ import pytest
 from services import tmux_driver as driver
 from services.workspace_paths import validate_workspace
 
+TROCA_ID = "12345678-abcd-4123-8123-123456789abc"
+
 
 def test_default_continua_sem_lancador(monkeypatch):
     monkeypatch.delenv("COCKPIT_LANCADOR", raising=False)
     assert not driver.local_launcher_enabled()
 
 
+@patch.dict(driver.os.environ, {}, clear=True)
 def test_lancador_recebe_argv_sem_shell(monkeypatch, tmp_path):
     launcher = tmp_path / "agente.sh"
     launcher.touch()
@@ -41,13 +44,29 @@ def test_desligar_local_nao_para_unit_da_vps(monkeypatch):
     stop.assert_not_called()
 
 
-def test_boot_local_idempotente_nao_desliga(monkeypatch):
+@pytest.mark.parametrize("troca_id", [None, TROCA_ID])
+def test_boot_local_idempotente_nao_desliga(monkeypatch, troca_id):
     monkeypatch.setenv("COCKPIT_LANCADOR", "/opt/agente.sh")
     with (patch.object(driver, "_local_launch_sync", return_value={"confirmed": True}) as call,
           patch.object(driver, "_shutdown_agent_sync") as stop):
-        assert driver._boot_agent_sync("teste")["confirmed"]
-    call.assert_called_once_with("teste", "ligar", None)
+        assert driver._boot_agent_sync("teste", troca_motor_id=troca_id)["confirmed"]
+    call.assert_called_once_with("teste", "ligar", None, troca_motor_id=troca_id)
     stop.assert_not_called()
+
+
+def test_boot_local_entrega_uuid_no_ambiente_do_lancador(tmp_path):
+    launcher = tmp_path / "agente.sh"
+    launcher.touch()
+    with (patch.dict(driver.os.environ, {"COCKPIT_LANCADOR": str(launcher)}, clear=True),
+          patch.object(driver, "_estado_da_largada_sync", return_value="pronta"),
+          patch.object(driver.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as run):
+        assert driver._boot_agent_sync("teste", troca_motor_id=TROCA_ID)["confirmed"]
+        assert run.call_args.args[0] == [str(launcher), "ligar", "teste"]
+        assert run.call_args.kwargs["env"]["COCKPIT_LANCADOR_TROCA_ID"] == TROCA_ID
+        run.reset_mock()
+        with pytest.raises(ValueError, match="id da troca de motor inválido"):
+            driver._boot_agent_sync("teste", troca_motor_id="-" * 36)
+        run.assert_not_called()
 
 
 def test_cerca_de_workspace_default_config_e_symlink(monkeypatch, tmp_path):

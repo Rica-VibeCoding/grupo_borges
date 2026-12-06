@@ -1,4 +1,5 @@
-"""Trava da sessão aberta por fora do cockpit (agentes.py)."""
+"""Largada e trava da sessão aberta por fora do cockpit (agentes.py)."""
+import http.client
 import importlib.util
 import json
 import os
@@ -6,6 +7,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import uuid
+from unittest.mock import Mock, call, patch
 
 import pytest
 
@@ -105,6 +107,104 @@ def test_ligar_com_sessao_do_cockpit_segue_ja_no_ar(g, monkeypatch):
     processo(g, 15, f"cockpit-tmux-canario-{HEX}.scope", MANUAL)
     monkeypatch.setattr(g, "tmux", Tmux(15))
     assert g.ligar(g.AGENTES["canario"]) == "já no ar"
+
+
+@pytest.fixture
+def largada(g, monkeypatch):
+    rodar = Mock(return_value=subprocess.CompletedProcess([], 0))
+    api = Mock()
+    monkeypatch.setattr(http.client, "HTTPConnection", api)
+    monkeypatch.setattr(g, "ligado", Mock(side_effect=[False, False, True]))
+    monkeypatch.setattr(g.shutil, "which", lambda nome: "/usr/bin/" + nome)
+    monkeypatch.setattr(g, "rodar", rodar)
+    monkeypatch.setattr(g, "tmux", Tmux(None))
+    monkeypatch.setattr(g, "iniciar_vigia", Mock())
+    return rodar, api
+
+
+def resposta_card(status, payload):
+    return Mock(status=status, read=Mock(return_value=json.dumps(payload).encode()))
+
+
+@pytest.mark.parametrize("acao", ["ligar", "relancar"])
+def test_largada_aplica_card_pela_sessao_mesmo_com_slug_diferente(g, monkeypatch, largada, acao):
+    rodar, api = largada
+    monkeypatch.setattr(g, "desligar", Mock())
+    card = dict(slug="canarinho", tmux_session="canario", motor_familia="anthropic",
+                state_model="sonnet", motor_esforco="xhigh")
+    conexao = api.return_value
+    conexao.getresponse.side_effect = [resposta_card(404, {}), resposta_card(200, [card])]
+    a = g.AGENTES["canario"]
+    a["flags"] = ["--model=claude-opus-5-5", "--effort", "medium", "--settings", "/local/settings.json"]
+
+    getattr(g, acao)(a)
+
+    argv = rodar.call_args.args[0]
+    assert "--model=claude-opus-5-5" not in argv and "medium" not in argv
+    assert argv[argv.index("--model") + 1] == "sonnet"
+    assert argv[argv.index("--effort") + 1] == "xhigh"
+    assert argv[argv.index("--settings") + 1] == "/local/settings.json"
+    assert a["flags"][0] == "--model=claude-opus-5-5"
+    assert conexao.request.call_args_list == [
+        call("GET", "/api/agents/canario"), call("GET", "/api/agents"),
+    ]
+
+
+@pytest.mark.parametrize(("familia", "modelo", "esforco", "esperado"), [
+    (None, "sonnet $(invalido)", "high", ("claude-opus-5-5", "high")),
+    (None, "opus[1m]", ["max"], ("opus[1m]", "medium")),
+    ("opencode", "sonnet", "high", ("claude-opus-5-5", "medium")),
+])
+def test_largada_valida_familia_modelo_e_esforco(g, largada, familia, modelo, esforco, esperado):
+    rodar, api = largada
+    api.return_value.getresponse.return_value = resposta_card(200, dict(
+        tmux_session="canario", model_family=familia, state_model=modelo, motor_esforco=esforco,
+    ))
+    a = g.AGENTES["canario"]
+    a["flags"] = ["--model", "claude-opus-5-5", "--effort", "medium"]
+    g.ligar(a)
+    argv = rodar.call_args.args[0]
+    assert (argv[argv.index("--model") + 1], argv[argv.index("--effort") + 1]) == esperado
+    assert modelo not in argv or modelo == esperado[0]
+
+
+def test_largada_sem_api_preserva_flags_e_registra_fallback(g, largada):
+    rodar, api = largada
+    api.return_value.request.side_effect = TimeoutError
+    a = g.AGENTES["canario"]
+    a["flags"] = ["--model=claude-opus-5-5", "--effort", "medium"]
+    assert g.ligar(a).startswith("Ligado")
+    argv = rodar.call_args.args[0]
+    assert "--model=claude-opus-5-5" in argv and argv[argv.index("--effort") + 1] == "medium"
+    assert "canario" in (g.ESTADO / "boot.log").read_text()
+    assert "card indisponível" in (g.ESTADO / "boot.log").read_text()
+
+
+@pytest.mark.parametrize("troca_id", [str(uuid.UUID(int=123)), None, "-" * 36])
+@patch.dict(os.environ, {"FROTA_TROCA_ID": "herdado-de-outro-boot"}, clear=True)
+def test_largada_limita_uuid_ao_ambiente_do_claude(g, monkeypatch, largada, troca_id):
+    rodar, api = largada
+    api.return_value.getresponse.return_value = resposta_card(200, {"tmux_session": "canario"})
+    if troca_id is not None:
+        os.environ["COCKPIT_LANCADOR_TROCA_ID"] = troca_id
+    monkeypatch.setattr(g.sys, "argv", ["agentes.py", "ligar", "canario"])
+    if troca_id == "-" * 36:
+        with pytest.raises(ValueError, match="id da troca de motor inválido"):
+            g.main()
+        rodar.assert_not_called()
+        return
+
+    g.main()
+    argv = rodar.call_args.args[0]
+    monkeypatch.setattr(g.sys, "argv", argv[argv.index("--exec") - 1:])
+    executar = Mock()
+    monkeypatch.setattr(g.os, "execve", executar)
+    g.main()
+    _, claude_argv, env = executar.call_args.args
+    assert env.get("FROTA_TROCA_ID") == troca_id
+    assert "COCKPIT_LANCADOR_TROCA_ID" not in env
+    assert claude_argv == ["/bin/true", "--dangerously-skip-permissions", "--channels",
+                           "plugin:telegram@claude-plugins-official"]
 
 
 @pytest.mark.parametrize("acao", ["desligar", "relancar"])

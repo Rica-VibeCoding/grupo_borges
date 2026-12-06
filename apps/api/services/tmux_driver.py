@@ -2032,7 +2032,7 @@ def local_launcher_enabled() -> bool:
 
 
 def _call_local_launcher(session_name: str, action: str, resume: str | None = None,
-                         *, new: bool = False) -> None:
+                         *, new: bool = False, troca_motor_id: str | None = None) -> None:
     if not _SESSION_NAME_PATTERN.fullmatch(session_name):
         raise ValueError("nome de sessão inválido")
     launcher = Path(os.environ["COCKPIT_LANCADOR"])
@@ -2045,8 +2045,14 @@ def _call_local_launcher(session_name: str, action: str, resume: str | None = No
         args += ["--resume", resume]
     elif new:
         args += ["--new"]
+    env = os.environ.copy()
+    env.pop("COCKPIT_LANCADOR_TROCA_ID", None)
+    if troca_motor_id is not None:
+        if not _SESSION_ID_PATTERN.fullmatch(troca_motor_id):
+            raise ValueError("id da troca de motor inválido")
+        env["COCKPIT_LANCADOR_TROCA_ID"] = troca_motor_id
     try:
-        result = subprocess.run(args, capture_output=True, text=True, timeout=60)
+        result = subprocess.run(args, capture_output=True, text=True, timeout=60, env=env)
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise ValueError("o lançador local não concluiu a operação") from exc
     if result.returncode:
@@ -2055,10 +2061,10 @@ def _call_local_launcher(session_name: str, action: str, resume: str | None = No
 
 
 def _local_launch_sync(session_name: str, action: str, resume: str | None = None,
-                       *, new: bool = False) -> dict[str, bool]:
+                       *, new: bool = False, troca_motor_id: str | None = None) -> dict[str, bool]:
     lock = _acquire_dispatch_lock(session_name)
     try:
-        _call_local_launcher(session_name, action, resume, new=new)
+        _call_local_launcher(session_name, action, resume, new=new, troca_motor_id=troca_motor_id)
         deadline = time.monotonic() + _LIGAR_TIMEOUT_S
         while time.monotonic() < deadline:
             if _estado_da_largada_sync(session_name) == "pronta":
@@ -2143,7 +2149,7 @@ def _boot_agent_sync(
     if not _SESSION_NAME_PATTERN.fullmatch(session_name):
         raise ValueError(f"nome de sessão inválido: {session_name}")
     if local_launcher_enabled():
-        return _local_launch_sync(session_name, "ligar", resume_session_id)
+        return _local_launch_sync(session_name, "ligar", resume_session_id, troca_motor_id=troca_motor_id)
     flags = _flags_de_largada(resume_session_id, model)
     if not _SUBIR_FROTA.is_file():
         raise ValueError(f"script de boot ausente: {_SUBIR_FROTA}")
@@ -2154,7 +2160,7 @@ def _boot_agent_sync(
     # pane em bash cru, Destravar e Resume devolvem `attempted:false`.
     if troca_motor_id is None:
         _shutdown_agent_sync(session_name)
-    elif not re.fullmatch(r"[0-9a-f-]{36}", troca_motor_id):
+    elif not _SESSION_ID_PATTERN.fullmatch(troca_motor_id):
         raise ValueError("id da troca de motor inválido")
     _aguarda_unit_de_boot_sumir(session_name)
     env_troca = [f"--setenv=FROTA_TROCA_ID={troca_motor_id}"] if troca_motor_id else []

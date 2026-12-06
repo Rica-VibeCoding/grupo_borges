@@ -5008,6 +5008,10 @@ def _fallback_da_largada(op_id: str) -> str | None:
 async def post_troca_de_motor(
     slug: str, payload: TrocaDeMotorRequest, request: Request,
 ) -> dict[str, Any]:
+    if tmux_driver.local_launcher_enabled() and payload.familia != "anthropic":
+        raise HTTPException(
+            status_code=422, detail="O lançador local só permite trocar para a família Anthropic.",
+        )
     try:
         escolha = await asyncio.to_thread(
             motor_catalog.escolher, payload.familia, payload.modelo, payload.esforco,

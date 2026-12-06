@@ -93,6 +93,22 @@ async def test_escolha_invalida_nao_toca_no_agente(cockpit, mudanca, motivo):
     boot.assert_not_called()
 
 
+@pytest.mark.parametrize("familia", ["codex-proxy", "opencode"])
+async def test_lancador_local_recusa_troca_para_familia_nao_anthropic(cockpit, monkeypatch, familia):
+    client, db, _, desligar, boot = cockpit
+    monkeypatch.setenv("COCKPIT_LANCADOR", "/opt/agente.sh")
+    escolha = ESCOLHA if familia == "codex-proxy" else {
+        "familia": familia, "modelo": "deepseek-v4.1-flash[1m]", "esforco": "high",
+    }
+    resposta = await client.post(TROCA, json=escolha)
+    assert resposta.status_code == 422
+    assert "lançador local só permite trocar para a família Anthropic" in resposta.json()["detail"]
+    assert await db.troca_motor_atual("pavan") is None
+    assert (await db.get_agent("pavan"))["state_model"] == "claude-opus-5-5"
+    desligar.assert_not_called()
+    boot.assert_not_called()
+
+
 async def test_ocupado_exige_force_e_so_reserva_uma_operacao(cockpit):
     client, db, _, _, boot = cockpit
     await db.update_agent_lifecycle("pavan", status="trabalhando", detail=None, event="teste")
@@ -110,24 +126,33 @@ async def test_ocupado_exige_force_e_so_reserva_uma_operacao(cockpit):
     assert conflito.json() == {"detail": "troca_de_motor_em_curso"}
 
 
-@pytest.mark.parametrize(("reportado", "estado"), [
-    ("gpt-6-astra", "ok"),
-    ("gpt-6-astra[1m]", "ok"),
-    ("gpt-6.2-sol[1m]", "falhou"),
+@pytest.mark.parametrize(("familia", "reportado", "estado"), [
+    ("codex-proxy", "gpt-6-astra", "ok"),
+    ("codex-proxy", "gpt-6-astra[1m]", "ok"),
+    ("codex-proxy", "gpt-6.2-sol[1m]", "falhou"),
+    ("anthropic", "claude-sonnet-5-5", "ok"),
 ])
 async def test_passos_gravam_antes_do_boot_e_confirmam_so_o_modelo_reportado(
-    cockpit, reportado, estado,
+    cockpit, monkeypatch, familia, reportado, estado,
 ):
-    client, db, agent, desligar, boot = cockpit
+    client, _, agent, desligar, boot = cockpit
     assert (await client.get(f"{TROCA}/atual")).json() is None
+    if familia == "anthropic":
+        monkeypatch.setenv("COCKPIT_LANCADOR", "/opt/agente.sh")
+        monkeypatch.setattr(claude_runtime, "runtime_for_agent", AsyncMock(return_value=None))
+        escolha = {"familia": familia, "modelo": "sonnet", "esforco": "xhigh"}
+        modelo_gravado, campo_esforco, modelo_boot = "sonnet", "motor_esforco", "sonnet"
+    else:
+        escolha = ESCOLHA
+        modelo_gravado, campo_esforco, modelo_boot = MODELO, "codex_reasoning_effort", None
 
     async def ligar(session, *, model, troca_motor_id):
         desligar.assert_awaited_once_with("pane-pavan")
-        assert session == "pane-pavan" and model is None
-        card = await db.get_agent("pavan")
-        assert card["state_model"] == MODELO
-        assert card["motor_familia"] == "codex-proxy"
-        assert card["codex_reasoning_effort"] == "max"
+        assert session == "pane-pavan" and model == modelo_boot
+        card = (await client.get("/api/agents/pavan")).json()
+        assert card["state_model"] == modelo_gravado
+        assert card["motor_familia"] == familia
+        assert card[campo_esforco] == escolha["esforco"]
         if estado == "falhou":
             agents._TROCA_BOOT_LOG.write_text(
                 "[06:56:28] [motor] FALLBACK troca=outra sessão=pane-pavan — antigo\n"
@@ -148,12 +173,12 @@ async def test_passos_gravam_antes_do_boot_e_confirmam_so_o_modelo_reportado(
         return {"attempted": True, "confirmed": False}
 
     boot.side_effect = ligar
-    criada = await client.post(TROCA, json=ESCOLHA)
+    criada = await client.post(TROCA, json=escolha)
     assert criada.status_code == 202
     assert criada.json()["passos"][1]["estado"] == "pendente"
     atual = await esperar(client, lambda op: op["estado"] != "andando")
     assert atual["id"] == criada.json()["id"]
-    assert atual["escolha"] == ESCOLHA | {"modelo": MODELO, "force": False}
+    assert atual["escolha"] == escolha | {"modelo": modelo_gravado, "force": False}
     assert atual["modelo_confirmado"] == reportado
     assert atual["estado"] == estado
     assert tuple(p["nome"] for p in atual["passos"]) == PASSOS

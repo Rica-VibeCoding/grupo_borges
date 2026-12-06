@@ -2,6 +2,7 @@
 """Config, estado e comandos do tmux. Só stdlib; cada agente tem seu próprio socket."""
 import contextlib
 import fcntl
+import http.client
 import ipaddress
 import json
 import os
@@ -21,6 +22,11 @@ PROJETOS = Path.home() / ".claude/projects"
 IDENT = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}\Z")
 SESSION_ID = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}\Z")
 ENV_NOME = re.compile(r"[a-zA-Z_][a-zA-Z0-9_]*\Z")
+UUID_TROCA = re.compile(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
+MODELO_ANTHROPIC = re.compile(
+    r"(?:claude-(?:[0-9]+-)*)?(?:fable|opus|sonnet|haiku)(?:-[0-9]+)*(?:-latest)?(?:\[1m\])?"
+)
+ESFORCOS_ANTHROPIC = {"low", "medium", "high", "xhigh", "max"}
 PROC = Path("/proc")
 
 
@@ -559,7 +565,75 @@ def vigiar_telegram(a, pane, pane_pid):
                     time.sleep(0.5)
 
 
-def ligar(a, resume=None, nova=False, _locked=False):
+def ler_card(a):
+    with contextlib.closing(http.client.HTTPConnection("127.0.0.1", 8002, timeout=1)) as api:
+        api.request("GET", "/api/agents/" + a["id"])
+        resposta = api.getresponse()
+        if resposta.status not in {200, 404}:
+            raise ValueError(f"HTTP {resposta.status}")
+        corpo = resposta.read()
+        if resposta.status == 200:
+            card = json.loads(corpo)
+            if isinstance(card, dict) and card.get("tmux_session") == a["sessao"]:
+                return card
+
+        # O ID local pode ser canario enquanto o slug do card é canarinho.
+        api.request("GET", "/api/agents")
+        resposta = api.getresponse()
+        if resposta.status != 200:
+            raise ValueError(f"HTTP {resposta.status}")
+        cards = json.loads(resposta.read())
+        if isinstance(cards, list):
+            candidatos = [card for card in cards if isinstance(card, dict)
+                          and card.get("tmux_session") == a["sessao"]]
+            if len(candidatos) == 1:
+                return candidatos[0]
+    raise ValueError("card ausente ou ambíguo para a sessão")
+
+
+def flags_de_largada(a):
+    flags = a["flags"]
+    try:
+        card = ler_card(a)
+    except (OSError, http.client.HTTPException, ValueError) as exc:
+        with contextlib.suppress(OSError):
+            with (ESTADO / "boot.log").open("a") as log:
+                log.write(f"{time.strftime('%Y-%m-%dT%H:%M:%S%z')} {a['id']} "
+                          f"card indisponível ({type(exc).__name__}); usando flags locais\n")
+        return flags
+    if (card.get("motor_familia") or card.get("model_family") or "anthropic") != "anthropic":
+        return flags
+
+    modelo, esforco = card.get("state_model"), card.get("motor_esforco")
+    valores = {}
+    if isinstance(modelo, str) and len(modelo) <= 100 and MODELO_ANTHROPIC.fullmatch(modelo):
+        valores["--model"] = modelo
+    if isinstance(esforco, str) and esforco in ESFORCOS_ANTHROPIC:
+        valores["--effort"] = esforco
+    if not valores:
+        return flags
+
+    novas = []
+    i = 0
+    while i < len(flags) and flags[i] != "--":
+        nome, igual, _ = flags[i].partition("=")
+        if nome not in valores:
+            novas.append(flags[i])
+        elif not igual and i + 1 < len(flags) and not flags[i + 1].startswith("-"):
+            i += 1
+        i += 1
+    for nome, valor in valores.items():
+        novas.extend((nome, valor))
+    return novas + flags[i:]
+
+
+def validar_id_troca(valor):
+    if valor is not None and (not isinstance(valor, str) or not UUID_TROCA.fullmatch(valor)):
+        raise ValueError("id da troca de motor inválido")
+
+
+def ligar(a, resume=None, nova=False, _locked=False, *, troca_motor_id=None):
+    validar_id_troca(troca_motor_id)
     if resume is not None:
         pasta = PROJETOS / re.sub(r"[^a-zA-Z0-9]", "-", str(Path(a["cwd"]).resolve()))
         if not id_valido(resume) or not (pasta / (resume + ".jsonl")).is_file():
@@ -582,8 +656,10 @@ def ligar(a, resume=None, nova=False, _locked=False):
         # systemd, shell ou ambiente de um servidor tmux já existente.
         cmd = ["tmux", "-L", a["socket"], "new-session", "-d", "-s", a["sessao"],
                "-x", "200", "-y", "50", "-c", a["cwd"],
-               "/usr/bin/python3", str(PASTA / "agentes.py"), "--exec", a["id"],
-               "--dangerously-skip-permissions", *a["flags"]]
+               "/usr/bin/python3", str(PASTA / "agentes.py"), "--exec", a["id"]]
+        if troca_motor_id is not None:
+            cmd.append("--troca-motor-id=" + troca_motor_id)
+        cmd += ["--dangerously-skip-permissions", *flags_de_largada(a)]
         try:
             sid = (ESTADO / (a["id"] + ".session")).read_text().strip()
         except FileNotFoundError:
@@ -679,15 +755,16 @@ def boot():
     return int(falhou)
 
 
-def relancar(a, resume=None, nova=False):
+def relancar(a, resume=None, nova=False, *, troca_motor_id=None):
     # Valida antes de parar e mantém a mesma trava durante toda a troca.
+    validar_id_troca(troca_motor_id)
     if resume is not None:
         pasta = PROJETOS / re.sub(r"[^a-zA-Z0-9]", "-", str(Path(a["cwd"]).resolve()))
         if not id_valido(resume) or not (pasta / (resume + ".jsonl")).is_file():
             raise ValueError("A conversa não pertence ao workspace deste agente.")
     with trava(a):
         desligar(a, _locked=True)
-        return ligar(a, resume=resume, nova=nova, _locked=True)
+        return ligar(a, resume=resume, nova=nova, _locked=True, troca_motor_id=troca_motor_id)
 
 
 def main():
@@ -699,7 +776,16 @@ def main():
         return 2
     if len(sys.argv) >= 4 and sys.argv[1] == "--exec" and sys.argv[2] in AGENTES:
         a = AGENTES[sys.argv[2]]
-        os.execve(CONFIG["claude"], [CONFIG["claude"], *sys.argv[3:]], ambiente(a))
+        args = sys.argv[3:]
+        env = ambiente(a)
+        env.pop("FROTA_TROCA_ID", None)
+        env.pop("COCKPIT_LANCADOR_TROCA_ID", None)
+        if args[0].startswith("--troca-motor-id="):
+            troca_motor_id = args.pop(0).partition("=")[2]
+            validar_id_troca(troca_motor_id)
+            env["FROTA_TROCA_ID"] = troca_motor_id
+        os.execve(CONFIG["claude"], [CONFIG["claude"], *args], env)
+        return 0
     if sys.argv[1:] == ["--boot"]:
         return boot()
     args = sys.argv[1:]
@@ -719,7 +805,9 @@ def main():
         if acao == "desligar":
             print(desligar(a))
         else:
-            print((ligar if acao == "ligar" else relancar)(a, resume=resume, nova=opcao == ["--new"]))
+            troca_motor_id = os.environ.pop("COCKPIT_LANCADOR_TROCA_ID", None)
+            executar = ligar if acao == "ligar" else relancar
+            print(executar(a, resume=resume, nova=opcao == ["--new"], troca_motor_id=troca_motor_id))
     return 0
 
 
