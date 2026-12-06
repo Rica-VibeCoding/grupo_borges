@@ -37,3 +37,13 @@ def test_codex_poe_a_semana_antes_das_5h():
     }}
     janelas, _ = janelas_do_codex(resultado)
     assert [j["rotulo"] for j in janelas] == ["7d", "5h"]
+
+
+def test_leitura_vazia_nao_fica_no_cache(monkeypatch):
+    from routers import cotas
+    monkeypatch.setattr(cotas, "_cache", None)
+    monkeypatch.setattr(cotas, "get_settings", lambda: type("S", (), {"cotas_origem": "http://vps"})())
+    respostas = iter([[], [{"id": "codex"}]])
+    monkeypatch.setattr(cotas, "_ler_da_origem", lambda origem: next(respostas))
+    assert cotas._ler_provedores() == []
+    assert cotas._ler_provedores() == [{"id": "codex"}]

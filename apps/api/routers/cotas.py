@@ -192,7 +192,7 @@ def _ler_codex() -> dict | None:
 
 def _ler_da_origem(origem: str) -> list[dict]:
     try:
-        resposta = httpx.get(f"{origem.rstrip('/')}/api/cotas", timeout=40)
+        resposta = httpx.get(f"{origem.rstrip('/')}/api/cotas", timeout=60)
         provedores = resposta.json().get("provedores") if resposta.status_code == 200 else None
     except (httpx.HTTPError, ValueError):
         return []
@@ -206,7 +206,11 @@ def _ler_provedores() -> list[dict]:
             return _cache[1]
         origem = get_settings().cotas_origem
         lidos = _ler_da_origem(origem) if origem else [p for p in (_ler_deepseek(), _ler_codex()) if p]
-        _cache = (time.monotonic(), lidos)
+        # Leitura vazia não entra no cache: a próxima tenta de novo, em vez de
+        # esconder as abas por um minuto inteiro (no Arsenal, um repasse que
+        # estourou o prazo enquanto a VPS ainda lia).
+        if lidos:
+            _cache = (time.monotonic(), lidos)
         return lidos
 
 
