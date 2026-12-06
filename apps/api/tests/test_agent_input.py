@@ -345,12 +345,12 @@ def test_input_returns_tmux_delivered_true(tmp_path: Path) -> None:
             assert isinstance(body["sent_at"], int)
 
 
-def test_input_compact_enfileirado_repassa_limpar_campo_e_manda_escape(tmp_path: Path) -> None:
+def test_input_de_compact_com_turno_em_voo_so_entra_na_fila(tmp_path: Path) -> None:
+    # Como no terminal: o `/compact` espera o turno acabar; nenhuma tecla o apressa.
     app = _build_app(tmp_path)
     fila = ["❯ Press up to edit queued messages", "  esc to interrupt"]
     pane = Mock()
-    pane.capture_pane.side_effect = [fila, fila, fila, ["✻ Compacting conversation…", fila[1]]]
-    pane.cmd.return_value = SimpleNamespace(returncode=0)
+    pane.capture_pane.return_value = fila
     server = Mock()
     server.has_session.return_value = True
     server.sessions.get.return_value.active_pane = pane
@@ -363,51 +363,11 @@ def test_input_compact_enfileirado_repassa_limpar_campo_e_manda_escape(tmp_path:
             "/api/agents/daniel/input",
             json={"text": "/compact", "idempotency_key": "compact", "limpar_campo": True},
         )
-        # O acompanhamento roda em segundo plano, depois da resposta.
-        limite = time.monotonic() + 5
-        while not pane.cmd.called and time.monotonic() < limite:
-            time.sleep(0.05)
+        time.sleep(0.5)
 
     assert response.status_code == 200, response.text
-    assert "compact" not in response.json()
     send_message.assert_awaited_once_with("daniel", "/compact", limpar_campo=True)
-    pane.cmd.assert_called_once_with("send-keys", "Escape")
-
-
-@pytest.mark.parametrize(
-    "text,origin,cli,entrega,status,compact",
-    [
-        ("/compact com foco", "text", "claude_code", tmux_driver.DELIVERED, 200, "imediato"),
-        ("oi", "text", "claude_code", tmux_driver.DELIVERED, 200, None),
-        ("/compactar", "text", "claude_code", tmux_driver.DELIVERED, 200, None),
-        (" /compact", "text", "claude_code", tmux_driver.DELIVERED, 200, None),
-        ("/compact", "stt", "claude_code", tmux_driver.DELIVERED, 200, None),
-        ("/compact", "voz", "claude_code", tmux_driver.DELIVERED, 200, None),
-        ("/compact", "text", "codex", tmux_driver.DELIVERED, 200, None),
-        ("/compact", "text", "claude_code", _INCERTO, 409, None),
-    ],
-)
-def test_input_so_acompanha_compact_textual_entregue_ao_claude(
-    tmp_path: Path, text: str, origin: str, cli: str,
-    entrega: tmux_driver.DeliveryResult, status: int, compact: str | None,
-) -> None:
-    app = _build_app(tmp_path, extra_agents=[{**DANIEL, "slug": "sonda", "cli_default": cli}])
-    with (
-        patch.object(tmux_driver, "send_message", return_value=entrega),
-        patch.object(tmux_driver, "compact_after_delivery", return_value="imediato") as acompanhar,
-        TestClient(app) as client,
-    ):
-        response = client.post(
-            "/api/agents/sonda/input",
-            json={"text": text, "idempotency_key": "compact", "origin": origin},
-        )
-
-    assert response.status_code == status, response.text
-    assert "compact" not in response.json()
-    if compact is None:
-        acompanhar.assert_not_called()
-    else:
-        acompanhar.assert_called_once_with("daniel")
+    pane.cmd.assert_not_called()
 
 
 @pytest.mark.parametrize("resultado", [tmux_driver.DELIVERED, _INCERTO,

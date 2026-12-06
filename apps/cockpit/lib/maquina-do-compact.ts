@@ -51,8 +51,10 @@ export type ControleCompact = {
    *  que a aba reparou (importa quando ela estava em segundo plano). */
   concluir(uuid: string, fimMs?: number): void;
   /** Leitura do pane (`null` = sem leitura). Compactava e parou sem resumo →
-   *  `sem-retorno` após a graça; `false` sem ter visto `true` não conta (fila). */
-  reconciliar(emAndamento: boolean | null): void;
+   *  `sem-retorno` após a graça. Antes de compactar, o `/compact` espera na
+   *  fila do CC o turno acabar: `naFila` empurra o prazo enquanto ela aparece,
+   *  e fila sumida sem compact vira `sem-retorno` após a graça. */
+  reconciliar(emAndamento: boolean | null, naFila?: boolean | null): void;
   /** Volta ao ocioso sem registrar duração — envio que falhou, destrava
    *  confirmado, dismiss do "sem retorno". */
   cancelar(): void;
@@ -80,6 +82,7 @@ export function createControleCompact(
   let timerEscape: ReturnType<typeof setTimeout> | undefined;
   let timerHold: ReturnType<typeof setTimeout> | undefined;
   let visto = false, emGraca = false; // `visto`: o pane já acusou ESTE compact
+  let filaEmGraca = false; // a fila sumiu sem o compact começar; o escape é a graça
   let duracoes = duracoesDe(lerRegistro(storage, agentSlug));
   /** Última hora do servidor que o feed reportou. Só sobe. */
   let relogioDoServidorMs: number | null = null;
@@ -134,6 +137,7 @@ export function createControleCompact(
     if (descartado) return;
     limparTimers();
     visto = false;
+    filaEmGraca = false;
     const desdeMs = agora();
     const marcoServidorMs = relogioDoServidorMs;
     persistir({ inicio: desdeMs, marco: marcoServidorMs });
@@ -180,21 +184,31 @@ export function createControleCompact(
     }, HOLD_CONCLUSAO_MS);
   }
 
-  function reconciliar(emAndamento: boolean | null): void {
+  function reconciliar(emAndamento: boolean | null, naFila: boolean | null = null): void {
     if (descartado || estado.fase !== 'compactando' || emAndamento === null) return;
     if (emAndamento) {
+      filaEmGraca = false;
       if (!estado.noPane) {
         // O marco anda junto: a duração medida (que vira ETA) não pode contar a fila.
         const desdeMs = agora();
         const marcoServidorMs = relogioDoServidorMs ?? estado.marcoServidorMs;
         persistir({ inicio: desdeMs, marco: marcoServidorMs });
         transicionar({ ...estado, desdeMs, marcoServidorMs, noPane: true });
+        // O prazo também larga no início real: a fila pode ter durado a tarefa inteira.
+        armarEscape(ESCAPE_COMPACT_MS);
       }
       visto = true;
       if (emGraca) armarEscape(ESCAPE_COMPACT_MS - (agora() - (estado.desdeMs ?? agora())));
     } else if (visto && !emGraca) {
       armarEscape(GRACA_FIM_DO_PANE_MS);
       emGraca = true;
+    } else if (!visto && naFila) {
+      // Turno em voo com o `/compact` na fila do CC: espera o quanto o turno durar.
+      filaEmGraca = false;
+      armarEscape(ESCAPE_COMPACT_MS);
+    } else if (!visto && naFila === false && !filaEmGraca) {
+      armarEscape(GRACA_FIM_DO_PANE_MS);
+      filaEmGraca = true;
     }
   }
 

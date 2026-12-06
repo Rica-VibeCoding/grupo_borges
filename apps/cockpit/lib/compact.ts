@@ -63,7 +63,7 @@ export function usaCompact(agentSlug: string): {
   iniciar: () => void;
   registrarRelogioDoServidor: (tsMs: number) => void;
   concluir: (uuid: string, fimMs?: number) => void;
-  reconciliar: (emAndamento: boolean | null) => void;
+  reconciliar: (emAndamento: boolean | null, naFila?: boolean | null) => void;
   cancelar: () => void;
 } {
   // A aquisição no render é deliberada e segura: `adquirir` é idempotente

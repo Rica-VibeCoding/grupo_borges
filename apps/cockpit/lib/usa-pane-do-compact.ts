@@ -18,17 +18,17 @@ export const PERGUNTA_COMPACT_MS = 4_000;
 export function usaPaneDoCompact(
   agentSlug: string,
   fase: EstadoCompact['fase'],
-  reconciliar: (emAndamento: boolean | null) => void,
+  reconciliar: (emAndamento: boolean | null, naFila?: boolean | null) => void,
 ): void {
   useEffect(() => {
     if (fase !== 'compactando') return;
     const controlador = new AbortController();
     const perguntar = () =>
       fetchAgentCompact(agentSlug, controlador.signal)
-        .then((r) => reconciliar(r.em_andamento))
+        .then((r) => reconciliar(r.em_andamento, r.na_fila))
         .catch(() => undefined);
-    // Pergunta já na largada: a fila do CC dura segundos, e esperar o primeiro
-    // tique deixava a barra parada em "Na fila" com o compact já rodando.
+    // Pergunta já na largada: ocioso, o compact começa em segundos, e esperar o
+    // primeiro tique deixava a barra parada em "Na fila" com ele já rodando.
     perguntar();
     const timer = setInterval(perguntar, PERGUNTA_COMPACT_MS);
     return () => {

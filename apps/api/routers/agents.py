@@ -490,7 +490,10 @@ async def get_agent_compact(slug: str, request: Request) -> dict[str, Any]:
     excerpt = await tmux_driver.capture_pane_excerpt(
         agent["tmux_session"], line_limit=30, max_chars=3000
     )
-    return {"em_andamento": tmux_driver.parse_compactando_from_pane(excerpt)}
+    return {
+        "em_andamento": tmux_driver.parse_compactando_from_pane(excerpt),
+        "na_fila": tmux_driver.parse_fila_from_pane(excerpt),
+    }
 
 
 # ----- Fase 3: skills / docs / tables (alimenta o AgentModal) ---------------
@@ -3425,10 +3428,6 @@ async def send_agent_input(
         asyncio.create_task(
             _rename_apos_clear(db, agent, nome_apos_clear, session_antes, banco_antes)
         )
-
-    if texto_claude and re.match(r"^/compact(\s|$)", payload.text):
-        # Em segundo plano: o POST não espera a prova (até ~8 s) e ninguém lê o desfecho.
-        asyncio.create_task(tmux_driver.compact_after_delivery(agent["tmux_session"]))
 
     return InputResponse(
         tmux_delivered=True,

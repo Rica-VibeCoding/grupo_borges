@@ -405,6 +405,33 @@ test('reconciliar — pane que nunca compactou não derruba a espera (o /compact
   c.dispose();
 });
 
+test('reconciliar — /compact na fila do turno em voo espera além dos 6 min e o prazo larga no início real', () => {
+  const { c, agendador, relogio } = controleComSinal();
+  relogio.avancar(ESCAPE_COMPACT_MS - 1_000);
+  c.reconciliar(false, true);
+  assert.equal(agendador.timers.at(-1)?.atrasoMs, ESCAPE_COMPACT_MS, 'a fila visível empurra o prazo');
+  relogio.avancar(ESCAPE_COMPACT_MS - 1_000);
+  c.reconciliar(false, true);
+  assert.equal(c.getEstado().fase, 'compactando');
+  assert.equal(c.getEstado().noPane, false, 'ainda na fila');
+  c.reconciliar(true, false);
+  assert.equal(c.getEstado().noPane, true);
+  assert.equal(agendador.timers.at(-1)?.atrasoMs, ESCAPE_COMPACT_MS, 'o prazo do compact larga quando ele começa');
+  c.dispose();
+});
+
+test('reconciliar — a fila sumiu sem o compact começar: após a graça, sem retorno', () => {
+  const { c, agendador } = controleComSinal();
+  c.reconciliar(false, true);
+  c.reconciliar(false, false);
+  c.reconciliar(false, false);
+  const graca = agendador.timers.filter((t) => !t.cancelado && t.atrasoMs === GRACA_FIM_DO_PANE_MS);
+  assert.equal(graca.length, 1, 'a graça arma uma vez só');
+  agendador.dispararUltimo();
+  assert.equal(c.getEstado().fase, 'sem-retorno');
+  c.dispose();
+});
+
 test('reconciliar — compactava e o pane parou sem resumo: após a graça a barra sai', () => {
   const { c, agendador } = controleComSinal();
   c.reconciliar(true);
