@@ -70,6 +70,7 @@ async def lifespan(app: FastAPI):
     db = GrupoBorgesDB(settings.db_path, jsonl_backfill_current=settings.jsonl_backfill_current)
     await db.startup()
     await db.sync_agents_from_yaml(config["agents"])
+    await db.encerrar_trocas_motor_interrompidas()
     app.state.db = db
 
     app.state.tmux = TmuxDriver()
@@ -141,6 +142,7 @@ async def lifespan(app: FastAPI):
 
     yield
 
+    await agents_router.concluir_trocas_de_motor(app)
     await tela_agente_router.tela.servico.shutdown()
     await tela_agente_router.tela.pedidos.shutdown()
     aquecimento.cancel()
@@ -188,6 +190,11 @@ async def tailscale_identity(request: Request, call_next):
     # Health check sempre livre (probe Tailscale Serve)
     if request.url.path == "/health":
         return await call_next(request)
+
+    if request.method == "POST" and request.url.path == "/api/agents/sessao-iniciada":
+        if agents_router.sessao_iniciada_local(request):
+            return await call_next(request)
+        return JSONResponse({"detail": "Relato aceito apenas na conexão local."}, status_code=403)
 
     # CORS preflight: navegadores não enviam headers custom em OPTIONS — deixa
     # passar pra que o CORSMiddleware (mais interno na stack) responda.

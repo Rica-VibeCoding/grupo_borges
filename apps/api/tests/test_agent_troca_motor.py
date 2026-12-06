@@ -1,0 +1,296 @@
+"""Troca de motor HTTP com banco real e tmux simulado."""
+from __future__ import annotations
+
+import asyncio
+import sys
+from pathlib import Path
+from unittest.mock import AsyncMock, Mock
+
+import httpx
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from fastapi import FastAPI
+
+from db.store import GrupoBorgesDB
+from routers import agents
+from services import claude_runtime, proxy_catalog
+
+TROCA = "/api/agents/pavan/troca-de-motor"
+ESCOLHA = {"familia": "codex-proxy", "modelo": "gpt-6-astra", "esforco": "max"}
+MODELO = "gpt-6-astra[1m]"
+HOOK = "/api/agents/sessao-iniciada"
+PASSOS = ("conferida", "turno_livre", "gravada", "desligado", "subindo", "confirmada")
+
+
+@pytest.fixture
+async def cockpit(tmp_path, monkeypatch):
+    db = GrupoBorgesDB(str(tmp_path / "teste.db"))
+    await db.startup()
+    agent = {
+        "slug": "pavan", "name": "José Pavan", "tmux_session": "pane-pavan",
+        "workspace_path": str(tmp_path / "pavan"), "model_default": "claude-opus-5-5",
+    }
+    await db.sync_agents_from_yaml([agent])
+    await db.upsert_agent_state("pavan", model="claude-opus-5-5")
+
+    app = FastAPI()
+    app.state.db = db
+    app.state.agents_config = {"agents": [agent]}
+    app.include_router(agents.router, prefix="/api/agents")
+    desligar = AsyncMock(return_value={
+        "attempted": True, "sessao_encerrada": True, "scopes_resistiram": [],
+    })
+    boot = AsyncMock(return_value={"attempted": True, "confirmed": False})
+    monkeypatch.setattr(agents.tmux_driver, "shutdown_agent", desligar)
+    monkeypatch.setattr(agents.tmux_driver, "boot_agent", boot)
+    monkeypatch.setattr(agents, "_TROCA_BOOT_LOG", tmp_path / "boot.log")
+    monkeypatch.setattr(agents.desligamento_deliberado, "marcar", Mock())
+    monkeypatch.setattr(agents.desligamento_deliberado, "desmarcar", Mock())
+    monkeypatch.setattr(agents, "_TROCA_CONFIRMACAO_S", 1)
+    monkeypatch.setattr(proxy_catalog, "catalogo", lambda: (
+        proxy_catalog.Modelo(
+            MODELO, "GPT-6 Astra", "gpt-6-astra", ("high", "max", "ultra"), ("high", "max"),
+        ),
+        proxy_catalog.Modelo(
+            "gpt-6-luna[1m]", "GPT-6 Luna", "gpt-6-luna", ("low", "max"), ("low", "max"),
+        ),
+    ))
+    transport = httpx.ASGITransport(app=app, client=("127.0.0.1", 5000))
+    async with httpx.AsyncClient(transport=transport, base_url="http://127.0.0.1:8002") as client:
+        yield client, db, agent, desligar, boot
+        await agents.concluir_trocas_de_motor(app)
+    await db.shutdown()
+
+
+async def esperar(client, condicao):
+    async with asyncio.timeout(3):
+        while True:
+            res = await client.get(f"{TROCA}/atual")
+            assert res.status_code == 200
+            operacao = res.json()
+            if operacao and condicao(operacao):
+                return operacao
+            await asyncio.sleep(0.005)
+
+
+@pytest.mark.parametrize(("mudanca", "motivo"), [
+    ({"familia": "outra"}, "Família inválida"),
+    ({"modelo": "claude-opus-5-5"}, "não pertence"),
+    ({"esforco": "low"}, "não aceita"),
+    ({"modelo": "gpt-6-luna", "esforco": "ultra"}, "não aceita"),
+    ({"esforco": "ultra"}, "proxy do Claude Code"),
+])
+async def test_escolha_invalida_nao_toca_no_agente(cockpit, mudanca, motivo):
+    client, db, _, desligar, boot = cockpit
+    resposta = await client.post(TROCA, json=ESCOLHA | mudanca)
+    assert resposta.status_code == 422
+    assert motivo in resposta.json()["detail"]
+    assert await db.troca_motor_atual("pavan") is None
+    assert (await db.get_agent("pavan"))["state_model"] == "claude-opus-5-5"
+    desligar.assert_not_called()
+    boot.assert_not_called()
+
+
+async def test_ocupado_exige_force_e_so_reserva_uma_operacao(cockpit):
+    client, db, _, _, boot = cockpit
+    await db.update_agent_lifecycle("pavan", status="trabalhando", detail=None, event="teste")
+    ocupado = await client.post(TROCA, json=ESCOLHA)
+    assert ocupado.status_code == 409
+    assert ocupado.json() == {"detail": "agent_busy_confirm_required"}
+    boot.assert_not_called()
+
+    async def postar():
+        return await client.post(TROCA, json=ESCOLHA | {"force": True})
+
+    duas = await asyncio.gather(postar(), postar())
+    assert sorted(res.status_code for res in duas) == [202, 409]
+    conflito = next(res for res in duas if res.status_code == 409)
+    assert conflito.json() == {"detail": "troca_de_motor_em_curso"}
+
+
+@pytest.mark.parametrize(("reportado", "estado"), [
+    ("gpt-6-astra", "ok"),
+    ("gpt-6-astra[1m]", "ok"),
+    ("gpt-6.2-sol[1m]", "falhou"),
+])
+async def test_passos_gravam_antes_do_boot_e_confirmam_so_o_modelo_reportado(
+    cockpit, reportado, estado,
+):
+    client, db, agent, desligar, boot = cockpit
+    assert (await client.get(f"{TROCA}/atual")).json() is None
+
+    async def ligar(session, *, model, troca_motor_id):
+        desligar.assert_awaited_once_with("pane-pavan")
+        assert session == "pane-pavan" and model is None
+        card = await db.get_agent("pavan")
+        assert card["state_model"] == MODELO
+        assert card["motor_familia"] == "codex-proxy"
+        assert card["codex_reasoning_effort"] == "max"
+        if estado == "falhou":
+            agents._TROCA_BOOT_LOG.write_text(
+                "[06:56:28] [motor] FALLBACK troca=outra sessão=pane-pavan — antigo\n"
+                f"[06:56:28] [motor] FALLBACK troca={troca_motor_id} sessão=pane-pavan — usando Sol\n"
+            )
+        relato = {
+            "session_id": "conversa-original", "cwd": agent["workspace_path"],
+            "source": "resume", "model": reportado, "tmux_session": session,
+            "operacao_id": troca_motor_id,
+        }
+        for alteracao in (
+            {"cwd": "/tmp/outro-workspace"}, {"tmux_session": "outro-pane"},
+            {"operacao_id": None}, {"model": None}, {"source": "compact"},
+        ):
+            ignorado = await client.post(HOOK, json=relato | alteracao)
+            assert ignorado.json() == {"aceito": False}
+        assert (await client.post(HOOK, json=relato)).json() == {"aceito": True}
+        return {"attempted": True, "confirmed": False}
+
+    boot.side_effect = ligar
+    criada = await client.post(TROCA, json=ESCOLHA)
+    assert criada.status_code == 202
+    assert criada.json()["passos"][1]["estado"] == "pendente"
+    atual = await esperar(client, lambda op: op["estado"] != "andando")
+    assert atual["id"] == criada.json()["id"]
+    assert atual["escolha"] == ESCOLHA | {"modelo": MODELO, "force": False}
+    assert atual["modelo_confirmado"] == reportado
+    assert atual["estado"] == estado
+    assert tuple(p["nome"] for p in atual["passos"]) == PASSOS
+    assert [p["estado"] for p in atual["passos"]] == ["ok"] * 5 + [estado]
+    assert all(isinstance(p["timestamp"], int) for p in atual["passos"])
+    assert atual["encerrada_em"] >= atual["criada_em"]
+    assert (await client.get(f"{TROCA}/atual")).json() == atual
+    if estado == "falhou":
+        assert reportado in atual["passos"][-1]["detalhe"]
+        assert "Fallback no boot" in atual["passos"][-2]["detalhe"]
+        assert "antigo" not in atual["passos"][-2]["detalhe"]
+
+
+async def test_boot_sem_relato_expira_mesmo_com_tmux_confirmado(cockpit, monkeypatch):
+    client, _, agent, _, boot = cockpit
+    monkeypatch.setattr(agents, "_TROCA_CONFIRMACAO_S", 0.05)
+    boot.return_value = {"attempted": True, "confirmed": True}
+    assert (await client.post(TROCA, json=ESCOLHA)).status_code == 202
+    falhou = await esperar(client, lambda op: op["estado"] == "falhou")
+    assert falhou["modelo_confirmado"] is None
+    assert "não confirmou" in falhou["passos"][-1]["detalhe"]
+    atrasado = await client.post(HOOK, json={
+        "session_id": "antiga", "cwd": agent["workspace_path"], "source": "startup", "model": MODELO,
+    })
+    assert atrasado.json() == {"aceito": False}
+    assert (await client.get(f"{TROCA}/atual")).json() == falhou
+
+
+@pytest.mark.parametrize("mesmo_modelo", [False, True])
+async def test_anthropic_aplica_a_quente_com_relato_e_sem_religar(cockpit, monkeypatch, mesmo_modelo):
+    client, db, agent, desligar, boot = cockpit
+    runtime = claude_runtime.ClaudeRuntime("conversa-viva", "idle")
+    monkeypatch.setattr(claude_runtime, "runtime_for_agent", AsyncMock(return_value=runtime))
+    monkeypatch.setattr(claude_runtime, "read_status", lambda _: None)
+    payload = {"familia": "anthropic", "modelo": "sonnet", "esforco": "xhigh"}
+    relato = {
+        "session_id": runtime.session_id, "cwd": agent["workspace_path"], "source": "command",
+        "hook_event_name": "PostModelSwitch", "to_model": "claude-sonnet-5-5",
+        "tmux_session": agent["tmux_session"],
+    }
+
+    async def modelar(_slug, pedido, _request, *, verificar_modelo_atual):
+        assert pedido.model == "sonnet"
+        assert not verificar_modelo_atual
+        fora = await client.post(HOOK, json=relato | {"session_id": "outra", "tmux_session": None})
+        dentro = await client.post(HOOK, json=relato)
+        assert fora.json() == {"aceito": False}
+        assert dentro.json() == {"aceito": True}
+        return agents.ModelChangeResponse(
+            model="sonnet", tmux_delivered=True, state_persisted=False, confirmed=False,
+            runtime_switch=True,
+        )
+
+    modelo = AsyncMock(side_effect=modelar)
+    esforco = AsyncMock(return_value=agents.AgentPainelEffortPatchResponse(
+        slug="pavan", effort="xhigh", source="teste", tmux_delivered=True,
+    ))
+    monkeypatch.setattr(agents, "_change_agent_model", modelo)
+    monkeypatch.setattr(agents, "patch_agent_effort", esforco)
+    if mesmo_modelo:
+        assert (await client.post(HOOK, json=relato)).json() == {"aceito": False}
+
+    assert (await client.post(TROCA, json=payload)).status_code == 202
+    terminou = await esperar(client, lambda op: op["estado"] != "andando")
+    assert terminou["estado"] == "ok", terminou
+    assert terminou["modelo_confirmado"] == "claude-sonnet-5-5"
+    assert "mantida" in terminou["passos"][3]["detalhe"]
+    assert (await db.get_agent("pavan"))["motor_esforco"] == "xhigh"
+    assert modelo.await_count == (0 if mesmo_modelo else 1)
+    esforco.assert_awaited_once()
+    desligar.assert_not_called()
+    boot.assert_not_called()
+
+
+@pytest.mark.parametrize(("familia", "modelo", "novo_esforco", "confirmado"), [
+    ("anthropic", "sonnet", "xhigh", True),
+    ("opencode", "deepseek-v4.1-flash[1m]", "max", False),
+])
+async def test_patch_effort_atualiza_esforco_do_proximo_boot(
+    cockpit, monkeypatch, familia, modelo, novo_esforco, confirmado,
+):
+    client, db, _, _, _ = cockpit
+    op = await db.criar_troca_motor("pavan", familia, modelo, "high", False)
+    await db.passo_troca_motor(op["id"], "gravada", "ok", "Escolha gravada.")
+    await db.passo_troca_motor(op["id"], "confirmada", "ok", "Troca confirmada.")
+    card_url = "/api/agents/pavan"
+    assert (await client.get(card_url)).json()["motor_esforco"] == "high"
+
+    antes = agents._CCStatus("sessao-viva", None, {"effort": {"level": "high"}})
+    depois = agents._CCStatus("sessao-viva", None, {"effort": {"level": novo_esforco}})
+    monkeypatch.setattr(agents, "_load_cc_status", AsyncMock(side_effect=[
+        antes, depois if confirmado else antes,
+    ]))
+    monkeypatch.setattr(agents, "_TROCA_LEITURAS", 1)
+    monkeypatch.setattr(agents, "_TROCA_LEITURA_INTERVALO_S", 0)
+    monkeypatch.setattr(agents.tmux_driver, "capture_pane_excerpt", AsyncMock(return_value=None))
+    envio = AsyncMock(return_value=agents.tmux_driver.DELIVERED)
+    monkeypatch.setattr(agents.tmux_driver, "send_message", envio)
+
+    resposta = await client.patch(f"{card_url}/effort", json={"effort": novo_esforco})
+    assert resposta.status_code == 200
+    assert resposta.json()["confirmed"] is confirmado
+    envio.assert_awaited_once_with("pane-pavan", f"/effort {novo_esforco}")
+    # O subir-frota.sh lê o esforço deste endpoint a cada Ligar.
+    card = (await client.get(card_url)).json()
+    assert card["motor_esforco"] == novo_esforco
+    assert card["codex_reasoning_effort"] is None
+
+
+async def test_hook_e_apenas_local(cockpit):
+    client, _, _, _, _ = cockpit
+    corpo = {"session_id": "x", "cwd": "/tmp", "model": MODELO}
+    for header in ("x-forwarded-for", "forwarded", "origin", "tailscale-user-login"):
+        resposta = await client.post(HOOK, json=corpo, headers={header: "test"})
+        assert resposta.status_code == 403
+
+
+async def test_migracao_e_recuperacao_abrem_o_banco_sem_reexecutar(tmp_path):
+    path = str(tmp_path / "antigo.db")
+    antigo = GrupoBorgesDB(path)
+    await antigo.startup()
+    await antigo.sync_agents_from_yaml([{
+        "slug": "pavan", "name": "José Pavan", "tmux_session": "pavan",
+        "workspace_path": str(tmp_path), "model_default": "opus",
+    }])
+    with antigo._connect() as conn, conn:
+        conn.execute("ALTER TABLE agent_state DROP COLUMN motor_esforco")
+        conn.execute("DROP TABLE troca_motor")
+        conn.execute("DROP TABLE agent_motor_relato")
+
+    novo = GrupoBorgesDB(path)
+    await novo.startup()
+    assert (await novo.get_agent("pavan"))["motor_esforco"] is None
+    op = await novo.criar_troca_motor("pavan", "codex-proxy", MODELO, "max", False)
+    await novo.passo_troca_motor(op["id"], "turno_livre", "andando", "Verificando turno.")
+    await novo.encerrar_trocas_motor_interrompidas()
+    atual = await novo.troca_motor_atual("pavan")
+    assert atual["estado"] == "falhou"
+    assert "interrompida" in atual["passos"][1]["detalhe"]
+    assert await novo.criar_troca_motor("pavan", "codex-proxy", MODELO, "max", False)

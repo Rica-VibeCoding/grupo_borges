@@ -383,6 +383,7 @@ class GrupoBorgesDB:
                 # é reescrito a cada boot a partir do agents.yaml; esta coluna é o override
                 # que o Rica grava e que o boot seguinte aplica — vazia/ausente = herda o yaml.
                 ("motor_familia", "TEXT"),
+                ("motor_esforco", "TEXT"),
                 ("ordem", "INTEGER"),
             ):
                 self._add_column_if_missing(conn, "agent_state", col, definition)
@@ -682,7 +683,8 @@ class GrupoBorgesDB:
                 # essa é legítima. A régua de quem fica é o formato do rail.
                 if a.get("model_family") == "codex-proxy":
                     guardado = conn.execute(
-                        "SELECT model FROM agent_state WHERE slug = ?",
+                        "SELECT model FROM agent_state WHERE slug = ? "
+                        "AND COALESCE(motor_familia, 'codex-proxy') = 'codex-proxy'",
                         (a["slug"],),
                     ).fetchone()
                     if guardado and guardado[0] and not proxy_catalog.e_do_rail(guardado[0]):
@@ -714,7 +716,7 @@ class GrupoBorgesDB:
                        s.context_pct, s.session_started_at,
                        s.last_assistant_message, s.token_usage_json,
                        s.codex_reasoning_effort,
-                       s.motor_familia,
+                       s.motor_familia, s.motor_esforco,
                        s.lifecycle_status, s.lifecycle_detail, s.lifecycle_event,
                        s.lifecycle_updated_at
                 FROM agents a
@@ -737,7 +739,7 @@ class GrupoBorgesDB:
                        s.context_pct, s.session_started_at,
                        s.last_assistant_message, s.token_usage_json,
                        s.codex_reasoning_effort,
-                       s.motor_familia,
+                       s.motor_familia, s.motor_esforco,
                        s.lifecycle_status, s.lifecycle_detail, s.lifecycle_event,
                        s.lifecycle_updated_at
                 FROM agents a
@@ -883,6 +885,7 @@ class GrupoBorgesDB:
             "token_usage_json",
             "codex_reasoning_effort",
             "motor_familia",
+            "motor_esforco",
         }
         updates = {key: value for key, value in fields.items() if key in allowed}
         if not updates:
@@ -913,6 +916,188 @@ class GrupoBorgesDB:
                 WHERE slug = ?
                 """,
                 values,
+            )
+
+    # ---------- troca de motor ----------
+
+    async def criar_troca_motor(
+        self, slug: str, familia: str, modelo: str, esforco: str, force: bool,
+    ) -> dict[str, Any] | None:
+        return await asyncio.to_thread(
+            self._criar_troca_motor, slug, familia, modelo, esforco, force,
+        )
+
+    def _criar_troca_motor(self, slug, familia, modelo, esforco, force):
+        op_id = str(uuid.uuid4())
+        agora = int(time.time() * 1000)
+        etapas = (
+            "conferida", "turno_livre", "gravada", "desligado", "subindo", "confirmada",
+        )
+        passos = [
+            {
+                "nome": nome,
+                "estado": "ok" if nome == "conferida" else "pendente",
+                "detalhe": "Família, modelo e esforço conferidos." if nome == "conferida" else "",
+                "timestamp": agora,
+            }
+            for nome in etapas
+        ]
+        with self._connect() as conn, conn:
+            row = conn.execute(
+                """
+                INSERT INTO troca_motor (id, slug, familia, modelo, esforco, force, passos, criada_em)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(slug) WHERE encerrada_em IS NULL DO NOTHING
+                RETURNING *
+                """,
+                (op_id, slug, familia, modelo, esforco, force, json.dumps(passos), agora),
+            ).fetchone()
+        return self._troca_motor_publica(row) if row else None
+
+    @staticmethod
+    def _troca_motor_publica(row: sqlite3.Row) -> dict[str, Any]:
+        encerrada = row["encerrada_em"]
+        passos = json.loads(row["passos"])
+        return {
+            "id": row["id"], "slug": row["slug"],
+            "escolha": {
+                "familia": row["familia"], "modelo": row["modelo"],
+                "esforco": row["esforco"], "force": bool(row["force"]),
+            },
+            "estado": (
+                "andando" if encerrada is None else
+                "ok" if passos[-1]["estado"] == "ok" else "falhou"
+            ),
+            "passos": passos,
+            "modelo_confirmado": row["modelo_confirmado"],
+            "criada_em": row["criada_em"], "encerrada_em": encerrada,
+        }
+
+    async def troca_motor_atual(self, slug: str) -> dict[str, Any] | None:
+        return await asyncio.to_thread(self._troca_motor_atual, slug)
+
+    def _troca_motor_atual(self, slug):
+        with self._connect() as conn:
+            row = conn.execute(
+                """
+                SELECT * FROM troca_motor WHERE slug = ?
+                ORDER BY encerrada_em IS NULL DESC, criada_em DESC, rowid DESC LIMIT 1
+                """,
+                (slug,),
+            ).fetchone()
+        return self._troca_motor_publica(row) if row else None
+
+    async def passo_troca_motor(
+        self, op_id: str, nome: str, estado: str, detalhe: str, *,
+        aguardar: tuple[str, float, str | None] | None = None,
+    ) -> None:
+        await asyncio.to_thread(self._passo_troca_motor, op_id, nome, estado, detalhe, aguardar)
+
+    def _passo_troca_motor(self, op_id, nome, estado, detalhe, aguardar):
+        agora = int(time.time() * 1000)
+        with self._connect() as conn, conn:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute(
+                "SELECT * FROM troca_motor WHERE id = ? AND encerrada_em IS NULL", (op_id,),
+            ).fetchone()
+            if row is None:
+                return
+            passos = json.loads(row["passos"])
+            passo = next(passo for passo in passos if passo["nome"] == nome)
+            passo.update(estado=estado, detalhe=detalhe, timestamp=agora)
+            if nome == "gravada" and estado == "ok":
+                proxy = row["familia"] == "codex-proxy"
+                conn.execute(
+                    """
+                    INSERT INTO agent_state (slug, model, motor_familia, motor_esforco,
+                                             codex_reasoning_effort)
+                    VALUES (?, ?, ?, ?, ?)
+                    ON CONFLICT(slug) DO UPDATE SET model = excluded.model,
+                        motor_familia = excluded.motor_familia,
+                        motor_esforco = excluded.motor_esforco,
+                        codex_reasoning_effort = COALESCE(excluded.codex_reasoning_effort,
+                                                          agent_state.codex_reasoning_effort)
+                    """,
+                    (
+                        row["slug"], row["modelo"], row["familia"],
+                        None if proxy else row["esforco"], row["esforco"] if proxy else None,
+                    ),
+                )
+            encerrada = agora if estado == "falhou" or (nome == "confirmada" and estado == "ok") else None
+            conn.execute(
+                "UPDATE troca_motor SET passos = ?, encerrada_em = ? WHERE id = ?",
+                (json.dumps(passos), encerrada, op_id),
+            )
+            if aguardar is not None:
+                conn.execute(
+                    """
+                    UPDATE troca_motor
+                    SET tipo_confirmacao = ?, prazo_confirmacao = ?, sessao_esperada = ?
+                    WHERE id = ?
+                    """,
+                    (*aguardar, op_id),
+                )
+
+    async def registrar_relato_motor(
+        self, slug: str, session_id: str, modelo: str, tipo: str, *,
+        operacao_id: str | None = None, boot_identificado: bool = False,
+        guardar: bool = False,
+    ) -> str | None:
+        return await asyncio.to_thread(
+            self._registrar_relato_motor, slug, session_id, modelo, tipo,
+            operacao_id, boot_identificado, guardar,
+        )
+
+    def _registrar_relato_motor(
+        self, slug, session_id, modelo, tipo, operacao_id, boot_identificado, guardar,
+    ):
+        with self._connect() as conn, conn:
+            if guardar:
+                conn.execute(
+                    """
+                    INSERT INTO agent_motor_relato (slug, session_id, modelo) VALUES (?, ?, ?)
+                    ON CONFLICT(slug) DO UPDATE SET session_id = excluded.session_id,
+                        modelo = excluded.modelo
+                    """,
+                    (slug, session_id, modelo),
+                )
+            row = conn.execute(
+                """
+                UPDATE troca_motor SET modelo_confirmado = ?
+                WHERE slug = ? AND encerrada_em IS NULL AND modelo_confirmado IS NULL
+                    AND tipo_confirmacao = ? AND prazo_confirmacao >= ?
+                    AND (sessao_esperada IS NULL OR sessao_esperada = ?)
+                    AND (? = 0 OR id = ?)
+                RETURNING id
+                """,
+                (modelo, slug, tipo, time.time(), session_id, boot_identificado, operacao_id),
+            ).fetchone()
+            return row["id"] if row else None
+
+    async def ultimo_relato_motor(self, slug: str, session_id: str) -> str | None:
+        return await asyncio.to_thread(self._ultimo_relato_motor, slug, session_id)
+
+    def _ultimo_relato_motor(self, slug, session_id):
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT modelo FROM agent_motor_relato WHERE slug = ? AND session_id = ?",
+                (slug, session_id),
+            ).fetchone()
+            return row["modelo"] if row else None
+
+    async def encerrar_trocas_motor_interrompidas(self) -> None:
+        await asyncio.to_thread(self._encerrar_trocas_motor_interrompidas)
+
+    def _encerrar_trocas_motor_interrompidas(self):
+        with self._connect() as conn:
+            abertas = conn.execute(
+                "SELECT id, passos FROM troca_motor WHERE encerrada_em IS NULL",
+            ).fetchall()
+        for row in abertas:
+            passos = json.loads(row["passos"])
+            atual = next(p for p in passos if p["estado"] != "ok")
+            self._passo_troca_motor(
+                row["id"], atual["nome"], "falhou", "A API foi interrompida durante a troca.", None,
             )
 
     async def set_ordem_da_tropa(self, slugs: list[str]) -> None:

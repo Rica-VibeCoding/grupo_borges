@@ -22,6 +22,7 @@ import asyncio
 import fcntl
 import hashlib
 import io
+import ipaddress
 import json
 import logging
 import os
@@ -79,6 +80,7 @@ from services import (
     codex_reader,
     desligamento_deliberado,
     lateral,
+    motor_catalog,
     proxy_catalog,
     rewind,
     tmux_driver,
@@ -310,6 +312,7 @@ class AgentPainelResponse(BaseModel):
     vida: AgentPainelVida
     contexto: AgentPainelContexto
     motor: AgentPainelMotor
+    catalogo: dict[str, tuple[proxy_catalog.Modelo, ...]]
     model: AgentPainelModel | None = None
     effort: AgentPainelEffort
     permission: AgentPainelPermission
@@ -934,7 +937,7 @@ async def get_agent_painel(slug: str, request: Request) -> AgentPainelResponse:
         quotas_task = asyncio.to_thread(_build_opencode_painel_quotas, opencode_usage)
     else:
         quotas_task = asyncio.to_thread(_build_painel_quotas, cc_status)
-    contexto, effort, permission, quotas, subagents = await asyncio.gather(
+    contexto, effort, permission, quotas, subagents, catalogo = await asyncio.gather(
         asyncio.to_thread(_build_painel_contexto, agent, cc_status),
         # Tara: o pedido mora em agent_state (vira env var no próximo boot),
         # mas o nível em vigor é o que a statusline da sessão reporta — o
@@ -951,6 +954,7 @@ async def get_agent_painel(slug: str, request: Request) -> AgentPainelResponse:
         asyncio.to_thread(_read_agent_permission),
         quotas_task,
         asyncio.to_thread(_build_agent_subagents, agent.get("workspace_path")),
+        asyncio.to_thread(lambda: {f: motor_catalog.catalogo(f) for f in motor_catalog.FAMILIAS}),
     )
     return AgentPainelResponse(
         slug=slug,
@@ -958,6 +962,7 @@ async def get_agent_painel(slug: str, request: Request) -> AgentPainelResponse:
         vida=vida,
         contexto=contexto,
         motor=motor,
+        catalogo=catalogo,
         model=await asyncio.to_thread(_build_painel_model, agent, contexto),
         effort=effort,
         permission=permission,
@@ -983,6 +988,7 @@ async def patch_agent_effort(
     if patch.effort not in _CLAUDE_PAINEL_ALLOWED_EFFORTS:
         raise HTTPException(status_code=422, detail="claude_effort_not_allowed")
 
+    db: GrupoBorgesDB = request.app.state.db
     if agent.get("model_family") == "codex-proxy":
         # Persist-only, como o `/model` dela — escolha do Rica em 07/09
         # ("mantenha o máximo no boot"). O `subir-frota.sh` lê este campo do
@@ -990,7 +996,6 @@ async def patch_agent_effort(
         # Mandar o slash junto não seria só redundante, seria mentira: com a env
         # exportada o CC recusa a troca, e o `confirmed: false` resultante fazia
         # o painel pollar 60s por uma convergência que nunca vinha.
-        db: GrupoBorgesDB = request.app.state.db
         await db.update_agent_runtime_state(slug, codex_reasoning_effort=patch.effort)
         return AgentPainelEffortPatchResponse(
             slug=slug,
@@ -1000,24 +1005,6 @@ async def patch_agent_effort(
             written=True,
         )
 
-    # O `/effort` do CC persiste, mas não do jeito que serve aqui — as três
-    # respostas dele, lidas no pane da Tara em 07/09:
-    #   /effort max   -> "Set effort level to max (this session only)"
-    #   /effort xhigh -> "(saved as your default for new sessions)"
-    #   /effort high  -> "CLAUDE_CODE_EFFORT_LEVEL=xhigh overrides this session"
-    # Ou seja: `max` NUNCA fica salvo, e o que fica salvo vai pro
-    # `~/.claude/settings.json` GLOBAL, que é o padrão da frota — trocar o
-    # esforço da Tara pelo painel mexia no de todo mundo. Era a premissa antiga
-    # ("o próprio comando persiste o default para novas sessões") que dispensava
-    # persistir aqui, e ela é verdadeira só para os níveis abaixo de `max`.
-    # Quem guarda por agente é o banco, logo acima.
-    #
-    # 🔴 E a terceira linha é o preço do conserto: com `CLAUDE_CODE_EFFORT_LEVEL`
-    # exportada no boot, o `/effort` daqui para de valer em runtime — o CC
-    # recusa e a resposta volta com `confirmed: false`. Os dois mecanismos são
-    # exclusivos por desenho do CC: ou `max` durável pela env, ou troca ao vivo
-    # com teto em `xhigh`. Decisão pendente com o Rica em 07/09.
-    db: GrupoBorgesDB = request.app.state.db
     session = agent["tmux_session"]
     before = await _load_cc_status(db, slug)
 
@@ -1052,19 +1039,20 @@ async def patch_agent_effort(
     if aberta is not None:
         if not pergunta_e_do_pedido(aberta, "esforco", patch.effort):
             raise _recusa_pergunta_de_outro_destino(aberta)
-        if not await tmux_driver.send_named_key(session, TECLA_DA_RESPOSTA["sim"]):
-            return resposta(delivered=False, confirmed=False, status=None, pergunta=aberta)
-        ja_respondida = True
+        ja_respondida = await tmux_driver.send_named_key(session, TECLA_DA_RESPOSTA["sim"])
     elif patch.effort != "auto" and _nivel_da_sessao_viva(before) == patch.effort:
         # O nível pedido já é o da sessão: nada a mandar. `auto` fica fora — a
         # statusline reporta o nível efetivo, nunca a palavra `auto`.
+        await db.update_agent_runtime_state(slug, motor_esforco=patch.effort)
         return resposta(delivered=False, confirmed=True, status=before, ja_estava=True)
     elif _esta_ocupado(agent) and not patch.force:
         raise HTTPException(status_code=409, detail="agent_busy_wait")
 
-    envio = None if ja_respondida else await _manda_comando_de_motor(session, f"/effort {patch.effort}")
+    envio = None if aberta is not None else await _manda_comando_de_motor(session, f"/effort {patch.effort}")
+    # O boot lê o esforço do card mesmo quando a sessão viva ainda não confirmou.
+    await db.update_agent_runtime_state(slug, motor_esforco=patch.effort)
     if envio is None and not ja_respondida:
-        return resposta(delivered=False, confirmed=False, status=None)
+        return resposta(delivered=False, confirmed=False, status=None, pergunta=aberta)
 
     ultimo: list[_CCStatus] = []
 
@@ -4394,6 +4382,12 @@ async def get_agent_file(slug: str, filename: str, request: Request) -> FileResp
 async def change_agent_model(
     slug: str, payload: ModelChangeRequest, request: Request
 ) -> ModelChangeResponse:
+    return await _change_agent_model(slug, payload, request)
+
+
+async def _change_agent_model(
+    slug: str, payload: ModelChangeRequest, request: Request, *, verificar_modelo_atual: bool = True,
+) -> ModelChangeResponse:
     """Troca modelo do agente.
 
     Dois caminhos por família (DS-69):
@@ -4481,7 +4475,7 @@ async def change_agent_model(
                 pergunta_aberta=_pergunta_out(aberta),
             )
         ja_respondida = True
-    elif tmux_driver.parse_model_from_pane(excerpt) == target:
+    elif verificar_modelo_atual and tmux_driver.parse_model_from_pane(excerpt) == target:
         # A statusline já mostra o modelo pedido: nada a mandar. O banco segue
         # a tela — é o valor que a sessão prova estar rodando.
         await db.upsert_agent_state(slug, model=target)
@@ -4939,6 +4933,289 @@ async def post_agent_ligar(slug: str, request: Request) -> dict[str, Any]:
         "attempted": result["attempted"],
         "sent_at": int(time.time()),
     }
+
+
+_TROCA_CONFIRMACAO_S = 60.0
+_TROCA_BOOT_LOG = Path.home() / "logs" / "subir-frota.log"
+
+
+class TrocaDeMotorRequest(BaseModel):
+    familia: str = Field(min_length=1, max_length=32)
+    modelo: str = Field(min_length=1, max_length=100)
+    esforco: str = Field(min_length=1, max_length=16)
+    force: StrictBool = False
+
+
+class SessaoIniciadaRequest(BaseModel):
+    session_id: str = Field(min_length=1, max_length=128)
+    cwd: str = Field(min_length=1, max_length=4096)
+    source: str | None = None
+    model: str | None = Field(default=None, max_length=128)
+    to_model: str | None = Field(default=None, max_length=128)
+    hook_event_name: Literal["SessionStart", "PostModelSwitch"] | None = None
+    tmux_session: str | None = None
+    operacao_id: uuid.UUID | None = None
+
+
+def sessao_iniciada_local(request: Request) -> bool:
+    """A porta de relato é direta, inclusive quando Serve encaminha de loopback."""
+    if request.client is None or request.url.hostname not in {"127.0.0.1", "::1", "localhost"}:
+        return False
+    if any(
+        h in request.headers for h in (
+            "origin", "forwarded", "x-forwarded-for", "x-forwarded-host",
+            "x-forwarded-proto", "tailscale-user-login",
+        )
+    ):
+        return False
+    try:
+        return ipaddress.ip_address(request.client.host).is_loopback
+    except ValueError:
+        return False
+
+
+def _trocas_em_curso(request: Request) -> dict[str, tuple[asyncio.Task, asyncio.Event]]:
+    state = request.app.state
+    if not hasattr(state, "trocas_motor"):
+        state.trocas_motor = {}
+    return state.trocas_motor
+
+
+async def concluir_trocas_de_motor(app: Any) -> None:
+    tarefas = [tarefa for tarefa, _ in getattr(app.state, "trocas_motor", {}).values()]
+    if tarefas:
+        await asyncio.gather(*tarefas, return_exceptions=True)
+
+
+def _fallback_da_largada(op_id: str) -> str | None:
+    prefixo = f"[motor] FALLBACK troca={op_id} "
+    try:
+        with _TROCA_BOOT_LOG.open("rb") as arquivo:
+            # O log é compartilhado pela frota e cresce ao longo dos meses.
+            tamanho = arquivo.seek(0, os.SEEK_END)
+            arquivo.seek(max(0, tamanho - 256 * 1024))
+            linhas = arquivo.read().decode("utf-8", errors="replace").splitlines()
+        for linha in reversed(linhas):
+            antes, marca, detalhe = linha.partition(prefixo)
+            if marca and re.fullmatch(r"\[\d\d:\d\d:\d\d\] ", antes):
+                return detalhe[:220]
+    except OSError:
+        log.debug("troca de motor: log de boot indisponível", exc_info=True)
+    return None
+
+
+@router.post("/{slug}/troca-de-motor", status_code=202)
+async def post_troca_de_motor(
+    slug: str, payload: TrocaDeMotorRequest, request: Request,
+) -> dict[str, Any]:
+    try:
+        escolha = await asyncio.to_thread(
+            motor_catalog.escolher, payload.familia, payload.modelo, payload.esforco,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    agent = await _get_agent_or_404(request, slug)
+    if agent.get("cli_default") not in (None, "claude_code"):
+        raise HTTPException(status_code=422, detail="A troca de motor exige um agente Claude Code.")
+    if _esta_ocupado(agent) and not payload.force:
+        raise HTTPException(status_code=409, detail="agent_busy_confirm_required")
+    db: GrupoBorgesDB = request.app.state.db
+    operacao = await db.criar_troca_motor(
+        slug, payload.familia, escolha.modelo, payload.esforco, payload.force,
+    )
+    if operacao is None:
+        raise HTTPException(status_code=409, detail="troca_de_motor_em_curso")
+
+    op_id = operacao["id"]
+    evento = asyncio.Event()
+    em_curso = _trocas_em_curso(request)
+    tarefa = asyncio.create_task(_executar_troca_de_motor(request, operacao, escolha, evento))
+    em_curso[op_id] = tarefa, evento
+    tarefa.add_done_callback(lambda _: em_curso.pop(op_id, None))
+    return operacao
+
+
+@router.get("/{slug}/troca-de-motor/atual")
+async def get_troca_de_motor_atual(slug: str, request: Request) -> dict[str, Any] | None:
+    await _get_agent_or_404(request, slug)
+    return await request.app.state.db.troca_motor_atual(slug)
+
+
+@router.post("/sessao-iniciada")
+async def post_sessao_iniciada(
+    relato: SessaoIniciadaRequest, request: Request,
+) -> dict[str, bool]:
+    if not sessao_iniciada_local(request):
+        raise HTTPException(status_code=403, detail="Relato aceito apenas na conexão local.")
+    modelo = (relato.to_model or relato.model or "").strip()
+    if not modelo:
+        return {"aceito": False}
+
+    cwd = Path(relato.cwd)
+    if not cwd.is_absolute():
+        return {"aceito": False}
+    agentes = request.app.state.agents_config["agents"]
+    def agentes_do_workspace() -> list[dict[str, Any]]:
+        atual = cwd.resolve()
+        return [
+            agent for agent in agentes if agent.get("workspace_path")
+            and Path(agent["workspace_path"]).resolve() == atual
+            and (relato.tmux_session is None or relato.tmux_session == agent["tmux_session"])
+        ]
+
+    try:
+        candidatos = await asyncio.to_thread(agentes_do_workspace)
+    except (OSError, ValueError, RuntimeError):
+        return {"aceito": False}
+    if len(candidatos) != 1:
+        return {"aceito": False}
+
+    troca_viva = relato.hook_event_name == "PostModelSwitch" or bool(relato.to_model)
+    tipo = (
+        "boot" if relato.source == "resume" else
+        "quente" if troca_viva else
+        "boot" if relato.source in (None, "startup") else None
+    )
+    if tipo is None:
+        return {"aceito": False}
+    agent = candidatos[0]
+    db: GrupoBorgesDB = request.app.state.db
+    op_id = await db.registrar_relato_motor(
+        agent["slug"], relato.session_id, modelo, tipo,
+        operacao_id=str(relato.operacao_id) if relato.operacao_id else None,
+        boot_identificado=tipo == "boot" and (
+            relato.tmux_session is not None or relato.operacao_id is not None
+        ),
+        guardar=relato.tmux_session is not None,
+    )
+    executor = _trocas_em_curso(request).get(op_id) if op_id else None
+    if executor is not None:
+        executor[1].set()
+    return {"aceito": op_id is not None}
+
+
+async def _executar_troca_de_motor(
+    request: Request, operacao: dict[str, Any], escolha: proxy_catalog.Modelo, evento: asyncio.Event,
+) -> None:
+    db: GrupoBorgesDB = request.app.state.db
+    slug, op_id = operacao["slug"], operacao["id"]
+    familia, esforco = operacao["escolha"]["familia"], operacao["escolha"]["esforco"]
+    force = operacao["escolha"]["force"]
+    passo = "turno_livre"
+    quente = False
+
+    async def registrar(estado: str, detalhe: str, **kwargs: Any) -> None:
+        await db.passo_troca_motor(op_id, passo, estado, detalhe, **kwargs)
+
+    try:
+        await registrar("andando", "Verificando se há turno em andamento.")
+        agent = await _get_agent_or_404(request, slug)
+        runtime = await claude_runtime.runtime_for_agent(agent) if familia == "anthropic" else None
+        quente = (
+            runtime is not None and (_effective_model_family(agent) or "anthropic") == "anthropic"
+        )
+        if quente and runtime.session_id:
+            cc = await asyncio.to_thread(claude_runtime.read_status, runtime.session_id)
+            bloco = cc.get("model") if cc else None
+            modelo_vivo = bloco.get("id") if isinstance(bloco, dict) else None
+            if isinstance(modelo_vivo, str) and modelo_vivo:
+                quente = _sessao_compativel(agent, modelo_vivo)
+        # O turno pode ter começado entre o POST e o executor.
+        agent = await _get_agent_or_404(request, slug)
+        ocupado = _esta_ocupado(agent) or bool(runtime and runtime.status == "busy")
+        if ocupado and not force:
+            await registrar("falhou", "O agente iniciou um turno. A troca exige confirmação.")
+            return
+        await registrar("ok", "Turno em andamento autorizado." if ocupado else "Agente livre.")
+
+        passo = "gravada"
+        await registrar("andando", "Gravando a escolha do card.")
+        await registrar("ok", "Família, modelo e esforço gravados.")
+
+        passo = "desligado"
+        session = agent["tmux_session"]
+        if quente:
+            await registrar("ok", "Sessão Anthropic mantida.")
+        else:
+            await registrar("andando", "Desligando o agente.")
+            desligado = await tmux_driver.shutdown_agent(session)
+            if desligado.get("scopes_resistiram") or (
+                desligado["attempted"] and not desligado["sessao_encerrada"]
+            ):
+                await registrar("falhou", "O desligamento do agente não terminou.")
+                return
+            await asyncio.to_thread(desligamento_deliberado.marcar, session)
+            await registrar("ok", "Agente desligado." if desligado["attempted"] else "Já estava desligado.")
+
+        passo = "subindo"
+        prazo = time.time() + _TROCA_CONFIRMACAO_S
+        session_id = runtime.session_id if quente and runtime else None
+        await registrar(
+            "andando", "Aplicando na sessão aberta." if quente else "Disparando o boot da frota.",
+            aguardar=("quente" if quente else "boot", prazo, session_id),
+        )
+        if quente:
+            conhecido = await db.ultimo_relato_motor(slug, session_id) if session_id else None
+            if conhecido and motor_catalog.resolver_relato(conhecido) == escolha.modelo_resolvido:
+                await db.registrar_relato_motor(slug, session_id, conhecido, "quente")
+                evento.set()
+            else:
+                aplicado = await _change_agent_model(
+                    slug, ModelChangeRequest(model=escolha.modelo, force=force), request,
+                    verificar_modelo_atual=False,
+                )
+                if aplicado.pergunta_aberta:
+                    await registrar("falhou", "O Claude deixou uma confirmação de modelo aberta.")
+                    return
+            await registrar("ok", "Sessão mantida. Aguardando o relato do modelo.")
+        else:
+            ligado = await tmux_driver.boot_agent(
+                session, model=escolha.modelo if familia == "anthropic" else None,
+                troca_motor_id=op_id,
+            )
+            if not ligado["attempted"]:
+                await registrar("falhou", "O boot da frota não foi disparado.")
+                return
+            await asyncio.to_thread(desligamento_deliberado.desmarcar, session)
+            await registrar("ok", "Boot disparado.")
+
+        passo = "confirmada"
+        await registrar("andando", "Aguardando o modelo reportado pelo Claude Code.")
+        try:
+            await asyncio.wait_for(evento.wait(), max(0, prazo - time.time()))
+        except TimeoutError:
+            pass
+        atual = await db.troca_motor_atual(slug)
+        modelo = atual["modelo_confirmado"]
+        fallback = None if quente else await asyncio.to_thread(_fallback_da_largada, op_id)
+        if fallback:
+            await db.passo_troca_motor(op_id, "subindo", "ok", f"Fallback no boot: {fallback}")
+        if not modelo:
+            await registrar("falhou", "Claude Code não confirmou o modelo em 60 s.")
+            return
+        if motor_catalog.resolver_relato(modelo) != escolha.modelo_resolvido:
+            verbo = "A sessão reportou" if quente else "Subiu"
+            await registrar("falhou", f"{verbo} {modelo}. Esperado: {escolha.modelo_resolvido}.")
+            return
+        if quente:
+            aplicado = await patch_agent_effort(
+                slug, AgentPainelEffortPatchRequest(effort=esforco, force=force), request,
+            )
+            if not (aplicado.confirmed or aplicado.tmux_delivered):
+                await registrar("falhou", "Modelo confirmado. O envio de /effort ficou sem confirmação.")
+                return
+        await registrar("ok", f"Modelo confirmado pelo Claude Code: {modelo}.")
+    except Exception:
+        log.exception("troca de motor %s falhou na etapa %s", op_id, passo)
+        falhas = {
+            "turno_livre": "Não consegui verificar o turno do agente.",
+            "gravada": "Não consegui gravar a escolha do motor.",
+            "desligado": "Falha ao desligar o agente.",
+            "subindo": "Falha ao aplicar o motor na sessão." if quente else "Falha ao disparar o boot.",
+            "confirmada": "Falha ao concluir a confirmação da troca.",
+        }
+        await registrar("falhou", falhas[passo])
 
 
 @router.post("/{slug}/aplicar-motor")

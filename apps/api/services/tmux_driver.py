@@ -2130,7 +2130,8 @@ def _flags_de_largada(resume_session_id: str | None, model: str | None = None) -
 
 
 def _boot_agent_sync(
-    session_name: str, resume_session_id: str | None = None, model: str | None = None
+    session_name: str, resume_session_id: str | None = None, model: str | None = None,
+    troca_motor_id: str | None = None,
 ) -> dict[str, object]:
     """Sobe o agente pelo script de boot da frota, retomando a conversa.
 
@@ -2151,8 +2152,12 @@ def _boot_agent_sync(
     # pulando" e o Ligar viraria no-op silencioso. Derrubar antes é o que faz o
     # botão funcionar justamente no estado em que ele é a ÚNICA saída: com o
     # pane em bash cru, Destravar e Resume devolvem `attempted:false`.
-    _shutdown_agent_sync(session_name)
+    if troca_motor_id is None:
+        _shutdown_agent_sync(session_name)
+    elif not re.fullmatch(r"[0-9a-f-]{36}", troca_motor_id):
+        raise ValueError("id da troca de motor inválido")
     _aguarda_unit_de_boot_sumir(session_name)
+    env_troca = [f"--setenv=FROTA_TROCA_ID={troca_motor_id}"] if troca_motor_id else []
 
     # `systemd-run` em vez de `Popen`: o script leva minutos esperando o canal
     # carregar, e como filho da API ele morreria junto num restart do uvicorn,
@@ -2175,6 +2180,7 @@ def _boot_agent_sync(
                 "KillMode=process",
                 f"--unit=cockpit-ligar-{session_name}",
                 f"--setenv=FROTA_FLAGS_EXTRA={flags}",
+                *env_troca,
                 str(_SUBIR_FROTA),
                 session_name,
             ],
@@ -2194,6 +2200,10 @@ def _boot_agent_sync(
             raise TmuxSessionBusyError(f"boot de {session_name} já está em curso")
         raise ValueError(f"o boot foi recusado: {erro or 'erro desconhecido'}")
 
+    if troca_motor_id is not None:
+        # A troca confirma pelo hook, inclusive enquanto o script ainda sobe o canal.
+        return {"attempted": True, "confirmed": False}
+
     deadline = time.monotonic() + _LIGAR_TIMEOUT_S
     while time.monotonic() < deadline:
         if session_name in _list_session_inventory_sync().claude_process_sessions:
@@ -2204,10 +2214,15 @@ def _boot_agent_sync(
 
 
 async def boot_agent(
-    session_name: str, resume_session_id: str | None = None, model: str | None = None
+    session_name: str, resume_session_id: str | None = None, model: str | None = None,
+    *, troca_motor_id: str | None = None,
 ) -> dict[str, object]:
     """Liga o agente pelo boot canônico da frota, com a conversa retomada."""
-    return await _run_tmux_operation(_boot_agent_sync, session_name, resume_session_id, model)
+    if troca_motor_id is None:
+        return await _run_tmux_operation(_boot_agent_sync, session_name, resume_session_id, model)
+    return await _run_tmux_operation(
+        _boot_agent_sync, session_name, resume_session_id, model, troca_motor_id,
+    )
 
 
 #: Os dois diálogos que o CC pode abrir na largada de um `--resume` (F1, lidos

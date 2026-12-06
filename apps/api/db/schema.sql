@@ -82,7 +82,33 @@ CREATE TABLE IF NOT EXISTS agent_state (
     lifecycle_event   TEXT,                                 -- último evento bruto que alimentou lifecycle
     lifecycle_updated_at INTEGER,                           -- unix timestamp do último microestado
     instance_count    INTEGER NOT NULL DEFAULT 0,           -- nº de instâncias ativas (subagents incluídos)
-    ordem             INTEGER                               -- posição na sidebar, arrastada pelo Rica; NULL = nunca arrastou, o front usa a ordem ditada
+    ordem             INTEGER,                              -- posição na sidebar, arrastada pelo Rica; NULL = nunca arrastou, o front usa a ordem ditada
+    motor_esforco     TEXT                                  -- esforço de boot para Anthropic e OpenCode
+);
+
+CREATE TABLE IF NOT EXISTS troca_motor (
+    id                  TEXT PRIMARY KEY,
+    slug                TEXT NOT NULL REFERENCES agents(slug) ON DELETE CASCADE,
+    familia             TEXT NOT NULL,
+    modelo              TEXT NOT NULL,
+    esforco             TEXT NOT NULL,
+    force               INTEGER NOT NULL,
+    passos              TEXT NOT NULL,
+    criada_em           INTEGER NOT NULL,
+    encerrada_em        INTEGER,
+    tipo_confirmacao    TEXT,
+    prazo_confirmacao   REAL,
+    sessao_esperada     TEXT,
+    modelo_confirmado   TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_troca_motor_ativa ON troca_motor(slug)
+    WHERE encerrada_em IS NULL;
+CREATE INDEX IF NOT EXISTS idx_troca_motor_recente ON troca_motor(slug, criada_em DESC);
+
+CREATE TABLE IF NOT EXISTS agent_motor_relato (
+    slug          TEXT PRIMARY KEY REFERENCES agents(slug) ON DELETE CASCADE,
+    session_id    TEXT NOT NULL,
+    modelo        TEXT NOT NULL
 );
 
 -- ============================================================
