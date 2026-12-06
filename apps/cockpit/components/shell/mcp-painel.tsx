@@ -52,8 +52,27 @@ export function PainelMcp({ agentSlug }: { agentSlug: string }) {
   const [busca, setBusca] = useState('');
   const [emVoo, setEmVoo] = useState<ReadonlySet<string>>(new Set());
   const [falha, setFalha] = useState<string | null>(null);
-  const [requerReload, setRequerReload] = useState(false);
+  const [requerReload, setRequerReloadLocal] = useState(false);
   const [reload, setReload] = useState<FaseReload>('ocioso');
+
+  // A recarga pendente sobrevive a sair do painel: o 409 da pergunta aberta manda
+  // responder pela barra do chat, e fechar a gaveta desmonta este componente.
+  const chaveReload = `mcp-reload-pendente:${agentSlug}`;
+  const setRequerReload = useCallback(
+    (pendente: boolean) => {
+      setRequerReloadLocal(pendente);
+      try {
+        if (pendente) sessionStorage.setItem(chaveReload, '1');
+        else sessionStorage.removeItem(chaveReload);
+      } catch {}
+    },
+    [chaveReload],
+  );
+  useEffect(() => {
+    try {
+      if (sessionStorage.getItem(chaveReload) === '1') setRequerReloadLocal(true);
+    } catch {}
+  }, [chaveReload]);
 
   const buscarServidores = useCallback(
     (signal?: AbortSignal) => {
