@@ -16,7 +16,7 @@ HOSTS = {
     "pc": "RicardoBorges@100.118.54.91",
     "note": "ricardo@100.116.209.95",
 }
-SCRIPT_PC = "/home/clawd/repos/ze_claude/pavan/.claude/skills/pc-remoto/scripts/pc.sh"
+SCRIPT_PC = "/home/clawd/repos/ze_claude/ze-shared/.claude/skills/ligar-maquinas/scripts/pc.sh"
 PS_LINUX = """chrome /opt/google/chrome/chrome --user-data-dir=/home/ricardo/.config/ze-chrome
 chrome /opt/google/chrome/chrome --user-data-dir=/home/ricardo/.config/ze-chrome
 chrome /opt/google/chrome/chrome --user-data-dir=/home/ricardo/.config/ze-chrome-sobral
@@ -412,3 +412,12 @@ async def test_arsenal_conta_chromes_pela_lista_do_painel(cliente, bancada):
     resposta = await cliente.get("/api/energia/arsenal/impacto")
     assert resposta.json()["chromes"] == 3
     assert all(c.argumentos[-1] != energia.CHROMES_LINUX for c in executor.chamadas)
+
+
+@pytest.mark.skipif(
+    not energia.os.path.isdir("/home/clawd/repos/ze_claude"), reason="só na VPS, onde mora o script"
+)
+def test_script_da_tomada_do_pc_existe_na_vps():
+    # O pc.sh saiu do pavan para a skill ligar-maquinas em 04/12 e o Desligar PC
+    # do Abertos ficou apontando para o caminho velho (Rica, 06/12).
+    assert energia.os.path.isfile(energia.PC_SCRIPT), energia.PC_SCRIPT

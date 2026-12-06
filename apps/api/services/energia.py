@@ -30,7 +30,7 @@ MAQUINAS = {
 }
 # A tomada mora no HA da VPS; fora dela (Arsenal) o .env aponta para um repasse por SSH.
 PC_SCRIPT = os.environ.get(
-    "PC_SCRIPT", "/home/clawd/repos/ze_claude/pavan/.claude/skills/pc-remoto/scripts/pc.sh"
+    "PC_SCRIPT", "/home/clawd/repos/ze_claude/ze-shared/.claude/skills/ligar-maquinas/scripts/pc.sh"
 )
 CACHE_SEGUNDOS = 15
 TCP_TIMEOUT = 3.0
