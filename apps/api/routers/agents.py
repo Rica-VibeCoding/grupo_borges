@@ -2703,7 +2703,7 @@ def _relanca_com_resume(agent: dict[str, Any]) -> bool:
     O porquê de a família ficar de fora está no comentário da recusa em
     `post_agent_relaunch`.
     """
-    return agent.get("model_family") in {None, "anthropic", "opencode"}
+    return tmux_driver.local_launcher_enabled() or agent.get("model_family") in {None, "anthropic", "opencode"}
 
 
 @router.get("/{slug}/pane/stream")
@@ -4820,7 +4820,7 @@ async def post_agent_relaunch(
     agent = await _get_agent_or_404(request, slug)
     if not payload.confirm:
         raise HTTPException(status_code=400, detail="confirmacao_explicita_obrigatoria")
-    # `codex-proxy` fica DE FORA de propósito, e o motivo é o mesmo que o
+    # Sem lançador local, `codex-proxy` fica de fora, pelo mesmo motivo que o
     # docstring do `/ligar` dá para não montar comando aqui: quem conhece o
     # ambiente dos motores não-Anthropic é o `subir-frota.sh`. O relaunch remonta
     # o comando nesta função e repõe só `_PRESERVED_ENV_VARS` na window nova —

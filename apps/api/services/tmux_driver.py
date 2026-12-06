@@ -1072,6 +1072,12 @@ def _wait_for_cli_banner(pane: libtmux.Pane, cli: AgentCli) -> dict[str, bool]:
     return {"attempted": True, "confirmed": False}
 
 
+def _validate_launch_workspace(workspace_path: str) -> Path:
+    if _UNSAFE_WORKSPACE_CHARS.search(workspace_path):
+        raise libtmux_exc.LibTmuxException("workspace_path contém caracteres inseguros")
+    return validate_workspace(workspace_path, _REPOS_ROOT)
+
+
 def _prepare_cli_launch(
     session_name: str,
     workspace_path: str,
@@ -1083,9 +1089,7 @@ def _prepare_cli_launch(
     """Valida tudo e monta o comando antes de qualquer ação destrutiva."""
     if not _MODEL_PATTERN.fullmatch(model):
         raise ValueError(f"model inválido: {model}")
-    if _UNSAFE_WORKSPACE_CHARS.search(workspace_path):
-        raise libtmux_exc.LibTmuxException("workspace_path contém caracteres inseguros")
-    resolved_workspace = validate_workspace(workspace_path, _REPOS_ROOT)
+    resolved_workspace = _validate_launch_workspace(workspace_path)
 
     try:
         command = _CLI_COMMANDS[cli](model)
@@ -1528,20 +1532,26 @@ def _restart_claude_with_resume_sync(
     resume_session_id: str,
 ) -> dict[str, bool]:
     """Troca a window do agente sem deixar a sessão tmux ficar sem window."""
-    resolved_workspace, resume_command = _prepare_cli_launch(
-        session_name,
-        workspace_path,
-        "claude_code",
-        model,
-        resume_session_id=resume_session_id,
-    )
+    resume_command = None
+    if local_launcher_enabled():
+        resolved_workspace = _validate_launch_workspace(workspace_path)
+        if not _SESSION_ID_PATTERN.fullmatch(resume_session_id):
+            raise ValueError("session_id inválido para claude --resume")
+    else:
+        resolved_workspace, resume_command = _prepare_cli_launch(
+            session_name,
+            workspace_path,
+            "claude_code",
+            model,
+            resume_session_id=resume_session_id,
+        )
     resume_jsonl = _claude_resume_jsonl_path(resolved_workspace, resume_session_id)
     if not resume_jsonl.is_file():
         raise ValueError("session_id não pertence ao workspace atual")
     anchors = _conversation_resume_anchors(resume_jsonl)
     if not anchors:
         raise ValueError("conversa sem texto observável para confirmar o resume")
-    if local_launcher_enabled():
+    if resume_command is None:
         return _local_launch_sync(session_name, "relancar", resume_session_id)
 
     # O shell final continua sendo a rede de segurança caso o Claude saia. Não

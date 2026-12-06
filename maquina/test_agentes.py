@@ -184,14 +184,36 @@ def test_largada_valida_familia_modelo_e_esforco(g, largada, executar_largada, f
 def test_largada_sem_api_preserva_env_e_flags(g, monkeypatch, largada, executar_largada):
     _, api = largada
     api.return_value.request.side_effect = TimeoutError
+    pausa = Mock()
+    monkeypatch.setattr(g.time, "sleep", pausa)
     monkeypatch.setenv("ANTHROPIC_BASE_URL", "http://127.0.0.1:18765")
     a = g.AGENTES["canario"]
     a["flags"] = ["--model=claude-opus-5-5", "--effort", "medium"]
     argv, env = executar_largada()
     assert "--model=claude-opus-5-5" in argv and argv[argv.index("--effort") + 1] == "medium"
     assert env["ANTHROPIC_BASE_URL"] == "http://127.0.0.1:18765"
+    assert api.call_count == 3
+    assert pausa.call_args_list == [call(2), call(2)]
     assert "canario" in (g.ESTADO / "boot.log").read_text()
     assert "card indisponível" in (g.ESTADO / "boot.log").read_text()
+
+
+def test_largada_aplica_card_quando_api_volta_na_terceira_tentativa(g, monkeypatch, largada, executar_largada):
+    _, api = largada
+    api.return_value.getresponse.side_effect = [
+        http.client.RemoteDisconnected,
+        resposta_card(503, {}),
+        resposta_card(200, dict(tmux_session="canario", motor_familia="anthropic", state_model="sonnet")),
+    ]
+    pausa = Mock()
+    monkeypatch.setattr(g.time, "sleep", pausa)
+
+    argv, _ = executar_largada()
+
+    assert argv[argv.index("--model") + 1] == "sonnet"
+    assert api.call_count == 3
+    assert pausa.call_args_list == [call(2), call(2)]
+    assert not (g.ESTADO / "boot.log").exists()
 
 
 def test_largada_anthropic_limpa_env_do_motor(g, largada, executar_largada, tmp_path):
@@ -256,6 +278,7 @@ def test_largada_codex_proxy(g, monkeypatch, largada, executar_largada, modelo, 
         tmux_session="canario", motor_familia="codex-proxy", state_model=modelo,
         motor_esforco="low", codex_reasoning_effort=esforco,
     ))
+    api.side_effect = [api.return_value, Mock(getresponse=Mock(return_value=Mock(status=200)))]
     rodar.side_effect = [subprocess.CompletedProcess([], 0), subprocess.CompletedProcess([], codigo)]
     monkeypatch.setenv("ANTHROPIC_API_KEY", uuid.uuid4().hex)
     monkeypatch.setenv("ANTHROPIC_DEFAULT_OPUS_MODEL", "opus")
@@ -281,6 +304,45 @@ def test_largada_codex_proxy(g, monkeypatch, largada, executar_largada, modelo, 
         assert "falha ao iniciar claude-code-proxy.service" in log
     else:
         assert env["CLAUDE_CODE_EFFORT_LEVEL"] == "xhigh"
+
+
+@pytest.mark.parametrize("pronto", [True, False])
+def test_largada_codex_espera_healthz_apos_start(g, monkeypatch, largada, executar_largada, pronto):
+    rodar, api = largada
+    conexao_card = api.return_value
+    conexao_card.getresponse.return_value = resposta_card(200, dict(
+        tmux_session="canario", motor_familia="codex-proxy", state_model="gpt-6.2-sol[1m]",
+    ))
+    proxy = Mock()
+    proxy.getresponse.side_effect = (
+        [ConnectionRefusedError, Mock(status=503), Mock(status=200)] if pronto else TimeoutError
+    )
+
+    def conectar(host, porta, timeout):
+        if porta == 8002:
+            return conexao_card
+        assert host == "127.0.0.1" and porta == 18765 and 0 < timeout <= 1
+        assert rodar.call_args == call(["systemctl", "--user", "start", "claude-code-proxy.service"])
+        return proxy
+
+    agora = 0
+
+    def dormir(segundos):
+        nonlocal agora
+        agora += segundos
+
+    api.side_effect = conectar
+    monkeypatch.setattr(g, "time", Mock(wraps=g.time, monotonic=lambda: agora, sleep=dormir))
+    argv, _ = executar_largada()
+
+    assert argv[argv.index("--model") + 1] == "gpt-6.2-sol[1m]"
+    assert proxy.request.call_args_list == [call("GET", "/healthz")] * (3 if pronto else 10)
+    assert agora == (2 if pronto else 10)
+    log = g.ESTADO / "boot.log"
+    if pronto:
+        assert not log.exists()
+    else:
+        assert "não respondeu com sucesso a /healthz em 10s" in log.read_text()
 
 
 @pytest.mark.parametrize("modo", [None, 0o644, 0o600])

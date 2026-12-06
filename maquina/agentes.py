@@ -661,11 +661,15 @@ def modelo_de_largada(a, card, familia):
 
 
 def preparar_largada(a, env, flags):
-    try:
-        card = ler_card(a)
-    except (OSError, http.client.HTTPException, ValueError) as exc:
-        boot_log(a, f"card indisponível ({type(exc).__name__}). Usando ambiente e flags locais.")
-        return flags
+    for tentativa in range(3):
+        try:
+            card = ler_card(a)
+            break
+        except (OSError, http.client.HTTPException, ValueError) as exc:
+            if tentativa == 2:
+                boot_log(a, f"card indisponível ({type(exc).__name__}). Usando ambiente e flags locais.")
+                return flags
+            time.sleep(2)
 
     familia = card.get("motor_familia") or card.get("model_family")
     if not familia:
@@ -715,7 +719,23 @@ def preparar_largada(a, env, flags):
                 boot_log(a, f"falha ao iniciar claude-code-proxy.service (código {r.returncode})")
         except (OSError, subprocess.SubprocessError) as exc:
             boot_log(a, f"falha ao iniciar claude-code-proxy.service ({type(exc).__name__})")
+        aguardar_proxy_codex(a)
     return flags_de_largada(flags, card, familia, modelo)
+
+
+def aguardar_proxy_codex(a):
+    limite = time.monotonic() + 10
+    while (restante := limite - time.monotonic()) > 0:
+        try:
+            with contextlib.closing(http.client.HTTPConnection("127.0.0.1", 18765, timeout=min(1, restante))) as proxy:
+                proxy.request("GET", "/healthz")
+                with contextlib.closing(proxy.getresponse()) as resposta:
+                    if 200 <= resposta.status < 300:
+                        return
+        except (OSError, http.client.HTTPException):
+            pass
+        time.sleep(max(0, min(1, limite - time.monotonic())))
+    boot_log(a, "claude-code-proxy não respondeu com sucesso a /healthz em 10s. Prosseguindo com a largada.")
 
 
 def validar_id_troca(valor):

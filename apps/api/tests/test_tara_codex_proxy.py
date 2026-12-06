@@ -7,7 +7,7 @@ muda de comportamento — e por isso está coberto aqui:
   continuava tratando a Tara como Codex CLI mesmo com o yaml já mudado;
 - a cota da assinatura ChatGPT passa a entrar por fora (`scripts/codex-cota`),
   porque o proxy descarta o frame `codex.rate_limits` antes do cliente;
-- o `/relaunch`, barrado para família não-Anthropic, precisa aceitar esta.
+- o `/relaunch` pode delegar ao lançador local, que monta o ambiente do motor.
 """
 
 from __future__ import annotations
@@ -304,6 +304,58 @@ def test_painel_de_agente_anthropic_mantem_o_botao_relancar(tmp_path: Path) -> N
     corpo = client.get("/api/agents/daniel/painel").json()
 
     assert corpo["relaunch_suportado"] is True
+
+
+@pytest.mark.parametrize(("familia", "modelo"), [
+    ("codex-proxy", "gpt-5.6-sol[1m]"),
+    ("opencode", "deepseek-v4.1-flash[1m]"),
+])
+def test_relaunch_local_usa_o_card_do_lancador(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, catalogo_fixo: None,
+    familia: str, modelo: str,
+) -> None:
+    monkeypatch.setenv("COCKPIT_LANCADOR", "/bin/true")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setattr(tmux_driver, "_REPOS_ROOT", tmp_path)
+    workspace = tmp_path / "tara"
+    app = _build_app(tmp_path)
+    app.state.db._sync_agents([DANIEL, {
+        **TARA_PROXY, "workspace_path": str(workspace), "model_family": familia, "model_default": modelo,
+    }])
+    client = TestClient(app)
+    assert client.get("/api/agents/tara/painel").json()["relaunch_suportado"] is True
+
+    session_id = "11111111-1111-4111-8111-111111111111"
+    resume_jsonl = tmux_driver._claude_resume_jsonl_path(workspace, session_id)
+    with (
+        patch("routers.conversas._atual_da_linha", return_value=session_id),
+        patch.object(tmux_driver, "_local_launch_sync", return_value={"attempted": True, "confirmed": True}) as launch,
+    ):
+        resposta = client.post("/api/agents/tara/relaunch", json={"confirm": True})
+        assert resposta.status_code == 409
+        assert "não pertence ao workspace atual" in resposta.json()["detail"]
+        launch.assert_not_called()
+
+        resume_jsonl.parent.mkdir(parents=True)
+        resume_jsonl.write_text('{"type":"user","message":{"content":"texto da conversa que será retomada"}}\n')
+        resposta = client.post("/api/agents/tara/relaunch", json={"confirm": True})
+
+    assert resposta.status_code == 200, resposta.text
+    assert resposta.json()["session_id"] == session_id
+    assert resposta.json()["tmux_delivered"] is True
+    launch.assert_called_once_with("tara", "relancar", session_id)
+
+
+@pytest.mark.parametrize(("workspace", "session_id", "erro"), [
+    ("../fora", "11111111-1111-4111-8111-111111111111", "workspace_path fora de"),
+    ("tara", "../conversa", "session_id inválido"),
+])
+def test_relaunch_local_valida_workspace_e_id(tmp_path, monkeypatch, workspace, session_id, erro) -> None:
+    monkeypatch.setenv("COCKPIT_LANCADOR", "/bin/true")
+    monkeypatch.setattr(tmux_driver, "_REPOS_ROOT", tmp_path)
+    with patch.object(tmux_driver, "_local_launch_sync") as launch, pytest.raises(ValueError, match=erro):
+        tmux_driver._restart_claude_with_resume_sync("tara", str(tmp_path / workspace), "gpt-5.6-sol[1m]", session_id)
+    launch.assert_not_called()
 
 
 def test_sync_limpa_state_model_de_quem_virou_codex_proxy(tmp_path: Path) -> None:
