@@ -57,9 +57,15 @@ def iniciar(caixa: Path, sid: str, id: UUID, pergunta: str) -> str | None:
         return "mod_ausente"
     with _travar(caixa):
         arquivo = caixa / f"{sid}.{id}.pergunta"
-        if _mtime(arquivo.with_suffix(".resultado")) is not None:
-            return None
+        final = arquivo.with_suffix(".resultado")
+        entregue = _mtime(final)
         agora = time.time()
+        if entregue is not None:
+            if agora - entregue < _RETENCAO_RESULTADO_S:
+                return None
+            arquivo.unlink(missing_ok=True)
+            arquivo.with_suffix(".resposta").unlink(missing_ok=True)
+            final.unlink(missing_ok=True)
         vivo = _mtime(caixa / f"{sid}.vivo")
         if vivo is None or agora - vivo >= _VALIDADE_VIVO_S:
             return "mod_ausente"
@@ -85,7 +91,10 @@ def consultar(caixa: Path, sid: str, id: UUID) -> dict[str, str | bool] | None:
         if entregue is not None:
             if time.time() - entregue >= _RETENCAO_RESULTADO_S:
                 return None
-            return json.loads(final.read_text(encoding="utf-8"))
+            try:
+                return json.loads(final.read_text(encoding="utf-8"))
+            except FileNotFoundError:
+                return None
 
         enviada = _mtime(pergunta)
         if enviada is None:
@@ -103,6 +112,8 @@ def consultar(caixa: Path, sid: str, id: UUID) -> dict[str, str | bool] | None:
                 ):
                     raise ValueError("resposta inválida")
                 resultado = {"estado": "respondida", "ok": dados["ok"], "texto": dados["texto"]}
+            except FileNotFoundError:
+                return None
             except ValueError:
                 resultado = {"estado": "falhou", "texto": "O mod enviou uma resposta inválida."}
         elif time.time() - enviada >= PRAZO_RESPOSTA_S:

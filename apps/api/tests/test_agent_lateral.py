@@ -154,6 +154,64 @@ async def test_resultado_final_fica_por_60_segundos_sem_reabrir_pergunta(client,
     assert not list(caixa.glob(f"{SID}.{pedido['id']}.*"))
 
 
+@pytest.mark.parametrize("com_residuos", [False, True], ids=["sem-residuos", "com-residuos"])
+async def test_post_reabre_id_com_resultado_vencido(client, caixa, monkeypatch, com_residuos):
+    agora = int(time.time())
+    monkeypatch.setattr(lateral, "time", SimpleNamespace(time=lambda: agora))
+    (caixa / f"{SID}.vivo").touch()
+    pedido = _pedido()
+    consulta = f"{URL}/{pedido['id']}"
+    pergunta = _pergunta(caixa, pedido)
+    assert (await client.post(URL, json=pedido)).status_code == 202
+    resposta = _responder(pergunta)
+    assert (await client.get(consulta)).status_code == 200
+
+    final = pergunta.with_suffix(".resultado")
+    os.utime(final, (agora - 60, agora - 60))
+    if com_residuos:
+        pergunta.write_text(json.dumps({"pergunta": pedido["pergunta"]}), encoding="utf-8")
+        _responder(pergunta)
+
+    pedido["pergunta"] = "Qual era o comando?"
+    reenvio = await client.post(URL, json=pedido)
+    assert reenvio.status_code == 202
+    assert reenvio.json() == {"estado": "pensando"}
+    assert json.loads(pergunta.read_text()) == {"pergunta": pedido["pergunta"]}
+    assert not final.exists() and not resposta.exists()
+
+
+@pytest.mark.parametrize("sufixo", [".resposta", ".resultado"])
+async def test_get_retorna_404_se_arquivo_some_antes_da_leitura(app, client, caixa, monkeypatch, sufixo):
+    (caixa / f"{SID}.vivo").touch()
+    pedido = _pedido()
+    consulta = f"{URL}/{pedido['id']}"
+    pergunta = _pergunta(caixa, pedido)
+    assert (await client.post(URL, json=pedido)).status_code == 202
+    resposta = _responder(pergunta)
+    if sufixo == ".resultado":
+        assert (await client.get(consulta)).status_code == 200
+    else:
+        _envelhecer(pergunta, 610)
+        _envelhecer(resposta, 605)
+
+    arquivo = pergunta.with_suffix(sufixo)
+    ler = Path.read_text
+
+    def apagar_antes_de_ler(caminho, *args, **kwargs):
+        if caminho == arquivo:
+            caminho.unlink()
+        return ler(caminho, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", apagar_antes_de_ler)
+    transporte = ASGITransport(app=app, raise_app_exceptions=False)
+    async with AsyncClient(transport=transporte, base_url="http://test") as cliente:
+        get = await cliente.get(consulta)
+    assert not arquivo.exists()
+    assert get.status_code == 404
+    assert get.json() == {"detail": "lateral_nao_encontrada"}
+    assert not pergunta.with_suffix(".resultado").exists()
+
+
 async def test_post_exige_sinal_recente_da_sessao_confirmada(client, caixa):
     (caixa / f"{OUTRO_SID}.vivo").touch()
     vivo = caixa / f"{SID}.vivo"
