@@ -30,6 +30,7 @@ def g(tmp_path, monkeypatch):
     spec.loader.exec_module(modulo)
     modulo.ESTADO = tmp_path / "estado"
     modulo.PROC = tmp_path / "proc"
+    modulo.OPENCODE_ENV = tmp_path / "opencode.env"
     return modulo
 
 
@@ -126,9 +127,25 @@ def resposta_card(status, payload):
     return Mock(status=status, read=Mock(return_value=json.dumps(payload).encode()))
 
 
+@pytest.fixture
+def executar_largada(g, monkeypatch, largada):
+    rodar, _ = largada
+
+    def executar(acao="ligar"):
+        getattr(g, acao)(g.AGENTES["canario"])
+        argv = rodar.call_args.args[0]
+        monkeypatch.setattr(g.sys, "argv", argv[argv.index("--exec") - 1:])
+        execve = Mock()
+        monkeypatch.setattr(g.os, "execve", execve)
+        assert g.main() == 0
+        return execve.call_args.args[1:]
+
+    return executar
+
+
 @pytest.mark.parametrize("acao", ["ligar", "relancar"])
-def test_largada_aplica_card_pela_sessao_mesmo_com_slug_diferente(g, monkeypatch, largada, acao):
-    rodar, api = largada
+def test_largada_aplica_card_pela_sessao_mesmo_com_slug_diferente(g, monkeypatch, largada, executar_largada, acao):
+    _, api = largada
     monkeypatch.setattr(g, "desligar", Mock())
     card = dict(slug="canarinho", tmux_session="canario", motor_familia="anthropic",
                 state_model="sonnet", motor_esforco="xhigh")
@@ -137,9 +154,7 @@ def test_largada_aplica_card_pela_sessao_mesmo_com_slug_diferente(g, monkeypatch
     a = g.AGENTES["canario"]
     a["flags"] = ["--model=claude-opus-5-5", "--effort", "medium", "--settings", "/local/settings.json"]
 
-    getattr(g, acao)(a)
-
-    argv = rodar.call_args.args[0]
+    argv, _ = executar_largada(acao)
     assert "--model=claude-opus-5-5" not in argv and "medium" not in argv
     assert argv[argv.index("--model") + 1] == "sonnet"
     assert argv[argv.index("--effort") + 1] == "xhigh"
@@ -153,31 +168,142 @@ def test_largada_aplica_card_pela_sessao_mesmo_com_slug_diferente(g, monkeypatch
 @pytest.mark.parametrize(("familia", "modelo", "esforco", "esperado"), [
     (None, "sonnet $(invalido)", "high", ("claude-opus-5-5", "high")),
     (None, "opus[1m]", ["max"], ("opus[1m]", "medium")),
-    ("opencode", "sonnet", "high", ("claude-opus-5-5", "medium")),
 ])
-def test_largada_valida_familia_modelo_e_esforco(g, largada, familia, modelo, esforco, esperado):
-    rodar, api = largada
+def test_largada_valida_familia_modelo_e_esforco(g, largada, executar_largada, familia, modelo, esforco, esperado):
+    _, api = largada
     api.return_value.getresponse.return_value = resposta_card(200, dict(
         tmux_session="canario", model_family=familia, state_model=modelo, motor_esforco=esforco,
     ))
     a = g.AGENTES["canario"]
     a["flags"] = ["--model", "claude-opus-5-5", "--effort", "medium"]
-    g.ligar(a)
-    argv = rodar.call_args.args[0]
+    argv, _ = executar_largada()
     assert (argv[argv.index("--model") + 1], argv[argv.index("--effort") + 1]) == esperado
     assert modelo not in argv or modelo == esperado[0]
 
 
-def test_largada_sem_api_preserva_flags_e_registra_fallback(g, largada):
-    rodar, api = largada
+def test_largada_sem_api_preserva_env_e_flags(g, monkeypatch, largada, executar_largada):
+    _, api = largada
     api.return_value.request.side_effect = TimeoutError
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", "http://127.0.0.1:18765")
     a = g.AGENTES["canario"]
     a["flags"] = ["--model=claude-opus-5-5", "--effort", "medium"]
-    assert g.ligar(a).startswith("Ligado")
-    argv = rodar.call_args.args[0]
+    argv, env = executar_largada()
     assert "--model=claude-opus-5-5" in argv and argv[argv.index("--effort") + 1] == "medium"
+    assert env["ANTHROPIC_BASE_URL"] == "http://127.0.0.1:18765"
     assert "canario" in (g.ESTADO / "boot.log").read_text()
     assert "card indisponível" in (g.ESTADO / "boot.log").read_text()
+
+
+def test_largada_anthropic_limpa_env_do_motor(g, largada, executar_largada, tmp_path):
+    _, api = largada
+    api.return_value.getresponse.return_value = resposta_card(200, dict(
+        tmux_session="canario", motor_familia="anthropic", model_family="codex-proxy",
+    ))
+    arquivo = tmp_path / "agente.env"
+    arquivo.write_text("".join(f"{nome}=residuo\n" for nome in g.MOTOR_CHAVES) + "OUTRA_VAR=local\n")
+    arquivo.chmod(0o600)
+    g.AGENTES["canario"]["env_arquivo"] = str(arquivo)
+
+    _, env = executar_largada()
+
+    assert not set(g.MOTOR_CHAVES).intersection(env)
+    assert env["OUTRA_VAR"] == "local"
+
+
+@pytest.mark.parametrize(("modelo", "esforco", "esperado"), [
+    ("deepseek-v4.1-flash", "high", "deepseek-v4.1-flash"),
+    ("sonnet", "medium", "deepseek-v4.1-flash[1m]"),
+])
+def test_largada_opencode(g, monkeypatch, largada, executar_largada, modelo, esforco, esperado):
+    _, api = largada
+    api.return_value.getresponse.return_value = resposta_card(200, dict(
+        tmux_session="canario", model_family="opencode", state_model=modelo, motor_esforco=esforco,
+    ))
+    chave = uuid.uuid4().hex
+    g.OPENCODE_ENV.write_text(f"ANTHROPIC_API_KEY={chave}\nOUTRA_VAR=ignorada\n")
+    g.OPENCODE_ENV.chmod(0o600)
+    monkeypatch.setenv("ANTHROPIC_AUTH_TOKEN", "unused")
+    monkeypatch.delenv("OUTRA_VAR", raising=False)
+    g.AGENTES["canario"]["flags"] = ["--model", "opus", "--effort=low"]
+
+    argv, env = executar_largada()
+
+    if env.get("ANTHROPIC_API_KEY") != chave or any(chave in arg for arg in argv):
+        pytest.fail("A credencial deve chegar apenas pelo ambiente")
+    assert not {"ANTHROPIC_AUTH_TOKEN", "OUTRA_VAR"}.intersection(env)
+    assert env["ANTHROPIC_BASE_URL"] == "https://opencode.ai/zen/go"
+    assert all(env.get(nome) == esperado for nome in g.MOTOR_MODELO_VARS)
+    assert env["ANTHROPIC_DEFAULT_OPUS_MODEL_NAME"] == "DeepSeek V4.1-Flash (OpenCode Go)"
+    assert env["ANTHROPIC_DEFAULT_OPUS_MODEL_DESCRIPTION"] == f"Motor {esperado}"
+    assert env["ENABLE_TOOL_SEARCH"] == "false"
+    assert env["CLAUDE_CODE_AUTO_COMPACT_WINDOW"] == "1048576"
+    assert "--effort=low" not in argv and "opus" not in argv
+    assert argv[argv.index("--model") + 1] == esperado
+    if esforco == "high":
+        assert argv[argv.index("--effort") + 1] == "high"
+    else:
+        assert "--effort" not in argv
+        assert f"Usando {esperado}" in (g.ESTADO / "boot.log").read_text()
+
+
+@pytest.mark.parametrize(("modelo", "esforco", "esperado", "codigo"), [
+    ("gpt-6-astra[1m]", "xhigh", "gpt-6-astra[1m]", 0),
+    (None, "ultra", "gpt-6.2-sol[1m]", 1),
+])
+def test_largada_codex_proxy(g, monkeypatch, largada, executar_largada, modelo, esforco, esperado, codigo):
+    rodar, api = largada
+    api.return_value.getresponse.return_value = resposta_card(200, dict(
+        tmux_session="canario", motor_familia="codex-proxy", state_model=modelo,
+        motor_esforco="low", codex_reasoning_effort=esforco,
+    ))
+    rodar.side_effect = [subprocess.CompletedProcess([], 0), subprocess.CompletedProcess([], codigo)]
+    monkeypatch.setenv("ANTHROPIC_API_KEY", uuid.uuid4().hex)
+    monkeypatch.setenv("ANTHROPIC_DEFAULT_OPUS_MODEL", "opus")
+    monkeypatch.setenv("CLAUDE_CODE_EFFORT_LEVEL", "medium")
+    g.AGENTES["canario"]["flags"] = ["--model=opus", "--effort", "high"]
+
+    argv, env = executar_largada()
+
+    assert rodar.call_args == call(["systemctl", "--user", "start", "claude-code-proxy.service"])
+    assert not {"ANTHROPIC_API_KEY", "ANTHROPIC_DEFAULT_OPUS_MODEL"}.intersection(env)
+    assert env["ANTHROPIC_BASE_URL"] == "http://127.0.0.1:18765"
+    assert env["ANTHROPIC_AUTH_TOKEN"] == "unused"
+    assert env["ANTHROPIC_MODEL"] == argv[argv.index("--model") + 1] == esperado
+    assert env["ANTHROPIC_SMALL_FAST_MODEL"] == "gpt-5.6-luna[1m]"
+    assert env["ENABLE_TOOL_SEARCH"] == "false"
+    assert env["CLAUDE_CODE_AUTO_COMPACT_WINDOW"] == "272000"
+    assert env["CLAUDE_CODE_DISABLE_NONSTREAMING_FALLBACK"] == "1"
+    assert "--model=opus" not in argv and "--effort" not in argv and "high" not in argv
+    if codigo:
+        assert "CLAUDE_CODE_EFFORT_LEVEL" not in env
+        log = (g.ESTADO / "boot.log").read_text()
+        assert f"Usando {esperado}" in log
+        assert "falha ao iniciar claude-code-proxy.service" in log
+    else:
+        assert env["CLAUDE_CODE_EFFORT_LEVEL"] == "xhigh"
+
+
+@pytest.mark.parametrize("modo", [None, 0o644, 0o600])
+def test_largada_opencode_sem_chave_preserva_env_e_flags(g, monkeypatch, largada, executar_largada, modo):
+    _, api = largada
+    api.return_value.getresponse.return_value = resposta_card(200, dict(
+        tmux_session="canario", motor_familia="opencode", state_model="deepseek-v4.1-flash[1m]",
+    ))
+    if modo is not None:
+        g.OPENCODE_ENV.write_text(f"ANTHROPIC_API_KEY={uuid.uuid4().hex}\n" if modo == 0o644 else "# sem chave\n")
+        g.OPENCODE_ENV.chmod(modo)
+    chave_local = uuid.uuid4().hex
+    monkeypatch.setenv("ANTHROPIC_API_KEY", chave_local)
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", "http://127.0.0.1:18765")
+    g.AGENTES["canario"]["flags"] = ["--model=opus", "--effort", "high"]
+
+    argv, env = executar_largada()
+
+    if env.get("ANTHROPIC_API_KEY") != chave_local:
+        pytest.fail("A credencial local deve ser preservada")
+    assert env["ANTHROPIC_BASE_URL"] == "http://127.0.0.1:18765"
+    assert "--model=opus" in argv and argv[argv.index("--effort") + 1] == "high"
+    assert "credencial do OpenCode indisponível" in (g.ESTADO / "boot.log").read_text()
 
 
 @pytest.mark.parametrize("troca_id", [str(uuid.UUID(int=123)), None, "-" * 36])

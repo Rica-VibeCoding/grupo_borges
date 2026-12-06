@@ -114,19 +114,21 @@ async def test_escolha_invalida_nao_toca_no_agente(cockpit, mudanca, motivo):
 
 
 @pytest.mark.parametrize("familia", ["codex-proxy", "opencode"])
-async def test_lancador_local_recusa_troca_para_familia_nao_anthropic(cockpit, monkeypatch, familia):
+async def test_lancador_local_aceita_troca_para_outra_familia(cockpit, monkeypatch, familia):
     client, db, _, desligar, boot = cockpit
     monkeypatch.setenv("COCKPIT_LANCADOR", "/opt/agente.sh")
     escolha = ESCOLHA if familia == "codex-proxy" else {
         "familia": familia, "modelo": "deepseek-v4.1-flash[1m]", "esforco": "high",
     }
     resposta = await client.post(TROCA, json=escolha)
-    assert resposta.status_code == 422
-    assert "lançador local só permite trocar para a família Anthropic" in resposta.json()["detail"]
-    assert await db.troca_motor_atual("pavan") is None
-    assert (await db.get_agent("pavan"))["state_model"] == "claude-opus-5-5"
-    desligar.assert_not_called()
-    boot.assert_not_called()
+    assert resposta.status_code == 202
+    atual = await esperar(client, lambda op: op["passos"][4]["estado"] == "ok")
+    modelo = MODELO if familia == "codex-proxy" else escolha["modelo"]
+    card = await db.get_agent("pavan")
+    assert card["motor_familia"] == familia and card["state_model"] == modelo
+    assert atual["tipo"] == "boot"
+    desligar.assert_awaited_once_with("pane-pavan")
+    boot.assert_awaited_once_with("pane-pavan", model=None, troca_motor_id=resposta.json()["id"])
 
 
 async def test_ocupado_exige_force_e_so_reserva_uma_operacao(cockpit):

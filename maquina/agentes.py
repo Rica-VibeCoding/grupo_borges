@@ -27,6 +27,19 @@ MODELO_ANTHROPIC = re.compile(
     r"(?:claude-(?:[0-9]+-)*)?(?:fable|opus|sonnet|haiku)(?:-[0-9]+)*(?:-latest)?(?:\[1m\])?"
 )
 ESFORCOS_ANTHROPIC = {"low", "medium", "high", "xhigh", "max"}
+ESFORCOS_OPENCODE = {"low", "high", "max"}
+OPENCODE_ENV = Path.home() / ".config/cockpit-maquina/opencode.env"
+MOTOR_MODELO_VARS = (
+    "ANTHROPIC_MODEL", "ANTHROPIC_DEFAULT_OPUS_MODEL", "ANTHROPIC_DEFAULT_SONNET_MODEL",
+    "ANTHROPIC_DEFAULT_HAIKU_MODEL", "ANTHROPIC_DEFAULT_FABLE_MODEL", "CLAUDE_CODE_SUBAGENT_MODEL",
+)
+MOTOR_CHAVES = (
+    *MOTOR_MODELO_VARS, "ANTHROPIC_BASE_URL", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN",
+    "ANTHROPIC_DEFAULT_OPUS_MODEL_NAME", "ANTHROPIC_DEFAULT_OPUS_MODEL_DESCRIPTION",
+    "ANTHROPIC_SMALL_FAST_MODEL", "CLAUDE_CODE_MAX_CONTEXT_TOKENS", "CLAUDE_CODE_AUTO_COMPACT_WINDOW",
+    "ENABLE_TOOL_SEARCH", "CLAUDE_CODE_DISABLE_NONSTREAMING_FALLBACK", "CLAUDE_CODE_EFFORT_LEVEL",
+)
+MODELOS_PADRAO = {"opencode": "deepseek-v4.1-flash[1m]", "codex-proxy": "gpt-6.2-sol[1m]"}
 PROC = Path("/proc")
 
 
@@ -74,23 +87,29 @@ CONFIG = configurar()
 AGENTES = {a["id"]: a for a in CONFIG["agentes"]}
 
 
-def ambiente(a):
+def ler_env_arquivo(caminho):
     """KEY=VALUE literal, sem shell/expansão; erros nunca incluem valores."""
+    env = {}
+    fd = os.open(caminho, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, encoding="utf-8", errors="replace") as f:
+        info = os.fstat(f.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != 0o600:
+            raise ValueError("env_arquivo exige arquivo regular do usuário em modo 600")
+        for numero, linha in enumerate(f, 1):
+            linha = linha.rstrip("\r\n")
+            if not linha.strip() or linha.lstrip().startswith("#"):
+                continue
+            nome, separador, valor = linha.partition("=")
+            if not separador or not ENV_NOME.fullmatch(nome) or "\0" in valor or "\ufffd" in linha:
+                raise ValueError(f"env_arquivo inválido na linha {numero}")
+            env[nome] = valor
+    return env
+
+
+def ambiente(a):
     env = os.environ.copy()
     if a.get("env_arquivo"):
-        fd = os.open(a["env_arquivo"], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-        with os.fdopen(fd, encoding="utf-8", errors="replace") as f:
-            info = os.fstat(f.fileno())
-            if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != 0o600:
-                raise ValueError("env_arquivo exige arquivo regular do usuário em modo 600")
-            for numero, linha in enumerate(f, 1):
-                linha = linha.rstrip("\r\n")
-                if not linha.strip() or linha.lstrip().startswith("#"):
-                    continue
-                nome, separador, valor = linha.partition("=")
-                if not separador or not ENV_NOME.fullmatch(nome) or "\0" in valor or "\ufffd" in linha:
-                    raise ValueError(f"env_arquivo inválido na linha {numero}")
-                env[nome] = valor
+        env.update(ler_env_arquivo(a["env_arquivo"]))
     for nome in a.get("env_remover", []):
         env.pop(nome, None)
     env["PATH"] = CONFIG["path"]
@@ -591,25 +610,26 @@ def ler_card(a):
     raise ValueError("card ausente ou ambíguo para a sessão")
 
 
-def flags_de_largada(a):
-    flags = a["flags"]
-    try:
-        card = ler_card(a)
-    except (OSError, http.client.HTTPException, ValueError) as exc:
-        with contextlib.suppress(OSError):
-            with (ESTADO / "boot.log").open("a") as log:
-                log.write(f"{time.strftime('%Y-%m-%dT%H:%M:%S%z')} {a['id']} "
-                          f"card indisponível ({type(exc).__name__}); usando flags locais\n")
-        return flags
-    if (card.get("motor_familia") or card.get("model_family") or "anthropic") != "anthropic":
-        return flags
+def boot_log(a, mensagem):
+    with contextlib.suppress(OSError):
+        ESTADO.mkdir(parents=True, exist_ok=True, mode=0o700)
+        with (ESTADO / "boot.log").open("a") as log:
+            log.write(f"{time.strftime('%Y-%m-%dT%H:%M:%S%z')} {a['id']} {mensagem}\n")
 
-    modelo, esforco = card.get("state_model"), card.get("motor_esforco")
-    valores = {}
-    if isinstance(modelo, str) and len(modelo) <= 100 and MODELO_ANTHROPIC.fullmatch(modelo):
-        valores["--model"] = modelo
-    if isinstance(esforco, str) and esforco in ESFORCOS_ANTHROPIC:
-        valores["--effort"] = esforco
+
+def flags_de_largada(flags, card, familia, modelo):
+    esforco = card.get("motor_esforco")
+    if familia == "anthropic":
+        modelo = card.get("state_model")
+        valores = {}
+        if isinstance(modelo, str) and len(modelo) <= 100 and MODELO_ANTHROPIC.fullmatch(modelo):
+            valores["--model"] = modelo
+        if isinstance(esforco, str) and esforco in ESFORCOS_ANTHROPIC:
+            valores["--effort"] = esforco
+    else:
+        valores = {"--model": modelo, "--effort": None}
+        if familia == "opencode" and isinstance(esforco, str) and esforco in ESFORCOS_OPENCODE:
+            valores["--effort"] = esforco
     if not valores:
         return flags
 
@@ -623,8 +643,79 @@ def flags_de_largada(a):
             i += 1
         i += 1
     for nome, valor in valores.items():
-        novas.extend((nome, valor))
+        if valor is not None:
+            novas.extend((nome, valor))
     return novas + flags[i:]
+
+
+def modelo_de_largada(a, card, familia):
+    modelo = card.get("state_model")
+    if isinstance(modelo, str) and "\0" not in modelo:
+        if familia == "opencode" and modelo.removesuffix("[1m]") == "deepseek-v4.1-flash":
+            return modelo
+        if familia == "codex-proxy" and modelo.startswith("gpt-"):
+            return modelo
+    modelo = MODELOS_PADRAO[familia]
+    boot_log(a, f"Modelo ausente ou fora da família {familia}. Usando {modelo}.")
+    return modelo
+
+
+def preparar_largada(a, env, flags):
+    try:
+        card = ler_card(a)
+    except (OSError, http.client.HTTPException, ValueError) as exc:
+        boot_log(a, f"card indisponível ({type(exc).__name__}). Usando ambiente e flags locais.")
+        return flags
+
+    familia = card.get("motor_familia") or card.get("model_family")
+    if not familia:
+        return flags_de_largada(flags, card, "anthropic", None)
+    if familia not in ("anthropic", "opencode", "codex-proxy"):
+        return flags
+    if familia == "opencode":
+        try:
+            chave = ler_env_arquivo(OPENCODE_ENV).get("ANTHROPIC_API_KEY", "")
+        except (OSError, ValueError):
+            chave = ""
+        if not chave.strip():
+            boot_log(a, "credencial do OpenCode indisponível. Usando ambiente e flags locais.")
+            return flags
+
+    for nome in MOTOR_CHAVES:
+        env.pop(nome, None)
+    modelo = None
+    if familia == "opencode":
+        modelo = modelo_de_largada(a, card, familia)
+        env.update(dict.fromkeys(MOTOR_MODELO_VARS, modelo))
+        env.update(
+            ANTHROPIC_BASE_URL="https://opencode.ai/zen/go",
+            ANTHROPIC_API_KEY=chave,
+            ANTHROPIC_DEFAULT_OPUS_MODEL_NAME="DeepSeek V4.1-Flash (OpenCode Go)",
+            ANTHROPIC_DEFAULT_OPUS_MODEL_DESCRIPTION=f"Motor {modelo}",
+            ENABLE_TOOL_SEARCH="false",
+            CLAUDE_CODE_AUTO_COMPACT_WINDOW="1048576",
+        )
+    elif familia == "codex-proxy":
+        modelo = modelo_de_largada(a, card, familia)
+        env.update(
+            ANTHROPIC_BASE_URL="http://127.0.0.1:18765",
+            ANTHROPIC_AUTH_TOKEN="unused",
+            ANTHROPIC_MODEL=modelo,
+            ANTHROPIC_SMALL_FAST_MODEL="gpt-5.6-luna[1m]",
+            ENABLE_TOOL_SEARCH="false",
+            CLAUDE_CODE_AUTO_COMPACT_WINDOW="272000",
+            CLAUDE_CODE_DISABLE_NONSTREAMING_FALLBACK="1",
+        )
+        esforco = card.get("codex_reasoning_effort")
+        if isinstance(esforco, str) and esforco in ESFORCOS_ANTHROPIC:
+            env["CLAUDE_CODE_EFFORT_LEVEL"] = esforco
+        try:
+            r = rodar(["systemctl", "--user", "start", "claude-code-proxy.service"])
+            if r.returncode:
+                boot_log(a, f"falha ao iniciar claude-code-proxy.service (código {r.returncode})")
+        except (OSError, subprocess.SubprocessError) as exc:
+            boot_log(a, f"falha ao iniciar claude-code-proxy.service ({type(exc).__name__})")
+    return flags_de_largada(flags, card, familia, modelo)
 
 
 def validar_id_troca(valor):
@@ -659,7 +750,7 @@ def ligar(a, resume=None, nova=False, _locked=False, *, troca_motor_id=None):
                "/usr/bin/python3", str(PASTA / "agentes.py"), "--exec", a["id"]]
         if troca_motor_id is not None:
             cmd.append("--troca-motor-id=" + troca_motor_id)
-        cmd += ["--dangerously-skip-permissions", *flags_de_largada(a)]
+        cmd += ["--dangerously-skip-permissions", *a["flags"]]
         try:
             sid = (ESTADO / (a["id"] + ".session")).read_text().strip()
         except FileNotFoundError:
@@ -784,6 +875,8 @@ def main():
             troca_motor_id = args.pop(0).partition("=")[2]
             validar_id_troca(troca_motor_id)
             env["FROTA_TROCA_ID"] = troca_motor_id
+        # Uma leitura do card para o ambiente e as flags da mesma largada.
+        args = preparar_largada(a, env, args)
         os.execve(CONFIG["claude"], [CONFIG["claude"], *args], env)
         return 0
     if sys.argv[1:] == ["--boot"]:

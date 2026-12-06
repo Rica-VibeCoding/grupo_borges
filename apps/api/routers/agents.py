@@ -948,12 +948,7 @@ async def get_agent_painel(slug: str, request: Request) -> AgentPainelResponse:
         asyncio.to_thread(_read_agent_permission),
         quotas_task,
         asyncio.to_thread(_build_agent_subagents, agent.get("workspace_path")),
-        # Com o lançador local (Arsenal) a troca só aceita Anthropic: as outras
-        # famílias nem aparecem na gaveta.
-        asyncio.to_thread(lambda: {
-            f: motor_catalog.catalogo(f) for f in motor_catalog.FAMILIAS
-            if f == "anthropic" or not tmux_driver.local_launcher_enabled()
-        }),
+        asyncio.to_thread(lambda: {f: motor_catalog.catalogo(f) for f in motor_catalog.FAMILIAS}),
         db.ultimos_modelos_por_familia(slug),
     )
     if model_default := agent.get("model_default"):
@@ -5031,10 +5026,6 @@ def _fallback_da_largada(op_id: str) -> str | None:
 async def post_troca_de_motor(
     slug: str, payload: TrocaDeMotorRequest, request: Request,
 ) -> dict[str, Any]:
-    if tmux_driver.local_launcher_enabled() and payload.familia != "anthropic":
-        raise HTTPException(
-            status_code=422, detail="O lançador local só permite trocar para a família Anthropic.",
-        )
     try:
         escolha = await asyncio.to_thread(
             motor_catalog.escolher, payload.familia, payload.modelo, payload.esforco,
