@@ -12,6 +12,8 @@ dois casos, e a forma na tela é esta — o modal é SEMPRE o fim do pane, nada
        ❯ 1. Yes, switch to Haiku 4.5      |  ❯ 1. Yes, switch to medium
          2. No, go back
 
+No CC 2.1.337, o modal termina com o rodapé "Enter to confirm · Esc to cancel".
+
 - Aparece com o agente OCIOSO também: basta a conversa ter cache no modelo
   (ou esforço) atual. Sessão sem turno no modelo atual troca sem perguntar.
 - Nasce com o foco em "1. Yes". `Down`/`Up` movem o `❯`; `Enter` escolhe o
@@ -40,6 +42,7 @@ _CURSOR = r"[❯>›]"
 _TITULO = re.compile(r"^\s*(Switch model\?|Change effort level\?)\s*$")
 _SIM = re.compile(rf"^\s*(?P<foco>{_CURSOR})?\s*1\.\s+Yes, switch to (?P<destino>.+?)\s*$")
 _NAO = re.compile(rf"^\s*(?P<foco>{_CURSOR})?\s*2\.\s+No, go back\s*$")
+_RODAPE = "Enter to confirm · Esc to cancel"
 # Título, subtítulo e o corpo (que pode quebrar em várias linhas em pane
 # estreito) cabem com folga; mais que isso é outro texto, não este modal.
 _MAX_LINHAS_ENTRE_TITULO_E_OPCOES = 12
@@ -64,15 +67,16 @@ class PerguntaMotor:
 def detecta_pergunta_motor(texto: str | None) -> PerguntaMotor | None:
     """Devolve a pergunta aberta no FIM do pane, ou None.
 
-    Só vale o modal que é a última coisa na tela: "2. No, go back" tem de ser
-    a última linha não vazia, com "1. Yes, switch to X" logo acima e o título
-    pouco antes. Texto igual mais acima (transcrito, colado, citado numa
-    conversa) não conta — responder a uma pergunta que não está aberta é
-    mandar tecla solta para o agente.
+    Só vale o modal no fim da tela. A única linha não vazia que pode vir
+    depois de "2. No, go back" é o rodapé conhecido. A opção "1. Yes, switch
+    to X" vem logo acima, com o título pouco antes. Texto igual mais acima
+    (transcrito, colado, citado numa conversa) não conta.
     """
     if not texto:
         return None
     linhas = [linha for linha in texto.splitlines() if linha.strip()]
+    if linhas and linhas[-1].strip() == _RODAPE:
+        linhas.pop()
     if len(linhas) < 3:
         return None
     nao = _NAO.match(linhas[-1])

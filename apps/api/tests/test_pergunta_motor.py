@@ -57,8 +57,26 @@ def test_modal_de_modelo_aberto_no_meio_do_turno() -> None:
     assert pergunta == PerguntaMotor(tipo="modelo", destino="Haiku 4.5", opcao_em_foco="sim")
 
 
-def test_modal_de_esforco_traz_o_nivel_cru() -> None:
-    assert detecta_pergunta_motor(_tela("esforco-ocioso")) == PerguntaMotor(
+def test_modal_de_modelo_com_rodape_do_cc_2_1_337() -> None:
+    # Fim do pane capturado no CC 2.1.337.
+    texto = """  Switch model?
+  Your next response will be slower and use more tokens
+
+  This conversation is cached for the current model. Switching to Sonnet 5.5 means the full history gets re-read.
+
+  ❯ 1. Yes, switch to Sonnet 5.5
+    2. No, go back
+
+  Enter to confirm · Esc to cancel
+"""
+    assert detecta_pergunta_motor(texto) == PerguntaMotor(
+        tipo="modelo", destino="Sonnet 5.5", opcao_em_foco="sim"
+    )
+
+
+@pytest.mark.parametrize("rodape", ["", "\n   Enter to confirm · Esc to cancel\n"])
+def test_modal_de_esforco_traz_o_nivel_cru(rodape: str) -> None:
+    assert detecta_pergunta_motor(_tela("esforco-ocioso") + rodape) == PerguntaMotor(
         tipo="esforco", destino="medium", opcao_em_foco="sim"
     )
 
@@ -68,10 +86,17 @@ def test_tela_depois_da_resposta_nao_tem_pergunta(nome: str) -> None:
     assert detecta_pergunta_motor(_tela(nome)) is None
 
 
-def test_pergunta_que_nao_e_o_fim_da_tela_nao_conta() -> None:
+@pytest.mark.parametrize("rodape", ["", "\n  Enter to confirm · Esc to cancel\n"])
+def test_pergunta_que_nao_e_o_fim_da_tela_nao_conta(rodape: str) -> None:
     """O mesmo texto transcrito mais acima (citado numa conversa, por exemplo)
     não é pergunta aberta: responder a ele é tecla solta no agente."""
-    texto = _tela("modelo-ocioso") + "\n● citei o modal acima\n❯ \n  Sonnet 5 - 00:10\n"
+    texto = _tela("modelo-ocioso") + rodape + "\n● citei o modal acima\n❯ \n  Sonnet 5 - 00:10\n"
+    assert detecta_pergunta_motor(texto) is None
+
+
+@pytest.mark.parametrize("extra", [" agora", "\n  Enter to confirm · Esc to cancel"])
+def test_rodape_alterado_ou_repetido_nao_conta(extra: str) -> None:
+    texto = _tela("modelo-ocioso") + f"\n  Enter to confirm · Esc to cancel{extra}\n"
     assert detecta_pergunta_motor(texto) is None
 
 
