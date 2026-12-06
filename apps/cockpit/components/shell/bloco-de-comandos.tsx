@@ -56,9 +56,12 @@ import styles from './faixa-do-composer.module.css';
 
 export type BlocoDeComandosProps = {
   agentSlug: string;
+  /** Chamado no mesmo toque que liga/desliga a lateral: o composer põe o
+   *  cursor na caixa ali dentro, senão o iPhone não abre o teclado (Rica, 06/12). */
+  aoAlternarLateral?: () => void;
 };
 
-export function BlocoDeComandos({ agentSlug }: BlocoDeComandosProps) {
+export function BlocoDeComandos({ agentSlug, aoAlternarLateral }: BlocoDeComandosProps) {
   const [estado, setEstado] = useState<{ id: ComandoId; fase: FaseComando } | null>(null);
   const [falha, setFalha] = useState<Impedimento | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -132,7 +135,10 @@ export function BlocoDeComandos({ agentSlug }: BlocoDeComandosProps) {
               <button
                 key={item}
                 type="button"
-                onClick={() => alternar(agentSlug)}
+                onClick={() => {
+                  alternar(agentSlug);
+                  aoAlternarLateral?.();
+                }}
                 aria-pressed={lateral.aberta}
                 aria-label="conversa lateral"
                 title="pergunta ao agente sem parar o que ele está fazendo; não entra no histórico"

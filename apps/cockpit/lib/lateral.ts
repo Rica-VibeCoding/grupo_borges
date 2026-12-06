@@ -120,9 +120,16 @@ export async function perguntar(slug: string, texto: string): Promise<void> {
   }
 }
 
+const PREFIXO_PRA_PRINCIPAL = 'Da conversa lateral:';
+
 /** O texto que vai pro principal: pergunta e resposta, como o mod do terminal manda. */
 export function textoPraPrincipal(troca: Troca): string {
-  return `Da conversa lateral:\n\nPergunta: ${troca.pergunta}\n\nResposta: ${troca.resposta}\n\nSiga a partir daqui.`;
+  return `${PREFIXO_PRA_PRINCIPAL}\n\nPergunta: ${troca.pergunta}\n\nResposta: ${troca.resposta}\n\nSiga a partir daqui.`;
+}
+
+/** A fala que chegou da lateral (cockpit ou `/lado` do terminal): o feed pinta no azul dela (Rica, 06/12). */
+export function veioDaLateral(texto: string): boolean {
+  return texto.trimStart().startsWith(PREFIXO_PRA_PRINCIPAL);
 }
 
 export function marcarEnviada(slug: string, id: string) {

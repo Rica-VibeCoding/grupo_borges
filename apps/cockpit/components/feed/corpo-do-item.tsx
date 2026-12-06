@@ -31,6 +31,7 @@ import { BolhaAnexoOtimista, PREFIXO_ANEXO_OTIMISTA } from './bolha-anexo-otimis
 import { AnexoImagemView } from './cartao-anexo-imagem.tsx';
 import { AnexoVideoView } from './cartao-anexo-video.tsx';
 import { mesmasPropsDoItem } from './mesmo-item.ts';
+import { veioDaLateral } from '../../lib/lateral.ts';
 
 type Props = {
   item: ItemDoFeed;
@@ -120,7 +121,12 @@ function CorpoDoItem({ item, lookup, agentSlug, estaRodando = false }: Props) {
           // tinham o MESMO teto de 640px, o que no iPhone deixava a fala dele
           // pegar a tela quase toda. `w-fit` continua encolhendo ao texto.
           className="w-fit max-w-[80%] self-end rounded-[var(--ck-radius-caixa)]"
-          style={{ background: 'var(--ck-surface-raised)', padding: 'var(--ck-space-3) var(--ck-space-4)' }}
+          // Veio da conversa lateral: o azul da bolha dela (Rica, 06/12).
+          style={
+            veioDaLateral(semEnvelopeDeColagem(item.text))
+              ? { background: 'var(--ck-lateral-bolha)', color: 'var(--ck-lateral-tinta)', padding: 'var(--ck-space-3) var(--ck-space-4)' }
+              : { background: 'var(--ck-surface-raised)', padding: 'var(--ck-space-3) var(--ck-space-4)' }
+          }
           // A ponta de chegada do voo do envio (`lib/voo-do-envio.ts`): só a
           // bolha otimista se marca, porque só ela nasce do toque no campo.
           data-eco={item.payload.uuid?.startsWith('cc-otimista-') ? item.payload.uuid : undefined}

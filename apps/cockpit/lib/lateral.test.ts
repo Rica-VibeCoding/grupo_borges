@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { ler, perguntar, TETO_DA_PERGUNTA } from './lateral.ts';
+import { ler, perguntar, TETO_DA_PERGUNTA, textoPraPrincipal, veioDaLateral } from './lateral.ts';
 
 const json = (corpo: unknown, status = 200) =>
   new Response(JSON.stringify(corpo), { status, headers: { 'Content-Type': 'application/json' } });
@@ -39,4 +39,10 @@ test('detalhe que não é texto (422 do FastAPI) não vira [object Object]', asy
   await perguntar('teste-422', 'oi');
   const [troca] = ler('teste-422').trocas;
   assert.doesNotMatch(troca.resposta ?? '', /object/);
+});
+
+test('a fala mandada da lateral pro principal é reconhecida pelo feed', () => {
+  const texto = textoPraPrincipal({ id: 'x', pergunta: 'Teste', resposta: 'ok', falhou: false, enviada: false });
+  assert.equal(veioDaLateral(texto), true);
+  assert.equal(veioDaLateral('Fecha a cozinha do Marcelo'), false);
 });

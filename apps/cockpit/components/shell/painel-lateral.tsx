@@ -31,7 +31,10 @@ export function PainelLateral({
     setMandando(troca.id);
     try {
       await mandarPraPrincipal(textoPraPrincipal(troca), (aceito) => {
-        if (aceito) marcarEnviada(agentSlug, troca.id);
+        if (!aceito) return;
+        marcarEnviada(agentSlug, troca.id);
+        // Mandou, acabou o lado: volta à caixa do principal (Rica, 06/12).
+        alternar(agentSlug, false);
       });
     } finally {
       setMandando(null);

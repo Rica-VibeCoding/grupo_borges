@@ -568,7 +568,7 @@ export function Composer({
         // e desmontar aqui jogava fora o aviso de falha que volta depois dele.
         // Agente fora do ar: comando nenhum tem pane para chegar.
         <div hidden={estadoCompact.fase !== 'ocioso' || daFrota?.status === 'offline'}>
-          <BlocoDeComandos agentSlug={agentSlug} />
+          <BlocoDeComandos agentSlug={agentSlug} aoAlternarLateral={() => textareaRef.current?.focus()} />
         </div>
       )}
       {/* A espera do `/compact` no lugar da faixa, colada na caixa (Rica, 05/12) —
