@@ -102,9 +102,13 @@ export function Composer({
   // O campo é PERSISTIDO por agente: recarregar a página (no iPhone, puxar a
   // tela pra baixo) não pode apagar o que ele escreveu e não mandou. Ver
   // `lib/usa-rascunho.ts`.
-  const [texto, setTexto, origemDoRascunho, setOrigemDoRascunho] = usaRascunho(agentSlug);
-  const textoAtualRef = useRef(texto);
-  textoAtualRef.current = texto;
+  const lateral = usaLateral(agentSlug);
+  const principal = usaRascunho(agentSlug);
+  const rascunhoLateral = usaRascunho(agentSlug, 'lateral');
+  const [texto, setTexto, , setOrigemDoRascunho] = lateral.aberta ? rascunhoLateral : principal;
+  const [textoPrincipal, setTextoPrincipal, origemPrincipal, setOrigemPrincipal] = principal;
+  const textoAtualRef = useRef(textoPrincipal);
+  textoAtualRef.current = textoPrincipal;
   const substituicaoIntegralRef = useRef(false);
   const origemDoUltimoEnvio = useRef<OrigemEnvio>('text');
   // O toggle do `/pesquisa` mora na GAVETA desde 28/09; aqui só se lê.
@@ -229,6 +233,7 @@ export function Composer({
     corpo: string,
     retomada = false,
     origemRetomada: OrigemEnvio = 'text',
+    aoConcluirPost?: (aceito: boolean) => void,
   ): Promise<boolean> {
     // O quadro do voo (`voaParaBolha`) separa o gesto do campo esvaziar: um
     // segundo toque nesse meio acharia o texto ainda escrito e a porta livre, e
@@ -237,7 +242,7 @@ export function Composer({
     if (!retomada && vooEmCursoRef.current) return false;
     const origem: OrigemEnvio = retomada
       ? origemRetomada
-      : origemDoRascunho;
+      : origemPrincipal;
     // O toggle altera só o gesto que nasceu AGORA no campo. O corpo de uma
     // retomada já foi decidido quando entrou na fila ou na máquina de envio;
     // prefixá-lo aqui de novo mudaria a tentativa que o Rica está reabrindo.
@@ -287,8 +292,8 @@ export function Composer({
       const item = { id: `fila-${contadorFila.current}`, texto: corpoParaEnviar, origem };
       setFila((atual) => enfileira(atual, item));
       if (efeito.limpaCampo) {
-        setTexto('');
-        setOrigemDoRascunho('text');
+        setTextoPrincipal('');
+        setOrigemPrincipal('text');
       }
       return false;
     }
@@ -323,8 +328,8 @@ export function Composer({
       await voaParaBolha(
         retido.especie === 'document' ? null : quadroAnexoRef.current,
         () => {
-          setTexto('');
-          setOrigemDoRascunho('text');
+          setTextoPrincipal('');
+          setOrigemPrincipal('text');
           // Documento não tem bolha visual: sobe como sempre subiu, sem voo e
           // com a miniatura na caixa até a entrega.
           if (retido.especie === 'image' || retido.especie === 'video') {
@@ -354,9 +359,9 @@ export function Composer({
       if (!(await entrega)) {
         if (idAnexo !== null) descartaAnexoPendente(agentSlug, idAnexo);
         const atual = textoAtualRef.current;
-        setTexto(devolveLegenda(corpo, atual));
+        setTextoPrincipal(devolveLegenda(corpo, atual));
         if (corpo.trim()) {
-          setOrigemDoRascunho((vigente) =>
+          setOrigemPrincipal((vigente) =>
             atual.trim() === '' ? origem : vigente === 'stt' || origem === 'stt' ? 'stt' : 'text',
           );
         }
@@ -387,8 +392,8 @@ export function Composer({
     vooEmCursoRef.current = true;
     const idEcoPendente = await voaParaBolha(efeito.limpaCampo ? textareaRef.current : null, () => {
       if (efeito.limpaCampo) {
-        setTexto('');
-        setOrigemDoRascunho('text');
+        setTextoPrincipal('');
+        setOrigemPrincipal('text');
       }
       setFalhaDaFala(null);
       // O feed pinta esta bolha no GESTO, nos dois motores. Até 15/08 só a Tara
@@ -421,6 +426,7 @@ export function Composer({
       corpoParaEnviar,
       idEcoPendente ? () => descartaEcoPendente(agentSlug, idEcoPendente) : undefined,
       origem,
+      aoConcluirPost,
     );
     return true;
   }
@@ -434,14 +440,13 @@ export function Composer({
     const { estado, item } = retira(fila, id);
     if (!item) return;
     setFila(estado);
-    setTexto((atual) => (atual.trim() ? `${item.texto}\n${atual}` : item.texto));
-    setOrigemDoRascunho((atual) => (atual === 'stt' || item.origem === 'stt' ? 'stt' : 'text'));
+    setTextoPrincipal((atual) => (atual.trim() ? `${item.texto}\n${atual}` : item.texto));
+    setOrigemPrincipal((atual) => (atual === 'stt' || item.origem === 'stt' ? 'stt' : 'text'));
     textareaRef.current?.focus();
   }
 
   // CONVERSA LATERAL aberta: a caixa pergunta ao lado em vez de mandar pro
   // agente. O anexo fica onde está — a lateral é só texto.
-  const lateral = usaLateral(agentSlug);
   async function perguntarAoLado(corpo: string): Promise<boolean> {
     if (!corpo.trim()) return false;
     // Passou do teto, o texto fica na caixa para ser cortado — o aviso sai no painel.
@@ -553,7 +558,11 @@ export function Composer({
       {/* Aberta e sem pergunta: fica a faixa, com o botão aceso — painel vazio
           era uma caixa de explicação acima da caixa (Rica, 05/12). */}
       {lateral.aberta && lateral.trocas.length > 0 ? (
-        <PainelLateral agentSlug={agentSlug} mandarPraPrincipal={(corpo) => enviar(corpo, true, 'text')} />
+        <PainelLateral
+          agentSlug={agentSlug}
+          enviando={faseLocal === 'enviando'}
+          mandarPraPrincipal={(corpo, aoConcluirPost) => enviar(corpo, true, 'text', aoConcluirPost)}
+        />
       ) : (
         // ESCONDIDO, não desmontado: o `/compact` acende a barra antes do POST,
         // e desmontar aqui jogava fora o aviso de falha que volta depois dele.

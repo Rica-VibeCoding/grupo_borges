@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useSyncExternalStore } from 'react';
 
-import { createControleEnvio } from './controle-envio.ts';
+import { createControleEnvio, type ControleEnvio } from './controle-envio.ts';
 import { assinaEntrega } from './eco-pendente.ts';
 import type { EstadoEnvio } from './envio.ts';
 import type { OrigemEnvio } from './leitura-do-envio.ts';
@@ -20,7 +20,7 @@ export type {
 
 export function usaEnvio(agentSlug: string): {
   estado: EstadoEnvio;
-  enviar: (texto: string, aoFalhar?: () => void, origem?: OrigemEnvio) => Promise<void>;
+  enviar: ControleEnvio['enviar'];
   reenviar: (aoFalhar?: () => void) => Promise<void>;
 } {
   const controle = useMemo(() => createControleEnvio(agentSlug), [agentSlug]);

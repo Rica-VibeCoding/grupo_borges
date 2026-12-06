@@ -15,21 +15,24 @@ import styles from './painel-lateral.module.css';
 
 export function PainelLateral({
   agentSlug,
+  enviando,
   mandarPraPrincipal,
 }: {
   agentSlug: string;
-  /** O `enviar` do composer. `false` = não saiu (a troca segue com o botão). */
-  mandarPraPrincipal: (texto: string) => Promise<boolean>;
+  enviando: boolean;
+  mandarPraPrincipal: (texto: string, aoConcluirPost: (aceito: boolean) => void) => Promise<boolean>;
 }) {
   const { trocas } = usaLateral(agentSlug);
   // O envio pela retomada não tem a trava de toque duplo do campo: a trava é esta.
   const [mandando, setMandando] = useState<string | null>(null);
 
   async function mandar(troca: Troca) {
-    if (mandando) return;
+    if (mandando || enviando) return;
     setMandando(troca.id);
     try {
-      if (await mandarPraPrincipal(textoPraPrincipal(troca))) marcarEnviada(agentSlug, troca.id);
+      await mandarPraPrincipal(textoPraPrincipal(troca), (aceito) => {
+        if (aceito) marcarEnviada(agentSlug, troca.id);
+      });
     } finally {
       setMandando(null);
     }
@@ -71,7 +74,7 @@ export function PainelLateral({
                   <button
                     type="button"
                     className={`${faixa.alvo} ${styles.mandar}`}
-                    aria-disabled={troca.enviada || mandando !== null}
+                    aria-disabled={troca.enviada || mandando !== null || enviando}
                     onClick={() => (troca.enviada ? undefined : void mandar(troca))}
                     style={{ justifySelf: 'start', minHeight: 'var(--ck-touch-min)' }}
                   >

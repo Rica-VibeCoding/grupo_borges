@@ -49,7 +49,7 @@ export type ControleEnvio = {
    *  `falhou`) — é o gancho para quem registrou uma pendência otimista ANTES
    *  do envio (`registraEcoPendente`) desfazê-la, já que a máquina
    *  acabou de provar que o texto não saiu daqui. */
-  enviar(texto: string, aoFalhar?: () => void, origem?: OrigemEnvio): Promise<void>;
+  enviar(texto: string, aoFalhar?: () => void, origem?: OrigemEnvio, aoConcluirPost?: (aceito: boolean) => void): Promise<void>;
   reenviar(aoFalhar?: () => void): Promise<void>;
   /** Recibo vindo de FORA do stream SSE, para quem prova a entrega por outro
    *  caminho (`lib/eco-pendente.ts`). Sem isto a mensagem expira o prazo e
@@ -181,6 +181,7 @@ export function createControleEnvio(
     texto: string,
     aoFalhar?: () => void,
     origem: OrigemEnvio = 'text',
+    aoConcluirPost?: (aceito: boolean) => void,
   ): Promise<void> {
     if (
       descartado ||
@@ -195,7 +196,7 @@ export function createControleEnvio(
     limparTimerRetentativa();
     eco.encerrar();
     publicar({ tipo: 'enviar', texto });
-    await entregar(texto, aoFalhar, 0, origem);
+    await entregar(texto, aoFalhar, 0, origem, aoConcluirPost);
   }
 
   /**
@@ -206,17 +207,22 @@ export function createControleEnvio(
    * Ficar em `enviando` durante a espera é o ponto: a porta continua recusando
    * `envio-em-voo`, e o que o Rica escrever nesses segundos vai para a FILA, à
    * vista, em vez de bater num vermelho que já não vale. Era esse o defeito.
+   *
+   * `aoConcluirPost` recebe o resultado depois da última tentativa.
    */
   async function entregar(
     texto: string,
     aoFalhar: (() => void) | undefined,
     jaTentadas: number,
     origem: OrigemEnvio,
+    aoConcluirPost?: (aceito: boolean) => void,
   ): Promise<void> {
+    let aceito: boolean | undefined;
     try {
       const resposta = await postar(agentSlug, texto, origem);
       if (descartado) return;
       const leitura = leRespostaDoEnvio(resposta);
+      aceito = true;
       if (leitura.tipo === 'enfileirada') {
         // Sem `armarPrazo`: o recibo JÁ é a confirmação e não há eco a esperar
         // agora. Mas com `observar`, porque o eco chega quando a fila drenar —
@@ -248,10 +254,11 @@ export function createControleEnvio(
           // A fase pode ter mudado na espera — outro envio, um dispose, uma
           // retomada. Quem saiu de `enviando` já não é esta tentativa.
           if (descartado || estado.fase !== 'enviando') return;
-          void entregar(texto, aoFalhar, jaTentadas + 1, origem);
+          void entregar(texto, aoFalhar, jaTentadas + 1, origem, aoConcluirPost);
         }, leitura.atrasoMs);
         return;
       }
+      aceito = false;
       // Só `falhou` prova que não saiu; `nao-confirmado` mantém a pendência.
       if (leitura.tipo === 'falhou') aoFalhar?.();
       publicar(
@@ -262,6 +269,8 @@ export function createControleEnvio(
       if (leitura.tipo === 'incerto' && leitura.deliveryId && leitura.fronteira) {
         eco.observar(leitura.fronteira, leitura.deliveryId);
       }
+    } finally {
+      if (aceito !== undefined) aoConcluirPost?.(aceito);
     }
   }
 

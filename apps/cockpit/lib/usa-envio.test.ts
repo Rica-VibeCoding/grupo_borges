@@ -245,16 +245,18 @@ test('erro de rede sem resposta fica não confirmado e não abre o stream', asyn
 // HTTP sem detalhe conhecido, que continua indo direto para o vermelho.
 test('rejeição HTTP do POST é falha real, e ali a tela afirma que não saiu', async () => {
   const erro = Object.assign(new Error('coisa nova'), { status: 500 });
+  const resultados: boolean[] = [];
   const controle = createControleEnvio('tara', {
     postar: async () => {
       throw erro;
     },
   });
 
-  await controle.enviar('faz isso');
+  await controle.enviar('faz isso', undefined, 'text', (aceito) => resultados.push(aceito));
 
   const fase = controle.getEstado().fase;
   assert.equal(fase, 'falhou');
+  assert.deepEqual(resultados, [false]);
   assert.match(aparenciaDe(fase, 'Tara').frase ?? '', /não saiu/i);
 });
 
@@ -289,6 +291,7 @@ test('409 incerto preserva a pendência e não afirma que a mensagem falhou', as
 test('409 do pane não pinta a tela: a máquina espera e tenta de novo', async () => {
   const relogio = relogioFake();
   const fonte = fonteFake();
+  const resultados: boolean[] = [];
   let chamadas = 0;
   const controle = createControleEnvio('canarinho', {
     postar: async () => {
@@ -307,11 +310,12 @@ test('409 do pane não pinta a tela: a máquina espera e tenta de novo', async (
     cancelar: relogio.cancelar,
   });
 
-  await controle.enviar('conta de 1 a 10');
+  await controle.enviar('conta de 1 a 10', undefined, 'text', (aceito) => resultados.push(aceito));
   // Continua em `enviando`, e é o ponto: a porta segue recusando `envio-em-voo`,
   // então o que ele escrever nesses segundos vai para a fila, não para o
   // vermelho.
   assert.equal(controle.getEstado().fase, 'enviando');
+  assert.deepEqual(resultados, []);
 
   relogio.avancar(ATRASOS_DA_RETENTATIVA_MS[0]);
   await Promise.resolve();
@@ -319,6 +323,7 @@ test('409 do pane não pinta a tela: a máquina espera e tenta de novo', async (
 
   assert.equal(chamadas, 2);
   assert.equal(controle.getEstado().fase, 'aceito');
+  assert.deepEqual(resultados, [true]);
 });
 
 test('esgotadas as tentativas, o vermelho volta — a recuperação não esconde o defeito', async () => {

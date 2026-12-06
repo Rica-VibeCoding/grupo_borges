@@ -24,18 +24,17 @@
  * os dois é garantida — efeitos rodam na ordem de declaração —, mas depender
  * disso é frágil: a trava torna a intenção explícita.
  *
- * ## Uma chave por agente
+ * ## Uma chave por agente e por modo
  *
  * O rascunho da conversa com o Felipe não pode aparecer na do Barsi. Trocar de
- * agente recarrega do zero — por isso `slugCarregado` guarda QUAL slug foi
- * carregado, e não um booleano.
+ * agente recarrega do zero — por isso `chaveCarregada` guarda a chave que foi
+ * carregada. A caixa lateral tem a própria chave.
  */
 import { useEffect, useState } from 'react';
 
-const PREFIXO = 'ck:rascunho:';
-
-function chave(agentSlug: string): string {
-  return `${PREFIXO}${agentSlug}`;
+export function chaveDoRascunho(agentSlug: string, tipo: 'principal' | 'lateral' = 'principal'): string {
+  const prefixo = tipo === 'lateral' ? 'ck:rascunho-lateral:' : 'ck:rascunho:';
+  return `${prefixo}${agentSlug}`;
 }
 
 /** Teto de segurança: o `localStorage` costuma ter ~5 MB por origem, e um
@@ -76,38 +75,40 @@ export function decodificaRascunho(salvo: string | null): RascunhoPersistido {
   return { texto: salvo, origem: 'text' };
 }
 
-export function usaRascunho(agentSlug: string) {
+export function usaRascunho(agentSlug: string, tipo?: 'principal' | 'lateral') {
+  const chave = chaveDoRascunho(agentSlug, tipo);
   const [texto, setTexto] = useState('');
   const [origem, setOrigem] = useState<OrigemRascunho>('text');
-  const [slugCarregado, setSlugCarregado] = useState<string | null>(null);
+  const [chaveCarregada, setChaveCarregada] = useState<string | null>(null);
 
   useEffect(() => {
     let salvo: string | null = null;
     try {
-      salvo = window.localStorage.getItem(chave(agentSlug));
+      salvo = window.localStorage.getItem(chave);
     } catch {
       // Modo privativo do Safari e cota estourada lançam aqui. Perder a
       // persistência é aceitável; derrubar o composer não é.
     }
     const rascunho = decodificaRascunho(salvo);
-    setTexto((atual) => (slugCarregado === null && !salvo ? atual : rascunho.texto));
+    setTexto((atual) => (chaveCarregada === null && !salvo ? atual : rascunho.texto));
     setOrigem(rascunho.origem);
-    setSlugCarregado(agentSlug);
-  }, [agentSlug]);
+    setChaveCarregada(chave);
+  }, [chave]);
 
   useEffect(() => {
-    if (slugCarregado !== agentSlug) return;
+    if (chaveCarregada !== chave) return;
     try {
       if (texto) {
         window.localStorage.setItem(
-          chave(agentSlug),
+          chave,
           codificaRascunho({ texto, origem }),
         );
-      } else window.localStorage.removeItem(chave(agentSlug));
+      } else window.localStorage.removeItem(chave);
     } catch {
       // idem
     }
-  }, [texto, origem, agentSlug, slugCarregado]);
+  }, [texto, origem, chave, chaveCarregada]);
 
-  return [texto, setTexto, origem, setOrigem] as const;
+  const trocouDeChave = chaveCarregada !== null && chaveCarregada !== chave;
+  return [trocouDeChave ? '' : texto, setTexto, trocouDeChave ? 'text' : origem, setOrigem] as const;
 }
