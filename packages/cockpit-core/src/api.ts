@@ -969,6 +969,7 @@ export async function postAgentMcpReload(slug: string): Promise<AgentMcpReloadRe
   const res = await fetch(`/api/agents/${encodeURIComponent(slug)}/mcp/reload`, {
     method: 'POST',
   });
+  if (res.status === 409) throw await erroDaTrocaDeMotor(res, `postAgentMcpReload failed: ${res.status}`);
   if (!res.ok) throw new Error(await errorDetail(res, `postAgentMcpReload failed: ${res.status}`));
   return res.json();
 }

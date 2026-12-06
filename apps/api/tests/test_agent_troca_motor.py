@@ -198,6 +198,7 @@ async def test_passos_gravam_antes_do_boot_e_confirmam_so_o_modelo_reportado(
     assert criada.json()["passos"][1]["estado"] == "pendente"
     atual = await esperar(client, lambda op: op["estado"] != "andando")
     assert atual["id"] == criada.json()["id"]
+    assert atual["tipo"] == "boot"
     assert atual["escolha"] == escolha | {"modelo": modelo_gravado, "force": False}
     assert atual["modelo_confirmado"] == reportado
     assert atual["estado"] == estado
@@ -216,7 +217,9 @@ async def test_boot_sem_relato_expira_mesmo_com_tmux_confirmado(cockpit, monkeyp
     client, _, agent, _, boot = cockpit
     monkeypatch.setattr(agents, "_TROCA_CONFIRMACAO_S", 0.05)
     boot.return_value = {"attempted": True, "confirmed": True}
-    assert (await client.post(TROCA, json=ESCOLHA)).status_code == 202
+    criada = await client.post(TROCA, json=ESCOLHA)
+    assert criada.status_code == 202
+    assert criada.json()["tipo"] is None
     falhou = await esperar(client, lambda op: op["estado"] == "falhou")
     assert falhou["modelo_confirmado"] is None
     assert "não confirmou" in falhou["passos"][-1]["detalhe"]
@@ -389,6 +392,7 @@ async def test_anthropic_aplica_a_quente_com_relato_e_sem_religar(
     assert terminou["estado"] == "ok", terminou
     assert terminou["modelo_confirmado"] == "claude-sonnet-5-5"
     assert "gancho do Claude Code" in terminou["passos"][-1]["detalhe"]
+    assert terminou["tipo"] == "quente"
     assert "mantida" in terminou["passos"][3]["detalhe"]
     assert (await db.get_agent("pavan"))["motor_esforco"] == "xhigh"
     assert modelo.await_count == (0 if mesmo_modelo else 1)

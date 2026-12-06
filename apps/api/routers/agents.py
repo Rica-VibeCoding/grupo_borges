@@ -2561,6 +2561,10 @@ async def patch_agent_mcp(
 async def reload_agent_mcp(slug: str, request: Request) -> McpReloadResponse:
     agent = await _get_agent_or_404(request, slug)
     session = agent["tmux_session"]
+    _, aberta = await _le_pergunta_motor(session)
+    if aberta is not None:
+        raise _recusa_pergunta_de_outro_destino(aberta)
+
     # `--force` não é zelo: sem ele o Claude Code RECUSA a recarga justamente
     # quando ela mexe em servidor MCP — "This reload changes MCP tools (2 MCP
     # servers) ... Run /reload-plugins --force to apply" — que é o único caso

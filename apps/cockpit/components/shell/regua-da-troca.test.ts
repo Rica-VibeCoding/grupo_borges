@@ -160,6 +160,17 @@ describe('os passos', () => {
     assert.match(linhasDosPassos(t, 'Pavan', 0)[4]!.detalhe ?? '', /^Fallback/);
   });
 
+  it('tipo quente vale com texto novo e sem previsão de sessão mantida', () => {
+    const t = troca({ desligado: { estado: 'ok', detalhe: 'A sessão segue ativa.' } }, { tipo: 'quente' });
+    assert.equal(ehAQuente(t), true);
+  });
+
+  it('tipo boot prevalece sobre o detalhe e a previsão de troca a quente', () => {
+    const passos = { subindo: { estado: 'andando' as const, detalhe: 'Aplicando na sessão aberta.' } };
+    assert.equal(ehAQuente(troca(passos, { tipo: 'boot' }), true), false);
+    assert.equal(ehAQuente(troca(passos, { tipo: null })), true);
+  });
+
   it('troca a quente (Anthropic com a sessão aberta) não diz que desligou', () => {
     const t = troca({
       desligado: { estado: 'ok', detalhe: 'Sessão Anthropic mantida.' },

@@ -130,10 +130,10 @@ export function momentoDaTela(
 
 // ----- Os passos ------------------------------------------------------------
 
-/** Troca dentro da Anthropic com a sessão aberta: nada desliga, o /model vai
- *  na sessão. O servidor diz isso no detalhe dos passos; antes de ele chegar
- *  lá, vale a previsão da tela. */
+/** Usa o tipo do servidor assim que disponível. Até lá, lê os detalhes dos
+ *  passos e a previsão da tela. */
 export function ehAQuente(troca: TrocaDeMotor, previsao = false): boolean {
+  if (troca.tipo != null) return troca.tipo === 'quente';
   const desligado = troca.passos.find((p) => p.nome === 'desligado');
   const subindo = troca.passos.find((p) => p.nome === 'subindo');
   if (desligado?.estado === 'ok') return desligado.detalhe.includes('mantida');

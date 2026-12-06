@@ -968,6 +968,7 @@ class GrupoBorgesDB:
                 "andando" if encerrada is None else
                 "ok" if passos[-1]["estado"] == "ok" else "falhou"
             ),
+            "tipo": row["tipo_confirmacao"],
             "passos": passos,
             "modelo_confirmado": row["modelo_confirmado"],
             "criada_em": row["criada_em"], "encerrada_em": encerrada,

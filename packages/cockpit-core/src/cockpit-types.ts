@@ -460,6 +460,7 @@ export type TrocaDeMotor = {
   slug: string;
   escolha: EscolhaDeMotor & { force: boolean };
   estado: 'andando' | 'ok' | 'falhou';
+  tipo?: 'quente' | 'boot' | null;
   passos: PassoDaTroca[];
   modelo_confirmado: string | null;
   criada_em: number;

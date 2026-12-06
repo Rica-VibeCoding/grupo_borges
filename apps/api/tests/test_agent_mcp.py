@@ -8,6 +8,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from routers import agents as agents_router
@@ -422,6 +424,7 @@ def test_reload_mcp_sends_reload_plugins_to_tmux(tmp_path: Path, monkeypatch) ->
     request, _, _, _ = _build_request(tmp_path, monkeypatch)
 
     with (
+        patch("routers.agents.tmux_driver.capture_pane_excerpt", return_value="❯ "),
         patch("routers.agents.tmux_driver.send_message", return_value=tmux_driver.DELIVERED) as send_message,
         patch("routers.agents.tmux_driver.press_enter") as press_enter,
     ):
@@ -430,3 +433,27 @@ def test_reload_mcp_sends_reload_plugins_to_tmux(tmp_path: Path, monkeypatch) ->
     assert response == agents_router.McpReloadResponse(tmux_delivered=True)
     send_message.assert_called_once_with("daniel", "/reload-plugins --force")
     press_enter.assert_called_once_with("daniel")
+
+
+def test_reload_mcp_recusa_pergunta_motor_aberta(tmp_path: Path, monkeypatch) -> None:
+    request, _, _, _ = _build_request(tmp_path, monkeypatch)
+    tela = (Path(__file__).parent / "fixtures" / "pergunta_motor" / "modelo-ocioso.txt").read_text(
+        encoding="utf-8",
+    )
+
+    with (
+        patch("routers.agents.tmux_driver.capture_pane_excerpt", return_value=tela) as capture,
+        patch("routers.agents.tmux_driver.send_message", return_value=tmux_driver.DELIVERED) as send_message,
+        patch("routers.agents.tmux_driver.press_enter") as press_enter,
+        pytest.raises(agents_router.HTTPException) as erro,
+    ):
+        _run(agents_router.reload_agent_mcp("daniel", request))
+
+    assert erro.value.status_code == 409
+    assert erro.value.detail == {
+        "code": "pergunta_motor_aberta",
+        "pergunta": {"tipo": "modelo", "destino": "Haiku 4.5", "opcao_em_foco": "sim"},
+    }
+    capture.assert_awaited_once_with("daniel")
+    send_message.assert_not_called()
+    press_enter.assert_not_called()

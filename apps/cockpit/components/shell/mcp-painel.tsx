@@ -32,13 +32,14 @@
  * composer.
  */
 import { useCallback, useEffect, useState } from 'react';
-import { getAgentMcp, patchAgentMcp, postAgentMcpReload } from '@grupo_borges/cockpit-core/api';
+import { ErroDaTrocaDeMotor, getAgentMcp, patchAgentMcp, postAgentMcpReload } from '@grupo_borges/cockpit-core/api';
 import type { McpServer } from '@grupo_borges/cockpit-core/api';
 import { Busca } from '../gaveta/filtros-de-conversa';
 import { Bloco, Cartao, Pilula } from '../gaveta/pecas';
 import { IconeReenviar } from './icones';
 import { LinhaDeServidor } from './linha-de-servidor-mcp';
 import { combinaBusca, servidoresMcp } from './mcp-servidores';
+import { textoDaPergunta } from './pergunta-motor';
 
 const chaveDe = (s: McpServer) => `${s.kind}::${s.id}`;
 
@@ -120,8 +121,14 @@ export function PainelMcp({ agentSlug }: { agentSlug: string }) {
       setRequerReload(false);
       setReload('entregue');
       setTimeout(() => setReload('ocioso'), 2200);
-    } catch {
-      setFalha('falha ao mandar o reload');
+    } catch (erro) {
+      if (erro instanceof ErroDaTrocaDeMotor && erro.detail === 'pergunta_motor_aberta' && erro.pergunta) {
+        setFalha(
+          `Tem uma pergunta aberta na tela do agente (${textoDaPergunta(erro.pergunta)}). Responda pela barra do chat e recarregue de novo.`,
+        );
+      } else {
+        setFalha('falha ao mandar o reload');
+      }
       setReload('ocioso');
     }
   }
