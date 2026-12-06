@@ -7,7 +7,7 @@ description: Troca de motor (família, modelo, esforço) dos agentes pelo cockpi
 
 **Tela:** chip do motor no composer → gaveta `?painel=motor` (`components/gaveta/painel-do-motor.tsx`, `escolha-do-motor.tsx`, `andamento-da-troca.tsx`). Regras sem rede na régua pura `components/shell/regua-da-troca.ts` (+ teste). Leitura compartilhada por aba: `components/shell/troca-de-motor-cliente.ts` (1 s andando, 5 s parada).
 
-**Servidor:** `POST /api/agents/{slug}/troca-de-motor` `{familia, modelo, esforco, force}` → passos `conferida · turno_livre · gravada · desligado · subindo · confirmada`; `GET …/troca-de-motor/atual`. Executor: `_executar_troca_de_motor` em `apps/api/routers/agents.py`; tabela `troca_motor`. Prazo de confirmação 60 s.
+**Servidor:** `POST /api/agents/{slug}/troca-de-motor` `{familia, modelo, esforco, force}` → passos `conferida · turno_livre · gravada · desligado · subindo · confirmada`; `GET …/troca-de-motor/atual` (traz `tipo` `quente`/`boot` desde o passo `subindo`; a régua usa ele e só lê o texto dos passos sem ele). Executor: `_executar_troca_de_motor` em `apps/api/routers/agents.py`; tabela `troca_motor`. Prazo de confirmação 60 s.
 
 ## Dois caminhos
 
@@ -20,6 +20,12 @@ description: Troca de motor (família, modelo, esforço) dos agentes pelo cockpi
 - **O `SessionStart` do CC (2.1.337) não traz `model`** — o gancho `ze-shared/hooks/sessao-iniciada-cockpit.py` nunca confirma boot. Não "consertar" esperando o gancho.
 - Vincular pela sessão do runtime do agente (pid → `sessions/<pid>.json`), nunca por `pane` (`%0` se repete com socket por agente) nem por cwd (há sessões extras na mesma pasta).
 - Modal "Switch model?" ganhou rodapé "Enter to confirm · Esc to cancel": `services/pergunta_motor.py` tira o rodapé antes de detectar.
+
+## Gaveta
+
+- Ao trocar de família, a gaveta marca o último modelo usado NAQUELA família: `motor.ultimo_por_familia` do painel (última troca com `modelo_confirmado`; Anthropic sem histórico cai no `model_default` do card). Sem nada, o recomendado.
+- Recarregar MCP com o "Switch model?" aberto na tela volta 409 `pergunta_motor_aberta` e o painel cita a pergunta — o Enter do reload responderia a pergunta.
+- As rotas velhas `PATCH /motor-familia` e `POST /aplicar-motor` NÃO são lixo: o menu de motor do terminal (`ze_claude/ze-shared/scripts/ze-gramatica.sh`) chama as duas.
 
 ## Arsenal × VPS
 
