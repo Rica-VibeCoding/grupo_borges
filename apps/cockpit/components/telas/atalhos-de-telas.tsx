@@ -5,6 +5,8 @@ import { Badge } from '@/components/ui/badge';
 
 // A fileira de telas da raiz. Nasceu com a Faxina (23/09) e é lista de
 // propósito: tela nova entra como mais um item, lado a lado, sem redesenho.
+// Uma linha só, em colunas iguais (pedido do Rica, 06/12): a 390 px os três
+// cabem; mais estreito, o rótulo corta com reticências em vez de quebrar.
 // Verde claro a pedido do Rica; a cor mora nos tokens `--ck-atalho-*`.
 
 export type AtalhoDeTela = {
@@ -22,29 +24,33 @@ export type AtalhoDeTela = {
 export function AtalhosDeTelas({ atalhos }: { atalhos: AtalhoDeTela[] }) {
   if (atalhos.length === 0) return null;
   return (
-    <nav aria-label="Telas" className="flex flex-wrap" style={{ gap: 'var(--ck-space-2)' }}>
+    <nav
+      aria-label="Telas"
+      className="grid"
+      style={{ gap: 'var(--ck-space-2)', gridTemplateColumns: `repeat(${atalhos.length}, minmax(0, 1fr))` }}
+    >
       {atalhos.map((atalho) => (
         <Link
           key={atalho.href}
           href={atalho.href}
           prefetch={atalho.prefetch === false ? false : undefined}
-          className="ck-atalho inline-flex items-center"
+          className="ck-atalho flex min-w-0 items-center justify-center"
           style={{
-            gap: 'var(--ck-space-2)',
+            gap: 'calc(var(--ck-space-1) * 1.5)',
             minHeight: 'var(--ck-touch-min)',
-            padding: '0 var(--ck-space-4) 0 var(--ck-space-3)',
+            padding: '0 var(--ck-space-2)',
             borderRadius: 'var(--ck-radius-pill)',
             border: '1px solid var(--ck-atalho-borda)',
             color: 'var(--ck-atalho-fg)',
             fontSize: 'var(--ck-text-sm)',
           }}
         >
-          {atalho.icone}
-          <span>{atalho.rotulo}</span>
+          <span className="flex shrink-0">{atalho.icone}</span>
+          <span className="min-w-0 truncate">{atalho.rotulo}</span>
           {atalho.selo ?? null}
           {atalho.contagem ? (
             <Badge
-              className="ck-tabular"
+              className="ck-tabular px-1.5"
               style={{ background: 'var(--ck-atalho-fg)', color: 'var(--ck-surface-nav)' }}
             >
               {atalho.contagem}
