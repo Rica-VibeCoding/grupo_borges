@@ -106,7 +106,7 @@ export function Escolher({ agentSlug, nome, catalogos, agora, noAr }: {
 
       <Cartao rotulo="Motor">
         <span style={{ fontSize: 'var(--ck-text-sm)', color: 'var(--ck-text-secondary)' }}>Motor</span>
-        <Segmento nome="Motor" itens={FAMILIAS} marcado={familiaMarcada} escolhe={trocaFamilia} />
+        <Segmento nome="Motor" itens={FAMILIAS.filter((f) => f.id === agora.familia || catalogos[f.id]?.length)} marcado={familiaMarcada} escolhe={trocaFamilia} />
       </Cartao>
 
       <Cartao rotulo="Modelo">

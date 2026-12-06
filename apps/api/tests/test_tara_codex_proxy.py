@@ -392,6 +392,18 @@ def test_painel_oferece_o_catalogo_do_rail(tmp_path: Path, catalogo_fixo: None) 
     assert corpo["model"]["runtime_switch"] is False
 
 
+def test_painel_com_lancador_local_so_oferece_anthropic(
+    tmp_path: Path, catalogo_fixo: None, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """No Arsenal a troca recusa outra família; a gaveta nem deve oferecê-la."""
+    monkeypatch.setenv("COCKPIT_LANCADOR", "/bin/true")
+    client = TestClient(_build_app(tmp_path))
+
+    corpo = client.get("/api/agents/tara/painel").json()
+
+    assert list(corpo["catalogo"]) == ["anthropic"]
+
+
 def test_painel_sem_catalogo_nao_promete_seletor(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -947,7 +947,12 @@ async def get_agent_painel(slug: str, request: Request) -> AgentPainelResponse:
         asyncio.to_thread(_read_agent_permission),
         quotas_task,
         asyncio.to_thread(_build_agent_subagents, agent.get("workspace_path")),
-        asyncio.to_thread(lambda: {f: motor_catalog.catalogo(f) for f in motor_catalog.FAMILIAS}),
+        # Com o lançador local (Arsenal) a troca só aceita Anthropic: as outras
+        # famílias nem aparecem na gaveta.
+        asyncio.to_thread(lambda: {
+            f: motor_catalog.catalogo(f) for f in motor_catalog.FAMILIAS
+            if f == "anthropic" or not tmux_driver.local_launcher_enabled()
+        }),
     )
     return AgentPainelResponse(
         slug=slug,
