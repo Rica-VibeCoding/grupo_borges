@@ -8,6 +8,27 @@ Instalar uma mudança: `scp` dos arquivos para `~/.local/share/cockpit-maquina/`
 `systemctl --user restart cockpit-maquina.service`. Os agentes moram em scopes próprios
 (`cockpit-tmux-*`) e não caem com o restart do painel.
 
+## Agentes do Arsenal: código interno × nome na tela
+
+O `id` do `agentes.json` é também o slug da API e o socket tmux (`tmux -L <id>`),
+mas o cockpit mostra o `nome`. Com o Rica, fale sempre pelo nome da tela:
+"note" não existe para ele, é o agente **Arsenal**.
+
+| id (slug, socket) | nome no cockpit | pasta |
+|---|---|---|
+| `note` | Arsenal | `~/Projetos/arsenal` |
+| `estudio` | Estúdio | `~/Projetos/estudio-video` |
+| `canario` | Canário | `~/Projetos/ze_claude/canario` |
+| `fluytcom` / `fluytpos` / `fluytfin` | Fluyt Com / Pós / Fin | `~/Projetos/fluyt/apps/<app>` |
+| `contador` | Contador | `~/ze_claude/ze_claude/contador` |
+| `bambu` | Bambu | `~/ze_claude/ze_claude/bambu` |
+
+Modelo e esforço: desde 06/12 o `agentes.py` lê o card na API local
+(`127.0.0.1:8002`) ao ligar e relançar, e só usa o `--model`/`--effort` do
+`agentes.json` se o card estiver fora do ar (registro em
+`~/.local/state/cockpit-maquina/boot.log`). Só família Anthropic: a troca de
+motor recusa outra família nesta máquina.
+
 Operação, contratos e armadilhas: skill `abertos` (`apps/cockpit/.claude/skills/abertos/`).
 
 Na VPS, o mesmo painel usa `frota_vps` para listar sessões tmux e proteger
