@@ -13,9 +13,9 @@ CODEX_VIVO = {"ordinaryUsageAllowed": True, "rateLimits": {
 }}
 
 
-def test_go_vira_tres_janelas_com_a_semana_primeiro():
+def test_go_vira_semana_e_mes_sem_a_janela_de_5h():
     janelas = janelas_do_go(GO_VIVO)
-    assert [j["rotulo"] for j in janelas] == ["7d", "5h", "Mês"]
+    assert [j["rotulo"] for j in janelas] == ["7d", "Mês"]
     assert janelas[0]["cota"] == 0.15
     assert janelas[0]["reset"] == 1796601600.0
 

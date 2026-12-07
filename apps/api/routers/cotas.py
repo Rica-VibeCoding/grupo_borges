@@ -93,7 +93,8 @@ def janelas_do_go(corpo: dict) -> list[dict]:
     if not isinstance(uso, dict):
         return []
     janelas = []
-    for chave, rotulo in (("weekly", "7d"), ("rolling", "5h"), ("monthly", "Mês")):
+    # Sem a janela de 5h (Rica, 07/12): duas linhas, a altura das outras abas.
+    for chave, rotulo in (("weekly", "7d"), ("monthly", "Mês")):
         medidor = uso.get(chave)
         pct = medidor.get("percent") if isinstance(medidor, dict) else None
         if isinstance(pct, (int, float)) and not isinstance(pct, bool):

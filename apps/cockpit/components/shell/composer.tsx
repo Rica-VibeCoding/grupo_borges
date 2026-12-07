@@ -566,7 +566,13 @@ export function Composer({
         // ESCONDIDO, não desmontado: o `/compact` acende a barra antes do POST,
         // e desmontar aqui jogava fora o aviso de falha que volta depois dele.
         // Agente fora do ar: comando nenhum tem pane para chegar.
-        <div hidden={estadoCompact.fase !== 'ocioso' || daFrota?.status === 'offline'}>
+        // Na largura da caixa, como no celular (Rica, 07/12): no desktop a faixa
+        // esticava até as bordas da coluna.
+        <div
+          hidden={estadoCompact.fase !== 'ocioso' || daFrota?.status === 'offline'}
+          className="mx-auto w-full"
+          style={{ maxWidth: 'var(--ck-w-composer)' }}
+        >
           <BlocoDeComandos agentSlug={agentSlug} aoAlternarLateral={() => textareaRef.current?.focus()} />
         </div>
       )}
