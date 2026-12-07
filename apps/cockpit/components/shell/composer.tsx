@@ -52,7 +52,6 @@ import { FILA_VAZIA, enfileira, retira, soltaPausa } from './fila-de-envio';
 import { fallbackCopy } from '../renderers/copia-fallback';
 import { type Motor } from './motor';
 import { BarraPerguntaMotor } from './barra-pergunta-motor';
-import { BarraPerguntaPlano } from './barra-pergunta-plano';
 import { preparaEnvio } from './porta-de-envio';
 import { podePesquisar, prefixaPesquisa } from './pesquisa-canario';
 import { usaPesquisaAtiva } from './usa-pesquisa';
@@ -532,8 +531,6 @@ export function Composer({
       {/* O "trocar mesmo?" do Claude Code, se aparecer apesar do chip esperar o
           ocioso e o back responder sozinho — ver `barra-pergunta-motor.tsx`. */}
       <BarraPerguntaMotor agentSlug={agentSlug} />
-      {/* O "Would you like to proceed?" do fim do modo plano — ver `barra-pergunta-plano.tsx`. */}
-      <BarraPerguntaPlano agentSlug={agentSlug} />
       {/* A FILA DA ESPERA — entre o indicador de trabalho e a caixa, nunca
           dentro dela: o campo é o que está sendo escrito agora, a fila é o que
           já saiu das mãos. */}

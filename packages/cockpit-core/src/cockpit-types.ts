@@ -78,8 +78,6 @@ export type Agent = {
   /** A pergunta "trocar mesmo?" do Claude Code aberta na tela agora (27/09).
    *  Ausente/null = tela sem a pergunta. Só o `/api/fleet` traz. */
   pergunta_motor?: PerguntaMotor | null;
-  /** Menu de aprovação de plano aberto no pane. Só o `/api/fleet` traz. */
-  pergunta_plano?: PerguntaPlano | null;
 };
 
 /** O modal "Switch model?" / "Change effort level?" do CC, lido do pane.
@@ -89,19 +87,6 @@ export type PerguntaMotor = {
   tipo: 'modelo' | 'esforco';
   destino: string;
   opcao_em_foco: 'sim' | 'nao' | null;
-};
-
-export type AcaoDoPlano = 'aprovar_tudo' | 'aprovar_manual' | 'mudar' | 'fechar';
-
-export type PerguntaPlano = {
-  id: string | null;
-  plano: string | null;
-  opcoes: {
-    numero: number;
-    rotulo: string;
-    acao: Exclude<AcaoDoPlano, 'fechar'> | null;
-  }[];
-  em_foco: number | null;
 };
 
 export type FleetKpis = {
