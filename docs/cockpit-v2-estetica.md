@@ -352,7 +352,7 @@ dele não usa o matiz do link.
 **Conversas** (`?painel=conversas`, `gaveta/painel-de-conversas.tsx`) — terceira visão da gaveta,
 porta no lugar do antigo Destravar. Na fileira da gaveta (`porta-e-nova.tsx`) fica só a porta **Conversas**, em contorno; a **Nova conversa** desceu
 para a faixa do composer (06/12), em quatro colunas iguais com as tintas da §2 e rótulo minúsculo sem a barra
-(`lateral · compact · encerrar · + nova`), sem rolagem a 390 px (abaixo de 360 px, 2×2); ocupada, só o nome vira "interromper". O ritual que o encerrar manda volta no feed como divisa violeta "sessão encerrada por você", fechada até o toque (`marco-do-encerrar.tsx`). Lista só com título e tempo; o toque abre a **leitura** por cima
+(`lateral · compact · encerrar · + nova`), sem rolagem a 390 px (abaixo de 360 px, 2×2), e na largura da caixa (`--ck-w-composer`) também no desktop, junto com o painel da lateral (07/12); ocupada, só o nome vira "interromper". O ritual que o encerrar manda volta no feed como divisa violeta "sessão encerrada por você", fechada até o toque (`marco-do-encerrar.tsx`). Lista só com título e tempo; o toque abre a **leitura** por cima
 (`.ck-surge`, título por `layoutId`), com ⭐, Concluída, Renomear, 🗑 e o **Continuar esta** no rodapé —
 pílula clara, sem âmbar e sem confirmação: ocupado, só o nome muda; na espera, enche por dentro com as
 etapas reais da troca. Barra indeterminada só na espera vista do painel. "Em uso agora" some com a conversa de
