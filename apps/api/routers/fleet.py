@@ -138,29 +138,6 @@ class FleetSnapshot(BaseModel):
     health: FleetHealth
 
 
-_PASTA_DOS_PLANOS = Path.home() / ".claude" / "plans"
-_PLANO_MAX_BYTES = 200_000
-
-
-def _plano_do_arquivo(arquivo: str | None) -> str | None:
-    """O plano pelo arquivo que o rodapé do menu mostra.
-
-    Reserva de quando o gancho não entregou o texto: plano aberto antes de o
-    gancho existir, ou API reiniciada (a memória dos pendentes some). O menu
-    roda nesta máquina, então o arquivo é local; só vale dentro de
-    `~/.claude/plans/`.
-    """
-    if not arquivo:
-        return None
-    caminho = Path(arquivo).expanduser()
-    try:
-        if caminho.resolve().parent != _PASTA_DOS_PLANOS.resolve() or caminho.stat().st_size > _PLANO_MAX_BYTES:
-            return None
-        return caminho.read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError):
-        return None
-
-
 async def _hydrate_pane_excerpts(
     agents: list[dict],
     sessoes_no_ar: set[str] | None = None,
@@ -189,7 +166,7 @@ async def _hydrate_pane_excerpts(
         pendente = planos_pendentes.get(agent["slug"]) if planos_pendentes is not None else None
         agent["pergunta_plano"] = None if menu is None else PerguntaPlanoOut(
             id=pendente["id"] if pendente is not None else None,
-            plano=pendente["plano"] if pendente is not None else _plano_do_arquivo(menu.arquivo),
+            plano=pendente["plano"] if pendente is not None else None,
             opcoes=menu.opcoes,
             em_foco=menu.em_foco,
         )

@@ -13,8 +13,6 @@ _RODAPE = re.compile(r"ctrl\+g to edit in \S.*")
 _OPCAO = re.compile(r"(❯\s*)?([1-9])\.(?:\s+(.*))?")
 _LINHA_DE_BORDA = r"[─━╌╍┄┅┈┉═]+"
 _BORDA = re.compile(rf"{_LINHA_DE_BORDA}(?:\s+\S(?:.*?\S)?\s+{_LINHA_DE_BORDA})?")
-# O rodapé termina no arquivo do plano; pane estreito pode cortar o caminho, e aí não casa.
-_ARQUIVO_DO_PLANO = re.compile(r"(~/\.claude/plans/[\w.-]+\.md)$")
 
 
 @dataclass(frozen=True)
@@ -28,8 +26,6 @@ class OpcaoPlano:
 class PerguntaPlano:
     opcoes: list[OpcaoPlano]
     em_foco: int | None
-    #: `~/.claude/plans/<nome>.md` lido do rodapé, ou None.
-    arquivo: str | None = None
 
 
 class PlanoPendente(TypedDict):
@@ -54,12 +50,9 @@ def detecta_pergunta_plano(texto: str | None) -> PerguntaPlano | None:
         return None
 
     linhas = [linha.strip() for linha in texto.splitlines() if linha.strip()]
-    arquivo = None
     while linhas and (
         linhas[-1] == _DICA or _RODAPE.fullmatch(linhas[-1]) or _BORDA.fullmatch(linhas[-1])
     ):
-        if _RODAPE.fullmatch(linhas[-1]) and (casou := _ARQUIVO_DO_PLANO.search(linhas[-1])):
-            arquivo = casou.group(1)
         linhas.pop()
 
     opcoes: list[OpcaoPlano] = []
@@ -78,4 +71,4 @@ def detecta_pergunta_plano(texto: str | None) -> PerguntaPlano | None:
         return None
     if any(opcao.numero != indice for indice, opcao in enumerate(opcoes, 1)):
         return None
-    return PerguntaPlano(opcoes, em_foco, arquivo)
+    return PerguntaPlano(opcoes, em_foco)
