@@ -770,24 +770,23 @@ class Maquinas:
         except (OSError, ValueError, subprocess.SubprocessError):
             return {"em_uso": None, "ultimo_uso_s": None}
 
-    def resumo(self, cpu_pct, temperatura_c):
-        mem = {}
-        for linha in (self.proc / "meminfo").read_text().splitlines():
-            nome, valor = linha.split(":", 1)
-            mem[nome] = int(valor.split()[0])
+    def resumo(self, cpu_pct, temperatura_c, gpu=None):
+        mem = self._estatisticas_memoria()
         disco = shutil.disk_usage("/")
 
         def recurso(total, livre):
             return {"usado_mb": round(total - livre, 2), "livre_mb": round(livre, 2),
                     "total_mb": round(total, 2), "pct": round(100 * (total - livre) / total, 2)}
 
+        swap_total = mem.get("SwapTotal", 0)
+        swap = recurso(swap_total / 1024, mem["SwapFree"] / 1024) if swap_total else None
         janelas = self.janelas()
         scopes = self.scopes()
         tempos = [self.parado(s.id) for s in scopes
                   if self.classificar(s, janelas, scopes) in {"agente", "seus"}]
         parados = None if None in tempos else sum(t >= 1800 for t in tempos)
         return {"cpu_pct": cpu_pct, "ram": recurso(mem["MemTotal"] / 1024, mem["MemAvailable"] / 1024),
-                "disco": recurso(disco.total / 2**20, disco.free / 2**20),
+                "disco": recurso(disco.total / 2**20, disco.free / 2**20), "swap": swap, "gpu": gpu,
                 "temperatura_c": temperatura_c, "parados_30min": parados,
                 "tela": self.tela(), "medido_em": int(self.relogio())}
 

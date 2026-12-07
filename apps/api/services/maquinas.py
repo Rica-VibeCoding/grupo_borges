@@ -54,6 +54,13 @@ class Recurso(RespostaPainel):
     pct: float
 
 
+class Gpu(RespostaPainel):
+    pct: float | None
+    vram_usado_mb: float | None
+    vram_total_mb: float | None
+    temperatura_c: float | None
+
+
 class Tela(RespostaPainel):
     em_uso: bool | None
     ultimo_uso_s: int | None
@@ -63,6 +70,8 @@ class ResumoPainel(RespostaPainel):
     cpu_pct: float | None
     ram: Recurso
     disco: Recurso
+    swap: Recurso | None = None
+    gpu: Gpu | None = None
     temperatura_c: float | None
     parados_30min: int | None
     tela: Tela

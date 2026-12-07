@@ -18,6 +18,8 @@ RESUMO = {
     "cpu_pct": 12.5,
     "ram": {"usado_mb": 4000, "livre_mb": 12000, "total_mb": 16000, "pct": 25.0},
     "disco": {"usado_mb": 10000, "livre_mb": 90000, "total_mb": 100000, "pct": 10.0},
+    "swap": None,
+    "gpu": None,
     "temperatura_c": None,
     "parados_30min": 2,
     "tela": {"em_uso": None, "ultimo_uso_s": None},
@@ -131,6 +133,21 @@ async def test_cache_expira_em_3_segundos_com_relogio_injetado(cliente, painel):
     agora[0] = 103.0
     assert (await cliente.get("/api/maquinas/arsenal/resumo")).status_code == 200
     assert len(pedidos) == 2
+
+
+@pytest.mark.parametrize("campos", [
+    {},
+    {"swap": None, "gpu": None},
+    {"swap": {"usado_mb": 512, "livre_mb": 1536, "total_mb": 2048, "pct": 25.0},
+     "gpu": {"pct": 42.0, "vram_usado_mb": 512.0, "vram_total_mb": 8192.0, "temperatura_c": 51.0}},
+    {"gpu": {"pct": None, "vram_usado_mb": 0.0, "vram_total_mb": 8192.0, "temperatura_c": None}},
+])
+async def test_resumo_aceita_swap_e_gpu_opcionais(cliente, painel, campos):
+    corpo = {k: v for k, v in RESUMO.items() if k not in {"swap", "gpu"}}
+    painel[0](lambda _: httpx.Response(200, json={**corpo, **campos}))
+    resposta = await cliente.get("/api/maquinas/arsenal/resumo")
+    assert resposta.status_code == 200
+    assert resposta.json() == {**RESUMO, **campos, "online": True}
 
 
 async def test_clientes_simultaneos_compartilham_uma_leitura(cliente, painel):

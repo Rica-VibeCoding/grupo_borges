@@ -1172,6 +1172,58 @@ def test_http_auth_host_sem_exigir_origin(http_painel, linux, metodo, rota):
     assert http_painel(metodo, path, corpo)[0] == 503
 
 
+@pytest.mark.parametrize("total,livre,esperado", [
+    (0, 0, None),
+    (2097152, 1572864, {"usado_mb": 512, "livre_mb": 1536, "total_mb": 2048, "pct": 25}),
+])
+def test_http_resumo_swap(http_painel, linux, total, livre, esperado):
+    with (linux.m.proc / "meminfo").open("a") as meminfo:
+        meminfo.write(f"SwapTotal: {total} kB\nSwapFree: {livre} kB\n")
+    status, corpo = http_painel("GET", "/api/maquina/resumo")
+    assert status == 200
+    assert corpo["swap"] == esperado
+
+
+@pytest.mark.parametrize("saida,esperado", [
+    (FileNotFoundError(), None),
+    (subprocess.TimeoutExpired("nvidia-smi", 5), None),
+    ("[N/A], N/A, [N/A], N/A\n", None),
+    ("42, 512, 8192, 51\n99, 2048, 4096, 65\n",
+     {"pct": 42.0, "vram_usado_mb": 512.0, "vram_total_mb": 8192.0, "temperatura_c": 51.0}),
+    ("0, [N/A], 8192, N/A\n",
+     {"pct": 0.0, "vram_usado_mb": None, "vram_total_mb": 8192.0, "temperatura_c": None}),
+])
+def test_http_resumo_gpu_primeira_placa_e_cache(http_painel, monkeypatch, saida, esperado):
+    painel = http_painel.painel
+    agora = [0.0]
+    chamadas = []
+    rodar_original = painel.subprocess.run
+
+    def rodar(cmd, **kwargs):
+        if cmd[0] != "nvidia-smi":
+            return rodar_original(cmd, **kwargs)
+        assert cmd == ["nvidia-smi", "--query-gpu=utilization.gpu,memory.used,memory.total,temperature.gpu",
+                       "--format=csv,noheader,nounits"]
+        assert kwargs["timeout"] == 5 and kwargs["check"] is True
+        chamadas.append(cmd)
+        if isinstance(saida, Exception):
+            raise saida
+        return subprocess.CompletedProcess(cmd, 0, saida, "")
+
+    monkeypatch.setattr(painel, "time", types.SimpleNamespace(monotonic=lambda: agora[0]))
+    monkeypatch.setattr(painel.subprocess, "run", rodar)
+    painel.amostrar_gpu()
+    agora[0] = 29.9
+    painel.amostrar_gpu()
+    status, corpo = http_painel("GET", "/api/maquina/resumo")
+    assert status == 200
+    assert corpo["gpu"] == esperado
+    assert len(chamadas) == 1
+    agora[0] = 30
+    painel.amostrar_gpu()
+    assert len(chamadas) == 2
+
+
 def test_http_protegido_403_e_rotas_antigas(http_painel, linux):
     linux.processo(10, args=("claude",))
     linux.scope("session.slice/claude.scope", 10)

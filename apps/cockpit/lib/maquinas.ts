@@ -12,12 +12,23 @@ export type Maquina = { id: string; nome: string };
 
 export type Tela = { em_uso: boolean | null; ultimo_uso_s: number | null };
 
+export type Gpu = {
+  pct: number | null;
+  vram_usado_mb: number | null;
+  vram_total_mb: number | null;
+  temperatura_c: number | null;
+};
+
 export type ResumoOnline = {
   online: true;
   cpu_pct: number | null;
   ram: Recurso;
+  /** `null` na máquina sem swap; ausente em painel antigo. */
+  swap?: Recurso | null;
   disco: Recurso;
   temperatura_c: number | null;
+  /** Só com placa NVIDIA (PC e notebook); `null` sem ela, ausente em painel antigo. */
+  gpu?: Gpu | null;
   parados_30min: number | null;
   tela: Tela;
   medido_em: number;

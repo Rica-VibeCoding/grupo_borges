@@ -161,6 +161,61 @@ def test_temperatura_falha_tambem_tem_cache(pc, monkeypatch, erro):
     assert rodar.call_count == 1
 
 
+@pytest.mark.parametrize("saida,esperado", [
+    ("", None),
+    ("0,0\n", None),
+    (subprocess.CalledProcessError(1, "powershell"), None),
+    ("4096,1024\n2048,512\n", {"usado_mb": 1536, "livre_mb": 4608, "total_mb": 6144, "pct": 25.0}),
+])
+def test_swap_soma_arquivos_de_paginacao_e_cacheia(pc, monkeypatch, saida, esperado):
+    agora = [0.0]
+    monkeypatch.setattr(painel.time, "monotonic", lambda: agora[0])
+    rodar = Mock(side_effect=saida) if isinstance(saida, Exception) else Mock(
+        return_value=subprocess.CompletedProcess([], 0, saida, ""))
+    monkeypatch.setattr(painel.subprocess, "run", rodar)
+    pc.amostrar_swap()
+    assert pc.swap == esperado
+    args, kwargs = rodar.call_args
+    assert args[0][0] == "powershell"
+    assert "Get-CimInstance -ClassName Win32_PageFileUsage" in args[0][-1]
+    assert "AllocatedBaseSize" in args[0][-1] and "CurrentUsage" in args[0][-1]
+    assert kwargs["timeout"] == 5 and kwargs["check"] is True
+    agora[0] = 59.9
+    pc.amostrar_swap()
+    assert rodar.call_count == 1
+    agora[0] = 60
+    pc.amostrar_swap()
+    assert rodar.call_count == 2
+
+
+@pytest.mark.parametrize("saida,esperado", [
+    (FileNotFoundError(), None),
+    (subprocess.CalledProcessError(1, "nvidia-smi"), None),
+    ("42, 512, 8192, 51\n99, 2048, 4096, 65\n",
+     {"pct": 42.0, "vram_usado_mb": 512.0, "vram_total_mb": 8192.0, "temperatura_c": 51.0}),
+    ("[N/A], 0, 8192, N/A\n",
+     {"pct": None, "vram_usado_mb": 0.0, "vram_total_mb": 8192.0, "temperatura_c": None}),
+])
+def test_gpu_primeira_placa_e_cache(pc, monkeypatch, saida, esperado):
+    agora = [0.0]
+    monkeypatch.setattr(painel.time, "monotonic", lambda: agora[0])
+    rodar = Mock(side_effect=saida) if isinstance(saida, Exception) else Mock(
+        return_value=subprocess.CompletedProcess([], 0, saida, ""))
+    monkeypatch.setattr(painel.subprocess, "run", rodar)
+    pc.amostrar_gpu()
+    assert pc.gpu == esperado
+    args, kwargs = rodar.call_args
+    assert args[0] == ["nvidia-smi", "--query-gpu=utilization.gpu,memory.used,memory.total,temperature.gpu",
+                       "--format=csv,noheader,nounits"]
+    assert kwargs["timeout"] == 5 and kwargs["check"] is True
+    agora[0] = 29.9
+    pc.amostrar_gpu()
+    assert rodar.call_count == 1
+    agora[0] = 30
+    pc.amostrar_gpu()
+    assert rodar.call_count == 2
+
+
 def test_resumo_mesmo_contrato_linux_e_disco_c(pc, monkeypatch):
     disco = Mock(return_value=shutil._ntuple_diskusage(100000 * 2**20, 10000 * 2**20, 90000 * 2**20))
     monkeypatch.setattr(painel.shutil, "disk_usage", disco)
@@ -170,6 +225,7 @@ def test_resumo_mesmo_contrato_linux_e_disco_c(pc, monkeypatch):
         "cpu_pct": 12.5,
         "ram": {"usado_mb": 4000, "livre_mb": 12000, "total_mb": 16000, "pct": 25.0},
         "disco": {"usado_mb": 10000, "livre_mb": 90000, "total_mb": 100000, "pct": 10.0},
+        "swap": None, "gpu": None,
         "temperatura_c": 50.0, "parados_30min": None,
         "tela": {"em_uso": None, "ultimo_uso_s": None}, "medido_em": 1234,
     }

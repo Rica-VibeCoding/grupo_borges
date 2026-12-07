@@ -11,6 +11,7 @@ import hmac
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import ipaddress
 import json
+import math
 import os
 from pathlib import Path, PureWindowsPath
 import shutil
@@ -22,6 +23,7 @@ import time
 TAILNET = ipaddress.ip_network("100.64.0.0/10")
 PORTA = 8787
 INTERVALO = 3
+SEM_JANELA = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 
 def host_tailscale(valor):
@@ -220,7 +222,6 @@ class Falha(Exception):
 
 
 def recurso(total, livre):
-    total, livre = total / 2**20, livre / 2**20
     return {"usado_mb": round(total - livre, 2), "livre_mb": round(livre, 2),
             "total_mb": round(total, 2), "pct": round(100 * (total - livre) / total, 2)}
 
@@ -231,8 +232,12 @@ class Painel:
         self.chave = Path(chave) if chave is not None else Path.home() / ".config/cockpit-maquina/chave"
         self.cpu_pct = None
         self.temperatura_c = None
+        self.swap = None
+        self.gpu = None
         self._anterior = None
         self._temperatura_em = None
+        self._swap_em = None
+        self._gpu_em = None
         self._trava = threading.Lock()
         self.observado_desde = int(time.time())
 
@@ -282,6 +287,51 @@ class Painel:
             self.temperatura_c = valor
         self._temperatura_em = time.monotonic()  # Também guarda falhas por 60 s.
 
+    def amostrar_swap(self):
+        if self._swap_em is not None and time.monotonic() - self._swap_em < 60:
+            return
+        valor = None
+        try:
+            r = subprocess.run([
+                "powershell", "-NoProfile", "-NonInteractive", "-Command",
+                "Get-CimInstance -ClassName Win32_PageFileUsage -ErrorAction Stop | "
+                "ForEach-Object { '{0},{1}' -f $_.AllocatedBaseSize,$_.CurrentUsage }",
+            ], capture_output=True, text=True, timeout=5, check=True, creationflags=SEM_JANELA)
+            total = usado = 0
+            for linha in r.stdout.splitlines():
+                alocado, em_uso = map(int, linha.split(","))
+                if not 0 <= em_uso <= alocado:
+                    raise ValueError("Uso inválido do arquivo de paginação.")
+                total += alocado
+                usado += em_uso
+            if total:
+                valor = recurso(total, total - usado)
+        except (OSError, ValueError, subprocess.SubprocessError):
+            pass
+        with self._trava:
+            self.swap = valor
+        self._swap_em = time.monotonic()
+
+    def amostrar_gpu(self):
+        if self._gpu_em is not None and time.monotonic() - self._gpu_em < 30:
+            return
+        valor = None
+        try:
+            r = subprocess.run([
+                "nvidia-smi", "--query-gpu=utilization.gpu,memory.used,memory.total,temperature.gpu",
+                "--format=csv,noheader,nounits",
+            ], capture_output=True, text=True, timeout=5, check=True, creationflags=SEM_JANELA)
+            campos = ("pct", "vram_usado_mb", "vram_total_mb", "temperatura_c")
+            primeira = r.stdout.partition("\n")[0].split(",")
+            valores = [None if v.strip() in {"N/A", "[N/A]"} else float(v) for v in primeira]
+            if any(v is not None for v in valores) and all(v is None or math.isfinite(v) for v in valores):
+                valor = dict(zip(campos, valores, strict=True))
+        except (OSError, ValueError, subprocess.SubprocessError):
+            pass
+        with self._trava:
+            self.gpu = valor
+        self._gpu_em = time.monotonic()
+
     def coletar(self):
         while True:
             try:
@@ -289,6 +339,8 @@ class Painel:
             except OSError:
                 self._anterior = None
             self.amostrar_temperatura()
+            self.amostrar_swap()
+            self.amostrar_gpu()
             time.sleep(INTERVALO)
 
     def resumo(self):
@@ -296,8 +348,10 @@ class Painel:
         disco = shutil.disk_usage("C:/")
         with self._trava:
             cpu, temperatura = self.cpu_pct, self.temperatura_c
-        return {"cpu_pct": cpu, "ram": recurso(total, livre),
-                "disco": recurso(disco.total, disco.free), "temperatura_c": temperatura,
+            swap, gpu = self.swap, self.gpu
+        return {"cpu_pct": cpu, "ram": recurso(total / 2**20, livre / 2**20),
+                "disco": recurso(disco.total / 2**20, disco.free / 2**20),
+                "temperatura_c": temperatura, "swap": swap, "gpu": gpu,
                 "parados_30min": None, "tela": self.windows.tela(), "medido_em": int(time.time())}
 
     def abertos(self):

@@ -113,9 +113,10 @@ export function PainelDaMaquina({
           </div>
         ) : null}
 
+        {/* Três por linha: Swap e GPU entram sem o cartão crescer (Rica, 07/12). */}
         <div
           className="grid"
-          style={{ gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 'var(--ck-space-3) var(--ck-space-4)' }}
+          style={{ gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 'var(--ck-space-3)' }}
         >
           <Medidas dados={online} />
         </div>
@@ -160,7 +161,10 @@ export function PainelDaMaquina({
 
 function Medidas({ dados }: { dados: ResumoOnline | null }) {
   const temperatura = dados?.temperatura_c ?? null;
+  const swap = dados?.swap ?? null;
+  const gpu = dados?.gpu ?? null;
   const pct = (valor: number | null) => (valor === null ? null : `${Math.round(valor)}%`);
+  const graus = (valor: number | null) => (valor === null ? null : `${Math.round(valor)} °C`);
   return (
     <>
       <BarraDeMedida
@@ -183,6 +187,23 @@ function Medidas({ dados }: { dados: ResumoOnline | null }) {
           dados ? `${formataTamanho(dados.ram.usado_mb)} de ${formataTamanho(dados.ram.total_mb)}` : 'sem leitura ainda'
         }
       />
+      {/* Ocupação de swap não é alarme (a troca é que é, e o painel não a mede):
+          a barra fica sem cor. */}
+      <BarraDeMedida
+        medida="swap"
+        rotulo="Swap"
+        valor={pct(swap?.pct ?? null)}
+        pct={swap?.pct ?? null}
+        fracao={fracaoDaBarra(swap?.pct ?? null)}
+        alerta={false}
+        detalhe={
+          swap
+            ? `${formataTamanho(swap.usado_mb)} de ${formataTamanho(swap.total_mb)}`
+            : dados
+              ? 'sem swap'
+              : 'sem leitura ainda'
+        }
+      />
       <BarraDeMedida
         medida="disco"
         rotulo="Disco"
@@ -196,17 +217,37 @@ function Medidas({ dados }: { dados: ResumoOnline | null }) {
             : 'sem leitura ainda'
         }
       />
-      {/* Barra de 0 a 100 °C: o pacote do processador desliga perto disso. */}
+      {/* Barra de 0 a 100 °C: o pacote do processador desliga perto disso.
+          "Temp." porque a coluna é um terço do cartão no iPhone. */}
       <BarraDeMedida
         medida="temperatura"
-        rotulo="Temperatura"
-        valor={temperatura === null ? null : `${Math.round(temperatura)} °C`}
-        textoAcessivel={temperatura === null ? undefined : `${Math.round(temperatura)} °C`}
+        rotulo="Temp."
+        valor={graus(temperatura)}
+        textoAcessivel={graus(temperatura) ?? undefined}
         pct={temperatura}
         fracao={fracaoDaBarra(temperatura)}
         alerta={temperaturaEmAlerta(temperatura)}
-        detalhe={dados ? (temperatura === null ? 'sem sensor' : 'processador') : 'sem leitura ainda'}
+        detalhe={dados ? (temperatura === null ? 'sem sensor' : 'temperatura do processador') : 'sem leitura ainda'}
       />
+      {/* Só quem tem placa de vídeo (PC e notebook): sem ela, a casa fica vazia. */}
+      {gpu ? (
+        <BarraDeMedida
+          medida="gpu"
+          rotulo="GPU"
+          valor={pct(gpu.pct)}
+          pct={gpu.pct}
+          fracao={fracaoDaBarra(gpu.pct)}
+          alerta={emAlerta('cpu', gpu.pct) || temperaturaEmAlerta(gpu.temperatura_c)}
+          detalhe={[
+            gpu.vram_usado_mb !== null && gpu.vram_total_mb !== null
+              ? `memória de vídeo ${formataTamanho(gpu.vram_usado_mb)} de ${formataTamanho(gpu.vram_total_mb)}`
+              : null,
+            graus(gpu.temperatura_c),
+          ]
+            .filter(Boolean)
+            .join(', ') || 'uso da placa de vídeo'}
+        />
+      ) : null}
     </>
   );
 }

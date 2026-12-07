@@ -3,6 +3,7 @@
 import ipaddress
 import json
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import math
 from pathlib import Path
 import shutil
 import subprocess
@@ -17,6 +18,8 @@ from maquinas import Falha, IDENT, Maquinas
 INTERVALO = 3
 TRAVA = threading.Lock()
 FOTO = {"maquina": [], "agentes": [], "atualizado": None}
+GPU = None
+_GPU_EM = None
 if CONFIG.get("frota_vps", False):
     from frota import MaquinasFrota
     MAQUINAS = MaquinasFrota(agentes=AGENTES.values())
@@ -65,6 +68,27 @@ def temperatura():
                 pass
     preferidos = [t for cpu, t in valores if cpu] or [t for _, t in valores]
     return max(preferidos) if preferidos else None
+
+
+def amostrar_gpu():
+    global GPU, _GPU_EM
+    if _GPU_EM is not None and time.monotonic() - _GPU_EM < 30:
+        return
+    valor = None
+    try:
+        r = subprocess.run([
+            "nvidia-smi", "--query-gpu=utilization.gpu,memory.used,memory.total,temperature.gpu",
+            "--format=csv,noheader,nounits",
+        ], capture_output=True, text=True, timeout=5, check=True)
+        campos = ("pct", "vram_usado_mb", "vram_total_mb", "temperatura_c")
+        primeira = r.stdout.partition("\n")[0].split(",")
+        valores = [None if v.strip() in {"N/A", "[N/A]"} else float(v) for v in primeira]
+        if any(v is not None for v in valores) and all(v is None or math.isfinite(v) for v in valores):
+            valor = dict(zip(campos, valores, strict=True))
+    except (OSError, ValueError, subprocess.SubprocessError):
+        pass
+    GPU = valor
+    _GPU_EM = time.monotonic()
 
 
 def bateria():
@@ -129,6 +153,7 @@ def coletar():
         except (OSError, ValueError, KeyError) as exc:
             campos, erro = [], "Não foi possível ler o estado da máquina."
             print(f"Coleta da máquina: {exc}", flush=True)
+        amostrar_gpu()  # A consulta pode levar mais que o timeout da API de resumo.
         # A VPS usa o cockpit para operar os agentes; aqui só mede as sessões.
         for a in (() if CONFIG.get("frota_vps", False) else AGENTES.values()):
             try:
@@ -185,7 +210,7 @@ class H(BaseHTTPRequestHandler):
                 if self.path == "/api/maquina/conta":
                     return self.responder(200, contas_claude.listar_contas())
                 if self.path.endswith("/resumo"):
-                    return self.responder(200, MAQUINAS.resumo(MAQUINAS.cpu_total(), temperatura()))
+                    return self.responder(200, MAQUINAS.resumo(MAQUINAS.cpu_total(), temperatura(), gpu=GPU))
                 return self.responder(200, MAQUINAS.abertos())
             if self.headers.get_content_type() != "application/json":
                 return self.responder(415, {"mensagem": "Formato de pedido inválido."})
