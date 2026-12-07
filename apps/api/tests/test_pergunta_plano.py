@@ -121,7 +121,11 @@ async def test_hook_e_frota_usam_mesmo_excerpt(bancada):
     assert frota.json()["agents"][0]["pergunta_plano"] is None
 
 
-async def test_frota_tem_menu_mesmo_sem_hook(bancada):
+async def test_frota_tem_menu_mesmo_sem_hook(bancada, monkeypatch, tmp_path):
+    from routers import fleet
+
+    # Sem gancho e sem o arquivo do rodapé nesta máquina: menu sem texto.
+    monkeypatch.setattr(fleet, "_PASTA_DOS_PLANOS", tmp_path)
     cliente, _, _, _ = bancada
     frota = await cliente.get("/api/fleet", headers=_IDENTIDADE)
     pergunta = frota.json()["agents"][0]["pergunta_plano"]
@@ -225,3 +229,23 @@ def test_driver_cola_entre_digito_e_enter(monkeypatch, paste_returncode):
     else:
         servidor.cmd.assert_called_once_with("delete-buffer", "-b", "feedback-buffer")
     assert pane.cmd.call_args_list == comandos
+
+
+def test_rodape_entrega_o_arquivo_do_plano():
+    texto = (_FIXTURES / "canario_bypass_200col.txt").read_text()
+    assert detecta_pergunta_plano(texto).arquivo == (
+        "~/.claude/plans/concurrent-leaping-rain-of-3fd3232a-4c13-4cca-815d-5bcf9c048a37.md"
+    )
+
+
+def test_plano_do_arquivo_so_dentro_da_pasta_dos_planos(tmp_path, monkeypatch):
+    from routers import fleet
+
+    pasta = tmp_path / "plans"
+    pasta.mkdir()
+    (pasta / "a.md").write_text("# Plano A")
+    (tmp_path / "fora.md").write_text("segredo")
+    monkeypatch.setattr(fleet, "_PASTA_DOS_PLANOS", pasta)
+    assert fleet._plano_do_arquivo(str(pasta / "a.md")) == "# Plano A"
+    assert fleet._plano_do_arquivo(str(pasta / ".." / "fora.md")) is None
+    assert fleet._plano_do_arquivo(None) is None
