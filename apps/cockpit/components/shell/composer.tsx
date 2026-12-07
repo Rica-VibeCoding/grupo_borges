@@ -99,6 +99,7 @@ export function Composer({
   // tela pra baixo) não pode apagar o que ele escreveu e não mandou. Ver
   // `lib/usa-rascunho.ts`.
   const lateral = usaLateral(agentSlug);
+  const painelLateralAberto = lateral.aberta && lateral.trocas.length > 0;
   const principal = usaRascunho(agentSlug);
   const rascunhoLateral = usaRascunho(agentSlug, 'lateral');
   const [texto, setTexto, , setOrigemDoRascunho] = lateral.aberta ? rascunhoLateral : principal;
@@ -553,7 +554,14 @@ export function Composer({
           espaço mesmo vazias e afastavam a faixa ~35px da caixa (Rica, 05/12). */}
       {/* Aberta e sem pergunta: fica a faixa, com o botão aceso — painel vazio
           era uma caixa de explicação acima da caixa (Rica, 05/12). */}
-      {lateral.aberta && lateral.trocas.length > 0 ? (
+      {/* Na largura da caixa, como no celular (Rica, 07/12): no desktop a faixa
+          e a lateral esticavam até as bordas da coluna. */}
+      <div
+        hidden={!painelLateralAberto && (estadoCompact.fase !== 'ocioso' || daFrota?.status === 'offline')}
+        className="mx-auto w-full"
+        style={{ maxWidth: 'var(--ck-w-composer)' }}
+      >
+      {painelLateralAberto ? (
         <PainelLateral
           agentSlug={agentSlug}
           enviando={faseLocal === 'enviando'}
@@ -563,16 +571,9 @@ export function Composer({
         // ESCONDIDO, não desmontado: o `/compact` acende a barra antes do POST,
         // e desmontar aqui jogava fora o aviso de falha que volta depois dele.
         // Agente fora do ar: comando nenhum tem pane para chegar.
-        // Na largura da caixa, como no celular (Rica, 07/12): no desktop a faixa
-        // esticava até as bordas da coluna.
-        <div
-          hidden={estadoCompact.fase !== 'ocioso' || daFrota?.status === 'offline'}
-          className="mx-auto w-full"
-          style={{ maxWidth: 'var(--ck-w-composer)' }}
-        >
-          <BlocoDeComandos agentSlug={agentSlug} aoAlternarLateral={() => textareaRef.current?.focus()} />
-        </div>
+        <BlocoDeComandos agentSlug={agentSlug} aoAlternarLateral={() => textareaRef.current?.focus()} />
       )}
+      </div>
       {/* A espera do `/compact` no lugar da faixa, colada na caixa (Rica, 05/12) —
           nunca overlay nem modal. */}
       <BarraCompact estado={estadoCompact} onDispensar={cancelarCompact} />
