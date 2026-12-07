@@ -3,6 +3,7 @@ import type {
   RespostaDaFilaDoServidor,
 } from './fila-types.ts';
 import type {
+  AcaoDoPlano,
   ActiveTaskStatus,
   Agent,
   AgentDocResolved,
@@ -311,6 +312,24 @@ export async function postAgentConfirmacaoMotor(
     body: JSON.stringify({ resposta, tipo: pergunta.tipo, destino: pergunta.destino }),
   });
   if (!res.ok) throw await erroDaTrocaDeMotor(res, `postAgentConfirmacaoMotor failed: ${res.status}`);
+  return res.json();
+}
+
+export async function responderPlano(
+  slug: string,
+  body: { acao: AcaoDoPlano; texto?: string },
+): Promise<{ respondida: boolean }> {
+  const res = await fetch(`/api/agents/${encodeURIComponent(slug)}/plano/responder`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) {
+    const erro = await res.json().catch(() => null);
+    const detail = typeof erro?.detail === 'string' ? erro.detail : erro?.detail?.code;
+    const code = typeof detail === 'string' ? detail : null;
+    throw new AgentInputError(code ?? `responderPlano failed: ${res.status}`, res.status, code);
+  }
   return res.json();
 }
 

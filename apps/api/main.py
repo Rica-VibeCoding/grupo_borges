@@ -192,10 +192,13 @@ async def tailscale_identity(request: Request, call_next):
     if request.url.path == "/health":
         return await call_next(request)
 
-    if request.method == "POST" and request.url.path == "/api/agents/sessao-iniciada":
-        if agents_router.sessao_iniciada_local(request):
+    if request.method == "POST":
+        if request.url.path in {"/api/agents/sessao-iniciada", "/api/agents/plano-pendente"}:
+            if agents_router.sessao_iniciada_local(request):
+                return await call_next(request)
+            return JSONResponse({"detail": "Relato aceito apenas na conexão local."}, status_code=403)
+        if request.url.path == "/api/agents/plano/responder-por-sessao" and agents_router.sessao_iniciada_local(request):
             return await call_next(request)
-        return JSONResponse({"detail": "Relato aceito apenas na conexão local."}, status_code=403)
 
     # CORS preflight: navegadores não enviam headers custom em OPTIONS — deixa
     # passar pra que o CORSMiddleware (mais interno na stack) responda.

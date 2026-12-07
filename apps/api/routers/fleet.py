@@ -20,6 +20,7 @@ from config import get_settings
 from db.store import GrupoBorgesDB, RUN_STALE_THRESHOLD_SECONDS
 from services import claude_runtime, tmux_driver
 from services.pergunta_motor import detecta_pergunta_motor
+from services.pergunta_plano import OpcaoPlano, PlanoPendente, detecta_pergunta_plano
 from services.voo_unico import VooUnico
 
 router = APIRouter()
@@ -36,6 +37,13 @@ class SparklineBucket(BaseModel):
     bucket: str  # ISO UTC "%Y-%m-%dT%H:00:00Z"
     count: int
     tokens: int = 0  # DS-58: SUM(input+output) da hora; altura da sparkline.
+
+
+class PerguntaPlanoOut(BaseModel):
+    id: str | None
+    plano: str | None
+    opcoes: list[OpcaoPlano]
+    em_foco: int | None
 
 
 class FleetAgent(BaseModel):
@@ -66,6 +74,7 @@ class FleetAgent(BaseModel):
     # nenhuma captura a mais. None = tela sem a pergunta. A barra do chat
     # responde por `POST /api/agents/{slug}/confirmacao-motor`.
     pergunta_motor: dict[str, str | None] | None = None
+    pergunta_plano: PerguntaPlanoOut | None = None
     executor_kind: str | None = None
     status_line: str | None = None
     active_task_label: str | None = None
@@ -130,7 +139,9 @@ class FleetSnapshot(BaseModel):
 
 
 async def _hydrate_pane_excerpts(
-    agents: list[dict], sessoes_no_ar: set[str] | None = None
+    agents: list[dict],
+    sessoes_no_ar: set[str] | None = None,
+    planos_pendentes: dict[str, PlanoPendente] | None = None,
 ) -> None:
     """`sessoes_no_ar` é o inventário que o snapshot já leu: sessão fora dele
     não tem tela, e perguntar ao tmux por ela custava subprocesso por agente
@@ -151,6 +162,14 @@ async def _hydrate_pane_excerpts(
         agent["pane_excerpt"] = excerpt
         pergunta = detecta_pergunta_motor(excerpt)
         agent["pergunta_motor"] = pergunta.como_dict() if pergunta is not None else None
+        menu = detecta_pergunta_plano(excerpt)
+        pendente = planos_pendentes.get(agent["slug"]) if planos_pendentes is not None else None
+        agent["pergunta_plano"] = None if menu is None else PerguntaPlanoOut(
+            id=pendente["id"] if pendente is not None else None,
+            plano=pendente["plano"] if pendente is not None else None,
+            opcoes=menu.opcoes,
+            em_foco=menu.em_foco,
+        )
         elapsed = tmux_driver.parse_session_elapsed_from_pane(excerpt)
         # statusline do CLI é mais fresco que agent_instances quando o usuário
         # fez /clear ou reiniciou o claude dentro da mesma tmux session.
@@ -351,7 +370,9 @@ async def _monta_snapshot(request: Request, sparkline_hours: int) -> dict:
         snapshot["health"]["watcher_started_at"] = _ms_to_s(watcher_health["started_at_ms"])
         snapshot["health"]["watcher_last_progress_at"] = _ms_to_s(watcher_health["last_progress_ms"])
         snapshot["health"]["watcher_stale_after_seconds"] = watcher_health["stale_after_seconds"]
-    await _hydrate_pane_excerpts(snapshot["agents"], tmux_inventory.sessions)
+    await _hydrate_pane_excerpts(
+        snapshot["agents"], tmux_inventory.sessions, getattr(request.app.state, "planos_pendentes", None)
+    )
     await _hydrate_cc_context_pct(db, snapshot["agents"])
     if get_settings().local_claude_telemetry:
         for status in ("ocioso", "trabalhando", "aguardando", "offline"):

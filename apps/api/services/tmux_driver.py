@@ -2905,6 +2905,43 @@ async def send_named_key(session_name: str, key: str) -> bool:
     return await asyncio.to_thread(_send_named_key_sync, session_name, key)
 
 
+def _send_plan_feedback_sync(session_name: str, key: str, text: str) -> bool:
+    server = _server_for(session_name)
+    if not server.has_session(session_name):
+        return False
+    try:
+        lock = _acquire_dispatch_lock(session_name)
+    except TmuxSessionBusyError:
+        return False
+    try:
+        pane = server.sessions.get(session_name=session_name).active_pane
+        buffer_name = _load_tmux_buffer(server, sanitize_message_text(text))
+        if buffer_name is None:
+            return False
+        pasted = False
+        try:
+            if not _send_key(pane, key):
+                return False
+            pasted = _paste_loaded_buffer(pane, buffer_name)
+            return pasted and _send_key(pane, "Enter")
+        finally:
+            if not pasted:
+                _delete_tmux_buffer(server, buffer_name)
+    except libtmux_exc.LibTmuxException:
+        return False
+    finally:
+        lock.release()
+
+
+async def send_plan_feedback(session_name: str, key: str, text: str) -> bool:
+    """Escolhe a opção, cola o feedback no mesmo pane e envia Enter separado.
+
+    Mantém o lock de despacho nas três operações. True confirma os comandos
+    do tmux; o chamador verifica na tela se o Claude recebeu a resposta.
+    """
+    return await _run_tmux_operation(_send_plan_feedback_sync, session_name, key, text)
+
+
 _CC_COMPACT_QUEUED = re.compile(
     r"^[^\S\n]*❯[^\S\n]+Press up to edit queued messages\b[^\n]*\n.*\besc to interrupt\b",
     re.MULTILINE | re.DOTALL,

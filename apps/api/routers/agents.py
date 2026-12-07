@@ -95,6 +95,7 @@ from services.pergunta_motor import (
     detecta_pergunta_motor,
     pergunta_e_do_pedido,
 )
+from services.pergunta_plano import AcaoDaOpcao, PlanoPendente, detecta_pergunta_plano
 from services.feed_enxuto import enxuga_para_feed
 from services.agent_mcp_config import load_config as _load_mcp_config
 from services.residuo_de_troca import eh_residuo_de_troca as _eh_residuo_de_troca
@@ -4989,6 +4990,121 @@ def sessao_iniciada_local(request: Request) -> bool:
         return ipaddress.ip_address(request.client.host).is_loopback
     except ValueError:
         return False
+
+
+class _PlanoDoHook(BaseModel):
+    plan: str
+
+
+class PlanoPendenteRequest(BaseModel):
+    hook_event_name: Literal["PermissionRequest"]
+    tool_name: Literal["ExitPlanMode"]
+    tool_input: _PlanoDoHook
+    tmux_session: str = Field(min_length=1)
+
+
+class RespostaPlanoRequest(BaseModel):
+    acao: AcaoDaOpcao | Literal["fechar"]
+    texto: str | None = Field(default=None, max_length=4000)
+
+
+class RespostaPlanoPorSessaoRequest(RespostaPlanoRequest):
+    tmux_session: str = Field(min_length=1)
+
+
+_RESPOSTA_PLANO_TIMEOUT_S = 2.0
+_RESPOSTA_PLANO_INTERVALO_S = 0.1
+# A opção 3 pode conter feedback já digitado, além do título e dos rodapés.
+_RESPOSTA_PLANO_EXCERPT_MAX_CHARS = 6000
+
+
+def _slug_da_sessao(request: Request, tmux_session: str) -> str:
+    candidatos = [
+        agent["slug"] for agent in request.app.state.agents_config["agents"]
+        if agent["tmux_session"] == tmux_session
+    ]
+    if len(candidatos) != 1:
+        raise HTTPException(status_code=404, detail="Sessão tmux fora da frota.")
+    return candidatos[0]
+
+
+@router.post("/plano-pendente")
+async def post_plano_pendente(payload: PlanoPendenteRequest, request: Request) -> dict[str, str]:
+    if not sessao_iniciada_local(request):
+        raise HTTPException(status_code=403, detail="Relato aceito apenas na conexão local.")
+    slug = _slug_da_sessao(request, payload.tmux_session)
+    state = request.app.state
+    if not hasattr(state, "planos_pendentes"):
+        state.planos_pendentes = {}
+    pendente = PlanoPendente(
+        id=uuid.uuid4().hex[:12], plano=payload.tool_input.plan, criado_em=int(time.time())
+    )
+    state.planos_pendentes[slug] = pendente
+    return {"id": pendente["id"]}
+
+
+async def _responder_plano(
+    request: Request, slug: str, session: str, payload: RespostaPlanoRequest
+) -> dict[str, bool]:
+    texto = payload.texto or ""
+    if payload.acao == "mudar" and not tmux_driver.sanitize_message_text(texto).strip():
+        raise HTTPException(status_code=422, detail="Informe o que deve mudar no plano.")
+
+    state = request.app.state
+    if not hasattr(state, "respostas_plano_lock"):
+        state.respostas_plano_lock = {}
+    lock = state.respostas_plano_lock.setdefault(slug, asyncio.Lock())
+    async with lock:
+        pendentes: dict[str, PlanoPendente] = getattr(state, "planos_pendentes", {})
+        pendente = pendentes.get(slug)
+        excerpt = await tmux_driver.capture_pane_excerpt(session, max_chars=_RESPOSTA_PLANO_EXCERPT_MAX_CHARS)
+        pergunta = detecta_pergunta_plano(excerpt)
+        if pergunta is None:
+            raise HTTPException(status_code=409, detail={"code": "sem_pergunta_plano"})
+
+        if payload.acao == "fechar":
+            enviada = await tmux_driver.send_named_key(session, "Escape")
+        else:
+            opcao = next((opcao for opcao in pergunta.opcoes if opcao.acao == payload.acao), None)
+            if opcao is None:
+                raise HTTPException(status_code=409, detail={"code": "opcao_plano_indisponivel"})
+            tecla = str(opcao.numero)
+            if payload.acao == "mudar":
+                enviada = await tmux_driver.send_plan_feedback(session, tecla, texto)
+            else:
+                enviada = await tmux_driver.send_named_key(session, tecla)
+
+        if not enviada:
+            return {"respondida": False}
+
+        try:
+            async with asyncio.timeout(_RESPOSTA_PLANO_TIMEOUT_S):
+                while True:
+                    await asyncio.sleep(_RESPOSTA_PLANO_INTERVALO_S)
+                    excerpt = await tmux_driver.capture_pane_excerpt(
+                        session, max_chars=_RESPOSTA_PLANO_EXCERPT_MAX_CHARS
+                    )
+                    if excerpt and detecta_pergunta_plano(excerpt) is None:
+                        # Outro hook pode ter chegado enquanto o Claude redesenhava a tela.
+                        if pendentes.get(slug) is pendente:
+                            pendentes.pop(slug, None)
+                        return {"respondida": True}
+        except TimeoutError:
+            return {"respondida": False}
+
+
+@router.post("/{slug}/plano/responder")
+async def responder_plano(slug: str, payload: RespostaPlanoRequest, request: Request) -> dict[str, bool]:
+    agent = await _get_agent_or_404(request, slug)
+    return await _responder_plano(request, slug, agent["tmux_session"], payload)
+
+
+@router.post("/plano/responder-por-sessao")
+async def responder_plano_por_sessao(
+    payload: RespostaPlanoPorSessaoRequest, request: Request
+) -> dict[str, bool]:
+    slug = _slug_da_sessao(request, payload.tmux_session)
+    return await _responder_plano(request, slug, payload.tmux_session, payload)
 
 
 def _trocas_em_curso(request: Request) -> dict[str, tuple[asyncio.Task, asyncio.Event]]:
