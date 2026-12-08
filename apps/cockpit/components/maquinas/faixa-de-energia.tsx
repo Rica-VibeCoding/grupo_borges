@@ -8,6 +8,8 @@
  * (quantos agentes e Chromes, numa linha só); quem desliga é o "Desligar <nome>", em
  * `state-fail`, ao lado do Cancelar. Nada de botão perigoso solto.
  *
+ * No PC ligado, uma segunda linha liga e desliga o Qwen (`linha-do-qwen.tsx`).
+ *
  * `AbaComEnergia` decide o resto da aba: desligada, a máquina não tem números
  * nem lista — a faixa diz "Desligado" e basta.
  *
@@ -29,6 +31,7 @@ import {
 } from '@/lib/energia';
 
 import { PilulaDaMaquina } from './linha-aberta';
+import { LinhaDoQwen } from './linha-do-qwen';
 import { releEnergia, usaEnergia } from './usa-energia';
 
 const SECUNDARIO_XS = { fontSize: 'var(--ck-text-xs)', color: 'var(--ck-text-secondary)' } as const;
@@ -52,7 +55,7 @@ function FaixaReservada() {
 }
 
 /** O ponto do estado: cheio e verde ligado, oco desligado, no tom de quem age em curso. */
-function Ponto({ estado }: { estado: string }) {
+export function Ponto({ estado }: { estado: string }) {
   const cor =
     estado === 'Ligado' ? 'var(--ck-state-ok)' : estado === 'Desligado' ? 'var(--ck-text-secondary)' : 'var(--ck-state-running)';
   const cheio = estado !== 'Desligado';
@@ -143,6 +146,8 @@ function Faixa({ e }: { e: EnergiaMaquina }) {
           ) : null}
         </span>
       </div>
+
+      {e.id === 'pc' && faixa.estado === 'Ligado' ? <LinhaDoQwen /> : null}
 
       {confirmando && faixa.acao === 'desligar' ? (
         <Confirmacao

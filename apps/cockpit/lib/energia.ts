@@ -134,3 +134,42 @@ export function energiaDe(aba: { id: string; nome: string }, energia: EnergiaMaq
   const chave = (s: string) => s.trim().toLocaleLowerCase('pt-BR');
   return energia?.find((e) => e.id === aba.id || chave(e.nome) === chave(aba.nome)) ?? null;
 }
+
+// O servidor do Qwen no PC (Rica, 08/12): a tarefa agendada `QwenServidor`,
+// que come ~36 GB de RAM e não sobe com o PC. Liga e desliga por aqui, numa
+// linha abaixo da faixa do PC; quem fala com o PC é a API (`/api/energia/pc/qwen`).
+
+export type EstadoQwen = {
+  estado: 'ligado' | 'ligando' | 'desligado' | 'pc_desligado';
+  em_andamento: Andamento;
+};
+
+export async function fetchQwen(): Promise<EstadoQwen> {
+  const res = await fetch('/api/energia/pc/qwen', { cache: 'no-store' });
+  if (!res.ok) throw await falha(res);
+  return res.json();
+}
+
+export async function postQwen(acao: 'ligar' | 'desligar'): Promise<void> {
+  const res = await fetch(`/api/energia/pc/qwen/${acao}`, {
+    method: 'POST',
+    ...(acao === 'desligar'
+      ? { headers: { 'content-type': 'application/json' }, body: JSON.stringify({ confirmo: true }) }
+      : {}),
+  });
+  if (!res.ok) throw await falha(res);
+}
+
+/** O Qwen carrega o modelo devagar: com ele subindo ou descendo, relê a cada 5 s. */
+export function intervaloDoQwen(q: EstadoQwen | null): number {
+  return q && (q.em_andamento !== null || q.estado === 'ligando') ? 5_000 : 15_000;
+}
+
+/** A linha do Qwen: mesmo vocabulário da faixa (`Faixa`), sem motivo — o PC já está de pé. */
+export function faixaDoQwen(q: EstadoQwen): Pick<Faixa, 'estado' | 'acao'> {
+  if (q.em_andamento === 'desligando') return { estado: 'Desligando…', acao: null };
+  if (q.em_andamento === 'ligando' || q.estado === 'ligando') return { estado: 'Ligando…', acao: null };
+  if (q.estado === 'ligado') return { estado: 'Ligado', acao: 'desligar' };
+  if (q.estado === 'pc_desligado') return { estado: 'Desligado', acao: null };
+  return { estado: 'Desligado', acao: 'ligar' };
+}

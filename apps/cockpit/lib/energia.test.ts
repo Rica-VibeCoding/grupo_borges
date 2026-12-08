@@ -5,7 +5,9 @@ import {
   abasDaCasa,
   energiaDe,
   faixaDaEnergia,
+  faixaDoQwen,
   intervaloDaEnergia,
+  intervaloDoQwen,
   textoDoImpacto,
   trechosDaEnergia,
   type EnergiaMaquina,
@@ -69,4 +71,20 @@ test('abas: remota com painel, depois as que só têm energia, a local por últi
   );
   assert.equal(energiaDe({ id: 'x', nome: 'ARSENAL' }, [ARSENAL])?.id, 'arsenal');
   assert.equal(energiaDe({ id: 'vps', nome: 'VPS' }, [ARSENAL]), null);
+});
+
+test('Qwen: ligado oferece Desligar, desligado oferece Ligar, em curso fica sem botão', () => {
+  assert.deepEqual(faixaDoQwen({ estado: 'ligado', em_andamento: null }), { estado: 'Ligado', acao: 'desligar' });
+  assert.deepEqual(faixaDoQwen({ estado: 'desligado', em_andamento: null }), { estado: 'Desligado', acao: 'ligar' });
+  assert.deepEqual(faixaDoQwen({ estado: 'ligando', em_andamento: null }), { estado: 'Ligando…', acao: null });
+  assert.deepEqual(faixaDoQwen({ estado: 'desligado', em_andamento: 'ligando' }), { estado: 'Ligando…', acao: null });
+  assert.deepEqual(faixaDoQwen({ estado: 'ligado', em_andamento: 'desligando' }), { estado: 'Desligando…', acao: null });
+  assert.deepEqual(faixaDoQwen({ estado: 'pc_desligado', em_andamento: null }), { estado: 'Desligado', acao: null });
+});
+
+test('Qwen: subindo ou descendo, relê a cada 5 s; parado, a cada 15 s', () => {
+  assert.equal(intervaloDoQwen({ estado: 'ligando', em_andamento: null }), 5_000);
+  assert.equal(intervaloDoQwen({ estado: 'ligado', em_andamento: 'desligando' }), 5_000);
+  assert.equal(intervaloDoQwen({ estado: 'ligado', em_andamento: null }), 15_000);
+  assert.equal(intervaloDoQwen(null), 15_000);
 });

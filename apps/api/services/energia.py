@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import os
 import re
 import shlex
@@ -59,6 +60,17 @@ CHROMES_WINDOWS = (
     'powershell -NoProfile -Command "@(Get-CimInstance Win32_Process -Filter \\"Name=\'chrome.exe\'\\"'
     ' | Where-Object { $_.CommandLine -notmatch \'--type=\' }).Count"'
 )
+QWEN_ESTADO = (
+    "$p=@(Get-Process -Name llama-server -ErrorAction SilentlyContinue).Count; "
+    "$t=(Get-ScheduledTask -TaskName QwenServidor -ErrorAction SilentlyContinue).State; "
+    "try { $s=(Invoke-WebRequest -UseBasicParsing -TimeoutSec 2 -Uri http://127.0.0.1:8082/health).StatusCode } "
+    "catch { $s=0 }; Write-Output ('{0} {1} {2}' -f $p,$t,$s)"
+)
+QWEN_LIGAR = "Start-ScheduledTask -TaskName QwenServidor"
+QWEN_DESLIGAR = (
+    "Stop-ScheduledTask -TaskName QwenServidor; "
+    "Stop-Process -Name llama-server -Force -ErrorAction SilentlyContinue"
+)
 
 
 class CaminhoLigar(BaseModel):
@@ -71,6 +83,11 @@ class EstadoEnergia(BaseModel):
     nome: str
     ligado: bool
     ligar: CaminhoLigar
+    em_andamento: Literal["ligando", "desligando"] | None
+
+
+class EstadoQwen(BaseModel):
+    estado: Literal["ligado", "ligando", "desligado", "pc_desligado"]
     em_andamento: Literal["ligando", "desligando"] | None
 
 
@@ -151,6 +168,23 @@ def comando_ssh(maquina: str, comando: str) -> tuple[str, ...]:
     )
 
 
+def comando_powershell(script: str) -> str:
+    codificado = base64.b64encode(script.encode("utf-16le")).decode("ascii")
+    return "powershell -NoProfile -NonInteractive -EncodedCommand " + codificado
+
+
+def interpretar_qwen(saida: str) -> Literal["ligado", "ligando", "desligado"]:
+    campos = re.fullmatch(r"([0-9]{1,10})[ \t]+([A-Za-z]*)[ \t]+([0-9]{1,3})", saida.strip())
+    if campos is None:
+        raise FalhaEnergia("não foi possível ler o estado do Qwen", 502)
+    processos, tarefa, status = campos.groups()
+    if int(status) == 200:
+        return "ligado"
+    if int(processos) > 0 or tarefa == "Running":
+        return "ligando"
+    return "desligado"
+
+
 def comando_pc(acao: Literal["ligar", "desligar"]) -> tuple[str, ...]:
     # Type=exec faz o systemd confirmar o exec; o script tem seu próprio tempo.
     return (
@@ -200,6 +234,7 @@ class ServicoEnergia:
         self._relogio = relogio
         self._ler_abertos = ler_abertos
         self._cache: dict[str, tuple[float, bool]] = {}
+        self._cache_qwen: tuple[float, Literal["ligado", "ligando", "desligado"]] | None = None
         self._andamento: dict[str, tuple[float, Literal["ligando", "desligando"]]] = {}
         self._travas: dict[str, asyncio.Lock] = {}
 
@@ -234,7 +269,7 @@ class ServicoEnergia:
         self._cache[maquina] = (self._relogio() + CACHE_SEGUNDOS, ligado)
         return ligado
 
-    def _em_andamento(self, maquina: str, ligado: bool) -> Literal["ligando", "desligando"] | None:
+    def _em_andamento(self, maquina: str, ligado: bool | None) -> Literal["ligando", "desligando"] | None:
         andamento = self._andamento.get(maquina)
         if andamento:
             expira, acao = andamento
@@ -350,6 +385,58 @@ class ServicoEnergia:
             # A próxima leitura acompanha a realidade, sem esperar o cache anterior.
             self._cache.pop(maquina, None)
             return 202, AcaoEnergia(mensagem=f"pedido de {acao} enviado", em_andamento=destino)
+
+    async def _ler_qwen(self) -> Literal["ligado", "ligando", "desligado"]:
+        cache = self._cache_qwen
+        if cache and self._relogio() < cache[0]:
+            return cache[1]
+        comando = comando_ssh("pc", comando_powershell(QWEN_ESTADO))
+        resultado = self._conferir(await self._comando(comando))
+        estado = interpretar_qwen(resultado.stdout)
+        self._cache_qwen = (self._relogio() + CACHE_SEGUNDOS, estado)
+        return estado
+
+    async def _estado_qwen(self) -> EstadoQwen:
+        if not await self._ligado("pc"):
+            self._cache_qwen = None
+            self._andamento.pop("pc:qwen", None)
+            return EstadoQwen(estado="pc_desligado", em_andamento=None)
+        real = await self._ler_qwen()
+        ligado = {"ligado": True, "desligado": False}.get(real)
+        return EstadoQwen(estado=real, em_andamento=self._em_andamento("pc:qwen", ligado))
+
+    async def qwen(self) -> EstadoQwen:
+        async with self._travas.setdefault("pc:qwen", asyncio.Lock()):
+            estado = await self._estado_qwen()
+            if estado.em_andamento == "ligando" and estado.estado == "desligado":
+                estado.estado = "ligando"
+            return estado
+
+    async def acionar_qwen(self, acao: Literal["ligar", "desligar"]) -> tuple[int, AcaoEnergia]:
+        async with self._travas.setdefault("pc:qwen", asyncio.Lock()):
+            estado = await self._estado_qwen()
+            if estado.estado == "pc_desligado":
+                raise FalhaEnergia("o PC está desligado; ligue o PC antes do Qwen", 409)
+            destino = "ligando" if acao == "ligar" else "desligando"
+            andamento = estado.em_andamento
+            if andamento:
+                if andamento != destino:
+                    pendente = "ligar" if andamento == "ligando" else "desligar"
+                    raise FalhaEnergia(f"aguarde o Qwen terminar de {pendente}", 409)
+                return 202, AcaoEnergia(mensagem=f"o Qwen está {destino}", em_andamento=destino)
+            if acao == "ligar" and estado.estado == "ligado":
+                return 200, AcaoEnergia(mensagem="o Qwen já está ligado", em_andamento=None)
+            if acao == "desligar" and estado.estado == "desligado":
+                raise FalhaEnergia("o Qwen já está desligado", 409)
+            if acao == "ligar" and estado.estado == "ligando":
+                self._andamento["pc:qwen"] = (self._relogio() + ACAO_TIMEOUT, destino)
+                return 202, AcaoEnergia(mensagem="o Qwen está ligando", em_andamento=destino)
+            script = QWEN_LIGAR if acao == "ligar" else QWEN_DESLIGAR
+            comando = comando_ssh("pc", comando_powershell(script))
+            self._conferir(await self._comando(comando))
+            self._andamento["pc:qwen"] = (self._relogio() + ACAO_TIMEOUT, destino)
+            self._cache_qwen = None
+            return 202, AcaoEnergia(mensagem=f"pedido de {acao} o Qwen enviado", em_andamento=destino)
 
 
 servico = ServicoEnergia()

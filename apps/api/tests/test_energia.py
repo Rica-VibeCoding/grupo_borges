@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 
 import httpx
 import pytest
@@ -41,6 +42,25 @@ def pc(acao):
         "systemd-run", "--user", "--collect", "--property=Type=exec",
         "--property=RuntimeMaxSec=600s", SCRIPT_PC, acao,
     )
+
+
+def powershell_pc(script):
+    codigo = base64.b64encode(script.encode("utf-16-le")).decode("ascii")
+    return ssh("pc", f"powershell -NoProfile -NonInteractive -EncodedCommand {codigo}")
+
+
+ROTA_QWEN = "/api/energia/pc/qwen"
+LER_QWEN = powershell_pc(
+    "$p=@(Get-Process -Name llama-server -ErrorAction SilentlyContinue).Count; "
+    "$t=(Get-ScheduledTask -TaskName QwenServidor -ErrorAction SilentlyContinue).State; "
+    "try { $s=(Invoke-WebRequest -UseBasicParsing -TimeoutSec 2 -Uri http://127.0.0.1:8082/health).StatusCode } "
+    "catch { $s=0 }; Write-Output ('{0} {1} {2}' -f $p,$t,$s)"
+)
+LIGAR_QWEN = powershell_pc("Start-ScheduledTask -TaskName QwenServidor")
+DESLIGAR_QWEN = powershell_pc(
+    "Stop-ScheduledTask -TaskName QwenServidor; "
+    "Stop-Process -Name llama-server -Force -ErrorAction SilentlyContinue"
+)
 
 
 class ExecutorFalso:
@@ -376,6 +396,9 @@ async def test_router_registrado_na_api_real(bancada):
         headers={"Tailscale-User-Login": "rica@teste"},
     ) as client:
         assert (await client.get("/api/energia")).status_code == 200
+        assert (await client.get(ROTA_QWEN)).status_code == 200
+        assert (await client.post(f"{ROTA_QWEN}/ligar")).status_code == 409
+        assert (await client.post(f"{ROTA_QWEN}/desligar", json={"confirmo": True})).status_code == 409
 
 
 async def test_pc_query_user_com_codigo_1_e_usuario_logado(cliente, bancada):
@@ -421,3 +444,183 @@ def test_script_da_tomada_do_pc_existe_na_vps():
     # O pc.sh saiu do pavan para a skill ligar-maquinas em 04/12 e o Desligar PC
     # do Abertos ficou apontando para o caminho velho (Rica, 06/12).
     assert energia.os.path.isfile(energia.PC_SCRIPT), energia.PC_SCRIPT
+
+
+async def test_qwen_com_pc_desligado_nao_usa_ssh(cliente, bancada):
+    resposta = await cliente.get(ROTA_QWEN)
+    assert resposta.status_code == 200
+    assert resposta.json() == {"estado": "pc_desligado", "em_andamento": None}
+    resposta = await cliente.post(f"{ROTA_QWEN}/ligar")
+    assert resposta.status_code == 409
+    assert resposta.json() == {"mensagem": "o PC está desligado; ligue o PC antes do Qwen"}
+    assert bancada[0].comandos == []
+
+
+@pytest.mark.parametrize("saida,estado", [
+    ("1 Running 200", "ligado"), ("0  200", "ligado"),
+    ("1 Running 0", "ligando"), ("1 Ready 503", "ligando"), ("0 Running 0", "ligando"),
+    ("0 Ready 0", "desligado"), ("0  0", "desligado"),
+])
+async def test_qwen_interpreta_estado(cliente, bancada, saida, estado):
+    executor, _, _ = bancada
+    executor.ligar("pc")
+    executor.respostas[LER_QWEN] = energia.Resultado(stdout=f"{saida}\r\n")
+    resposta = await cliente.get(ROTA_QWEN)
+    assert resposta.status_code == 200
+    assert resposta.json() == {"estado": estado, "em_andamento": None}
+    assert executor.comandos == [energia.Execucao("comando", LER_QWEN, 10.0)]
+
+
+async def test_qwen_cache_de_15_segundos(cliente, bancada):
+    executor, agora, _ = bancada
+    executor.ligar("pc")
+    executor.respostas[LER_QWEN] = energia.Resultado(stdout="1 Running 0")
+    assert (await cliente.get(ROTA_QWEN)).json()["estado"] == "ligando"
+    executor.respostas[LER_QWEN] = energia.Resultado(stdout="1 Running 200")
+    agora[0] += 14.9
+    assert (await cliente.get(ROTA_QWEN)).json()["estado"] == "ligando"
+    assert len(executor.comandos) == 1
+    agora[0] = 115.0
+    assert (await cliente.get(ROTA_QWEN)).json()["estado"] == "ligado"
+    assert len(executor.comandos) == 2
+
+
+async def test_qwen_ligar_comando_exato_e_andamento(cliente, bancada):
+    executor, agora, _ = bancada
+    executor.ligar("pc")
+    executor.respostas[LER_QWEN] = energia.Resultado(stdout="0 Ready 0")
+    resposta = await cliente.post(f"{ROTA_QWEN}/ligar")
+    assert resposta.status_code == 202
+    assert resposta.json() == {"mensagem": "pedido de ligar o Qwen enviado", "em_andamento": "ligando"}
+    assert (await cliente.get(ROTA_QWEN)).json() == {"estado": "ligando", "em_andamento": "ligando"}
+    assert executor.comandos == [
+        energia.Execucao("comando", comando, 10.0) for comando in (LER_QWEN, LIGAR_QWEN, LER_QWEN)
+    ]
+    resposta = await cliente.post(f"{ROTA_QWEN}/desligar", json={"confirmo": True})
+    assert resposta.status_code == 409
+    assert resposta.json() == {"mensagem": "aguarde o Qwen terminar de ligar"}
+    assert len(executor.comandos) == 3
+    agora[0] += 15
+    executor.respostas[LER_QWEN] = energia.Resultado(stdout="1 Running 200")
+    assert (await cliente.get(ROTA_QWEN)).json() == {"estado": "ligado", "em_andamento": None}
+
+
+@pytest.mark.parametrize("saida,status,mensagem,andamento", [
+    ("1 Running 200", 200, "o Qwen já está ligado", None),
+    ("1 Running 0", 202, "o Qwen está ligando", "ligando"),
+])
+async def test_qwen_ligar_ja_ligado_ou_subindo(cliente, bancada, saida, status, mensagem, andamento):
+    executor, _, _ = bancada
+    executor.ligar("pc")
+    executor.respostas[LER_QWEN] = energia.Resultado(stdout=saida)
+    await cliente.get(ROTA_QWEN)
+    executor.chamadas.clear()
+    resposta = await cliente.post(f"{ROTA_QWEN}/ligar")
+    assert resposta.status_code == status
+    assert resposta.json() == {"mensagem": mensagem, "em_andamento": andamento}
+    assert (await cliente.get(ROTA_QWEN)).json()["em_andamento"] == andamento
+    assert executor.chamadas == []
+
+
+@pytest.mark.parametrize("corpo", [None, {}, {"confirmo": False}, {"confirmo": 1}, {"confirmo": "true"}])
+async def test_qwen_desligar_exige_true_literal(cliente, bancada, corpo):
+    resposta = await cliente.post(f"{ROTA_QWEN}/desligar", json=corpo)
+    assert resposta.status_code == 422
+    assert bancada[0].chamadas == []
+
+
+async def test_qwen_desligar_comando_exato_e_andamento(cliente, bancada):
+    executor, agora, _ = bancada
+    executor.ligar("pc")
+    executor.respostas[LER_QWEN] = energia.Resultado(stdout="1 Running 200")
+    resposta = await cliente.post(f"{ROTA_QWEN}/desligar", json={"confirmo": True})
+    assert resposta.status_code == 202
+    assert resposta.json() == {"mensagem": "pedido de desligar o Qwen enviado", "em_andamento": "desligando"}
+    assert executor.comandos == [
+        energia.Execucao("comando", comando, 10.0) for comando in (LER_QWEN, DESLIGAR_QWEN)
+    ]
+    codigo = executor.comandos[-1].argumentos[-1].split()[-1]
+    script = base64.b64decode(codigo).decode("utf-16-le")
+    assert "Stop-ScheduledTask -TaskName QwenServidor" in script
+    assert "Stop-Process -Name llama-server" in script
+    assert all(termo not in script.lower() for termo in ("pkill", "taskkill", "-id"))
+
+    executor.respostas[LER_QWEN] = energia.Resultado(stdout="1 Running 0")
+    assert (await cliente.get(ROTA_QWEN)).json() == {"estado": "ligando", "em_andamento": "desligando"}
+    resposta = await cliente.post(f"{ROTA_QWEN}/ligar")
+    assert resposta.status_code == 409
+    assert resposta.json() == {"mensagem": "aguarde o Qwen terminar de desligar"}
+    assert len(executor.comandos) == 3
+    agora[0] += 15
+    executor.respostas[LER_QWEN] = energia.Resultado(stdout="0 Ready 0")
+    assert (await cliente.get(ROTA_QWEN)).json() == {"estado": "desligado", "em_andamento": None}
+
+
+async def test_qwen_desligar_ja_desligado(cliente, bancada):
+    executor, _, _ = bancada
+    executor.ligar("pc")
+    executor.respostas[LER_QWEN] = energia.Resultado(stdout="0 Ready 0")
+    resposta = await cliente.post(f"{ROTA_QWEN}/desligar", json={"confirmo": True})
+    assert resposta.status_code == 409
+    assert resposta.json() == {"mensagem": "o Qwen já está desligado"}
+    assert [pedido.argumentos for pedido in executor.comandos] == [LER_QWEN]
+
+
+@pytest.mark.parametrize("acao,comando,saida,estado,andamento", [
+    ("ligar", LIGAR_QWEN, "0 Ready 0", "desligado", "ligando"),
+    ("desligar", DESLIGAR_QWEN, "1 Running 200", "ligado", "desligando"),
+])
+async def test_qwen_acoes_simultaneas_e_expiracao(cliente, bancada, acao, comando, saida, estado, andamento):
+    executor, agora, _ = bancada
+    executor.ligar("pc")
+    executor.respostas[LER_QWEN] = energia.Resultado(stdout=saida)
+    respostas = await asyncio.gather(*(
+        cliente.post(f"{ROTA_QWEN}/{acao}", json={"confirmo": True}) for _ in range(8)
+    ))
+    assert all(resposta.status_code == 202 for resposta in respostas)
+    assert all(resposta.json()["em_andamento"] == andamento for resposta in respostas)
+    assert [pedido.argumentos for pedido in executor.comandos] == [LER_QWEN, comando, LER_QWEN]
+    agora[0] += 600
+    assert (await cliente.get(ROTA_QWEN)).json() == {"estado": estado, "em_andamento": None}
+
+
+async def test_qwen_limpa_cache_e_andamento_quando_pc_desliga(cliente, bancada):
+    executor, agora, servico = bancada
+    executor.ligar("pc")
+    executor.respostas[LER_QWEN] = energia.Resultado(stdout="0 Ready 0")
+    await cliente.get("/api/energia")
+    agora[0] += 10
+    assert (await cliente.post(f"{ROTA_QWEN}/ligar")).status_code == 202
+    assert (await cliente.get(ROTA_QWEN)).json()["em_andamento"] == "ligando"
+    agora[0] += 5
+    executor.ligadas["100.118.54.91"] = False
+    executor.chamadas.clear()
+    assert (await cliente.get(ROTA_QWEN)).json() == {"estado": "pc_desligado", "em_andamento": None}
+    assert executor.comandos == []
+    assert servico._cache_qwen is None
+    assert servico._andamento == {}
+
+
+@pytest.mark.parametrize("falha,motivo", [
+    (energia.Resultado(codigo=255, stderr="Permission denied"),
+     "o acesso por SSH foi recusado; confira a chave e a permissão"),
+    (energia.Resultado(stdout="ilegível"), "não foi possível ler o estado do Qwen"),
+])
+async def test_qwen_falha_na_leitura_vira_502(cliente, bancada, falha, motivo):
+    executor, _, _ = bancada
+    executor.ligar("pc")
+    executor.respostas[LER_QWEN] = falha
+    resposta = await cliente.get(ROTA_QWEN)
+    assert resposta.status_code == 502
+    assert resposta.json() == {"mensagem": motivo}
+
+
+async def test_qwen_falha_na_acao_nao_marca_andamento(cliente, bancada):
+    executor, _, servico = bancada
+    executor.ligar("pc")
+    executor.respostas[LER_QWEN] = energia.Resultado(stdout="0 Ready 0")
+    executor.respostas[LIGAR_QWEN] = energia.Resultado(codigo=255, stderr="Permission denied")
+    resposta = await cliente.post(f"{ROTA_QWEN}/ligar")
+    assert resposta.status_code == 502
+    assert resposta.json() == {"mensagem": "o acesso por SSH foi recusado; confira a chave e a permissão"}
+    assert servico._andamento == {}
