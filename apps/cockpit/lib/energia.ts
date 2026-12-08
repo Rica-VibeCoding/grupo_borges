@@ -144,8 +144,14 @@ export type EstadoQwen = {
   em_andamento: Andamento;
 };
 
+/** Leitura do Qwen que passa disso vira "sem leitura": a API pendurada não congela a linha. */
+export const TETO_DA_LEITURA_DO_QWEN = 8_000;
+
 export async function fetchQwen(): Promise<EstadoQwen> {
-  const res = await fetch('/api/energia/pc/qwen', { cache: 'no-store' });
+  const res = await fetch('/api/energia/pc/qwen', {
+    cache: 'no-store',
+    signal: AbortSignal.timeout(TETO_DA_LEITURA_DO_QWEN),
+  });
   if (!res.ok) throw await falha(res);
   return res.json();
 }
@@ -165,11 +171,23 @@ export function intervaloDoQwen(q: EstadoQwen | null): number {
   return q && (q.em_andamento !== null || q.estado === 'ligando') ? 5_000 : 15_000;
 }
 
+/**
+ * O erro da linha do Qwen em português: o que a API explicou passa como veio;
+ * o resto (rede caída, `Failed to fetch`, teto da leitura) vira frase da casa.
+ */
+export function textoDaFalhaDoQwen(erro: unknown): string {
+  if (erro instanceof FalhaDaEnergia) return erro.message;
+  const nome = (erro as { name?: unknown } | null)?.name;
+  if (nome === 'TimeoutError' || nome === 'AbortError') return 'a leitura passou de 8 s';
+  return 'sem conexão com o servidor do cockpit';
+}
+
 /** A linha do Qwen: mesmo vocabulário da faixa (`Faixa`), sem motivo — o PC já está de pé. */
 export function faixaDoQwen(q: EstadoQwen): Pick<Faixa, 'estado' | 'acao'> {
   if (q.em_andamento === 'desligando') return { estado: 'Desligando…', acao: null };
   if (q.em_andamento === 'ligando' || q.estado === 'ligando') return { estado: 'Ligando…', acao: null };
   if (q.estado === 'ligado') return { estado: 'Ligado', acao: 'desligar' };
-  if (q.estado === 'pc_desligado') return { estado: 'Desligado', acao: null };
+  // A API não alcança o PC, embora a faixa ainda o leia ligado: diz isso, sem botão.
+  if (q.estado === 'pc_desligado') return { estado: 'PC sem resposta', acao: null };
   return { estado: 'Desligado', acao: 'ligar' };
 }

@@ -2,19 +2,29 @@
  * A linha do Qwen dentro da faixa do PC (Rica, 08/12): liga e desliga o
  * servidor do Qwen (tarefa `QwenServidor`, ~36 GB de RAM, não sobe com o PC).
  * O mesmo ponto e a mesma pílula da faixa; o Desligar também pede o segundo
- * toque, em linha. Só existe com o PC ligado — PC caindo ou desligado, a linha
- * some e para de ler.
+ * toque, em linha, dizendo o que cai junto. Só existe com o PC ligado — PC
+ * caindo ou desligado, a linha some e para de ler.
+ *
+ * Leitura que falhou ou passou de 8 s vira "sem leitura", sem botão: o último
+ * valor bom não fica na tela fingindo que é o de agora.
  *
  * Dono: Daniel (pele).
  */
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 
-import { faixaDoQwen, fetchQwen, intervaloDoQwen, postQwen, type EstadoQwen } from '@/lib/energia';
+import {
+  faixaDoQwen,
+  fetchQwen,
+  intervaloDoQwen,
+  postQwen,
+  textoDaFalhaDoQwen,
+  type EstadoQwen,
+} from '@/lib/energia';
 
-import { Ponto } from './faixa-de-energia';
 import { PilulaDaMaquina } from './linha-aberta';
+import { Ponto } from './ponto-de-estado';
 
 /** Lê o Qwen enquanto a linha existe: 15 s parado, 5 s subindo ou descendo; aba escondida não lê. */
 function usaQwen(): [EstadoQwen | null, string | null, () => void] {
@@ -38,7 +48,7 @@ function usaQwen(): [EstadoQwen | null, string | null, () => void] {
           setFalha(null);
         })
         .catch((erro) => {
-          if (vivo) setFalha((erro as Error).message);
+          if (vivo) setFalha(textoDaFalhaDoQwen(erro));
         })
         .finally(() => {
           if (vivo) relogio = window.setTimeout(le, intervaloDoQwen(ultimo));
@@ -61,10 +71,23 @@ export function LinhaDoQwen() {
   // Pedido aceito e a leitura ainda sem andamento: já mostra o que vem, sem botão.
   const [pedido, setPedido] = useState<'desligar' | 'ligar' | null>(null);
   useEffect(() => setPedido(null), [qwen?.estado, qwen?.em_andamento]);
+  const idDoAviso = useId();
+  const botaoDesligar = useRef<HTMLButtonElement>(null);
+  const voltaOFoco = useRef(false);
 
-  const linha = qwen
-    ? faixaDoQwen(pedido ? { ...qwen, em_andamento: pedido === 'desligar' ? 'desligando' : 'ligando' } : qwen)
-    : null;
+  // Cancelar some com o botão focado: o foco volta ao Desligar, não cai no `body`.
+  useEffect(() => {
+    if (confirmando || !voltaOFoco.current) return;
+    voltaOFoco.current = false;
+    botaoDesligar.current?.focus();
+  }, [confirmando]);
+
+  // Sem leitura boa agora: nem estado velho nem botão.
+  const linha =
+    qwen && !falhaDaLeitura
+      ? faixaDoQwen(pedido ? { ...qwen, em_andamento: pedido === 'desligar' ? 'desligando' : 'ligando' } : qwen)
+      : null;
+  const textoDoEstado = linha ? linha.estado.toLocaleLowerCase('pt-BR') : falhaDaLeitura ? 'sem leitura' : 'lendo…';
 
   async function age(acao: 'desligar' | 'ligar') {
     setPedindo(true);
@@ -75,21 +98,21 @@ export function LinhaDoQwen() {
       setPedido(acao);
       releQwen();
     } catch (erro) {
-      setFalha(`${acao === 'desligar' ? 'Não desligou o Qwen' : 'Não ligou o Qwen'}: ${(erro as Error).message}`);
+      setFalha(`${acao === 'desligar' ? 'Não desligou o Qwen' : 'Não ligou o Qwen'}: ${textoDaFalhaDoQwen(erro)}.`);
     } finally {
       setPedindo(false);
     }
   }
 
-  const aviso = falha ?? (falhaDaLeitura ? `Não consegui ler o Qwen: ${falhaDaLeitura}` : null);
+  const aviso = falha ?? (falhaDaLeitura ? `Não consegui ler o Qwen: ${falhaDaLeitura}.` : null);
+  const pedindoConfirmacao = linha?.acao === 'desligar' && confirmando;
 
   return (
     <div className="flex flex-col" style={{ borderTop: '1px solid var(--ck-edge-hairline)' }}>
       <div className="flex items-center" style={{ gap: 'var(--ck-space-2)', minHeight: 'var(--ck-touch-min)' }}>
-        {linha ? <Ponto estado={linha.estado} /> : <span aria-hidden style={{ width: '8px' }} />}
+        <Ponto estado={linha?.estado ?? 'sem leitura'} />
         <span role="status" className="min-w-0 truncate" style={{ fontSize: 'var(--ck-text-sm)', color: 'var(--ck-text-primary)' }}>
-          Qwen{' '}
-          <span style={{ color: 'var(--ck-text-secondary)' }}>{linha ? linha.estado.toLocaleLowerCase('pt-BR') : 'lendo…'}</span>
+          Qwen <span style={{ color: 'var(--ck-text-secondary)' }}>{textoDoEstado}</span>
         </span>
         <span className="ml-auto flex items-center" style={{ gap: 'var(--ck-space-1)' }}>
           {linha?.acao === 'ligar' ? (
@@ -97,15 +120,20 @@ export function LinhaDoQwen() {
               {pedindo ? 'Ligando…' : 'Ligar'}
             </PilulaDaMaquina>
           ) : linha?.acao === 'desligar' && !confirmando ? (
-            <PilulaDaMaquina aria-label="Desligar o Qwen" aoTocar={() => setConfirmando(true)}>
+            <PilulaDaMaquina ref={botaoDesligar} aria-label="Desligar o Qwen" aoTocar={() => setConfirmando(true)}>
               Desligar
             </PilulaDaMaquina>
-          ) : linha?.acao === 'desligar' ? (
+          ) : pedindoConfirmacao ? (
             <>
               <button
                 type="button"
                 autoFocus
-                onClick={() => setConfirmando(false)}
+                aria-label="Cancelar: desligar o Qwen"
+                aria-describedby={idDoAviso}
+                onClick={() => {
+                  voltaOFoco.current = true;
+                  setConfirmando(false);
+                }}
                 className="ck-veil"
                 style={{
                   minHeight: 'var(--ck-touch-min)',
@@ -117,13 +145,24 @@ export function LinhaDoQwen() {
               >
                 Cancelar
               </button>
-              <PilulaDaMaquina perigo disabled={pedindo} aria-busy={pedindo} aoTocar={() => void age('desligar')}>
+              <PilulaDaMaquina
+                perigo
+                aria-describedby={idDoAviso}
+                disabled={pedindo}
+                aria-busy={pedindo}
+                aoTocar={() => void age('desligar')}
+              >
                 {pedindo ? 'Desligando…' : 'Desligar Qwen'}
               </PilulaDaMaquina>
             </>
           ) : null}
         </span>
       </div>
+      {pedindoConfirmacao ? (
+        <p id={idDoAviso} style={{ fontSize: 'var(--ck-text-sm)', color: 'var(--ck-text-primary)', paddingBottom: 'var(--ck-space-2)' }}>
+          O servidor do Qwen para e libera ~36 GB de RAM do PC. Pesquisa ou sessão usando o Qwen cai junto.
+        </p>
+      ) : null}
       {aviso ? (
         <p role="alert" style={{ fontSize: 'var(--ck-text-xs)', color: 'var(--ck-state-fail)', paddingBottom: 'var(--ck-space-2)' }}>
           {aviso}

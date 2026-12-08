@@ -32,6 +32,7 @@ import {
 
 import { PilulaDaMaquina } from './linha-aberta';
 import { LinhaDoQwen } from './linha-do-qwen';
+import { Ponto } from './ponto-de-estado';
 import { releEnergia, usaEnergia } from './usa-energia';
 
 const SECUNDARIO_XS = { fontSize: 'var(--ck-text-xs)', color: 'var(--ck-text-secondary)' } as const;
@@ -52,25 +53,6 @@ export function AbaComEnergia({ id, nome, children }: { id: string; nome: string
 
 function FaixaReservada() {
   return <div aria-hidden className="ck-vps" style={{ minHeight: 'calc(var(--ck-touch-min) + var(--ck-space-2) * 2)' }} />;
-}
-
-/** O ponto do estado: cheio e verde ligado, oco desligado, no tom de quem age em curso. */
-export function Ponto({ estado }: { estado: string }) {
-  const cor =
-    estado === 'Ligado' ? 'var(--ck-state-ok)' : estado === 'Desligado' ? 'var(--ck-text-secondary)' : 'var(--ck-state-running)';
-  const cheio = estado !== 'Desligado';
-  return (
-    <span
-      aria-hidden
-      className="shrink-0 rounded-full"
-      style={{
-        width: '8px',
-        height: '8px',
-        background: cheio ? cor : 'transparent',
-        border: cheio ? undefined : `1.5px solid ${cor}`,
-      }}
-    />
-  );
 }
 
 function Faixa({ e }: { e: EnergiaMaquina }) {

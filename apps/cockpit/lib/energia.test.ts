@@ -5,9 +5,11 @@ import {
   abasDaCasa,
   energiaDe,
   faixaDaEnergia,
+  FalhaDaEnergia,
   faixaDoQwen,
   intervaloDaEnergia,
   intervaloDoQwen,
+  textoDaFalhaDoQwen,
   textoDoImpacto,
   trechosDaEnergia,
   type EnergiaMaquina,
@@ -79,7 +81,7 @@ test('Qwen: ligado oferece Desligar, desligado oferece Ligar, em curso fica sem 
   assert.deepEqual(faixaDoQwen({ estado: 'ligando', em_andamento: null }), { estado: 'Ligando…', acao: null });
   assert.deepEqual(faixaDoQwen({ estado: 'desligado', em_andamento: 'ligando' }), { estado: 'Ligando…', acao: null });
   assert.deepEqual(faixaDoQwen({ estado: 'ligado', em_andamento: 'desligando' }), { estado: 'Desligando…', acao: null });
-  assert.deepEqual(faixaDoQwen({ estado: 'pc_desligado', em_andamento: null }), { estado: 'Desligado', acao: null });
+  assert.deepEqual(faixaDoQwen({ estado: 'pc_desligado', em_andamento: null }), { estado: 'PC sem resposta', acao: null });
 });
 
 test('Qwen: subindo ou descendo, relê a cada 5 s; parado, a cada 15 s', () => {
@@ -87,4 +89,12 @@ test('Qwen: subindo ou descendo, relê a cada 5 s; parado, a cada 15 s', () => {
   assert.equal(intervaloDoQwen({ estado: 'ligado', em_andamento: 'desligando' }), 5_000);
   assert.equal(intervaloDoQwen({ estado: 'ligado', em_andamento: null }), 15_000);
   assert.equal(intervaloDoQwen(null), 15_000);
+});
+
+test('Qwen: erro em português — a API passa como veio, rede e teto viram frase da casa', () => {
+  assert.equal(textoDaFalhaDoQwen(new FalhaDaEnergia('o PC está desligado')), 'o PC está desligado');
+  assert.equal(textoDaFalhaDoQwen(new TypeError('Failed to fetch')), 'sem conexão com o servidor do cockpit');
+  assert.equal(textoDaFalhaDoQwen(new DOMException('signal timed out', 'TimeoutError')), 'a leitura passou de 8 s');
+  assert.equal(textoDaFalhaDoQwen(new DOMException('aborted', 'AbortError')), 'a leitura passou de 8 s');
+  assert.equal(textoDaFalhaDoQwen(undefined), 'sem conexão com o servidor do cockpit');
 });
