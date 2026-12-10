@@ -35,7 +35,7 @@ Nenhum nome de máquina fixo em tela: vem da API (`COCKPIT_MAQUINA_NOME` ou o ho
 
 ## Publicar
 
-`git commit -- <paths>` → `push-meu.sh <hash>` → `scripts/publicar-cockpit.sh` → restart da `cockpit-api` da VPS → atualizar o Arsenal (item 4). Painel: `scp` de `maquina/*.py` para `~/.local/share/cockpit-maquina/` + `systemctl --user restart cockpit-maquina.service` na VPS, no Arsenal (`ssh arsenal`) e no Note (`ricardo@100.116.209.95`). PC: `scp` do `painel_windows.py` para `AppData/Local/cockpit-maquina/` e reinício por um `.ps1` mandado por `scp` (o `cmd.exe` come aspas e `|` em linha): matar o `python*` com `painel_windows` na linha de comando e `Start-ScheduledTask CockpitMaquina`.
+`git commit -- <paths>` → `push-meu.sh <hash>` → `scripts/publicar-cockpit.sh` → restart da `cockpit-api` da VPS → atualizar o Arsenal (item 4). Painel: `scp` de `maquina/*.py` para `~/.local/share/cockpit-maquina/` + `systemctl --user restart cockpit-maquina.service` na VPS, no Arsenal (`ssh arsenal`) e no Note (`ricardo@100.116.209.95`). PC: `scp` do `painel_windows.py` e do `contas_claude.py` (as contas Claude do PC, desde 10/12) para `AppData/Local/cockpit-maquina/` e reinício por um `.ps1` mandado por `scp` (o `cmd.exe` come aspas e `|` em linha): matar o `python*` com `painel_windows` na linha de comando e `Start-ScheduledTask CockpitMaquina`.
 
 ## Mais, sob demanda
 
