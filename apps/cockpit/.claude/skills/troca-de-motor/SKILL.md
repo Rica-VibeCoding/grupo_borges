@@ -20,7 +20,9 @@ description: Troca de motor (família, modelo, esforço) dos agentes pelo cockpi
 - **O `SessionStart` do CC (2.1.337) não traz `model`** — o gancho `ze-shared/hooks/sessao-iniciada-cockpit.py` nunca confirma boot. Não "consertar" esperando o gancho.
 - Vincular pela sessão do runtime do agente (pid → `sessions/<pid>.json`), nunca por `pane` (`%0` se repete com socket por agente) nem por cwd (há sessões extras na mesma pasta).
 - **Diálogo de conta.** Conversa retomada com outra credencial (`ANTHROPIC_AUTH_TOKEN`/`ANTHROPIC_API_KEY` do OpenCode ou do proxy × OAuth) abre "This session belongs to another account" (foco em `Exit Claude Code`) e depois "Copy this session to …?" (foco em `Go Back`). `tmux_driver.responder_dialogo_de_conta` copia e segue (D1/D2 do Rica, 10/12): `Down`+`Enter`, depois `Up`+`Enter`. **Esc na 1ª tela FECHA o CC.** Vale na troca e no Ligar; no Retomar (`--resume <id>`) não, porque a cópia ganha outro ID. Com o diálogo, a troca de família leva ~50 s.
-- Modal "Switch model?" ganhou rodapé "Enter to confirm · Esc to cancel": `services/pergunta_motor.py` tira o rodapé antes de detectar.
+- O modal "Switch model?" não deveria mais aparecer: o hook `PreModelSwitch` com `permissionDecision: "allow"` no `~/.claude/settings.json` da VPS e do Arsenal pula a pergunta (doc oficial: hooks › PreModelSwitch; medido 10/12 no CC 2.1.341, com controle sem o hook mostrando o modal). Modal de volta na tela = o hook sumiu do settings daquela máquina.
+- Rede de segurança se ele aparecer: `services/pergunta_motor.py` aceita qualquer rodapé de uma linha curta com enter/esc/confirm/cancel, sem diferenciar maiúscula — o texto mudou no 2.1.337 e no 2.1.341.
+- `/model` grava o modelo como padrão no `~/.claude/settings.json` mesmo com `--setting-sources ""`: teste descartável de troca suja o `"model"` da máquina; conferir e voltar depois.
 
 ## Gaveta
 

@@ -111,10 +111,36 @@ def test_pergunta_que_nao_e_o_fim_da_tela_nao_conta(rodape: str) -> None:
     assert detecta_pergunta_motor(texto) is None
 
 
-@pytest.mark.parametrize("extra", [" agora", "\n  Enter to confirm · Esc to cancel"])
-def test_rodape_alterado_ou_repetido_nao_conta(extra: str) -> None:
-    texto = _tela("modelo-ocioso") + f"\n  Enter to confirm · Esc to cancel{extra}\n"
-    assert detecta_pergunta_motor(texto) is None
+@pytest.mark.parametrize(
+    "rodape",
+    [
+        "Enter to confirm · Esc to cancel agora",
+        "ENTER TO CONFIRM · ESC TO CANCEL",
+        "Esc to cancel · Enter to confirm",
+        "enter to select · esc to go back",
+        "Press Enter to confirm",
+    ],
+)
+def test_rodape_reescrito_ainda_conta(rodape: str) -> None:
+    # A Anthropic já mudou esse rodapé duas vezes (2.1.337 e 2.1.341): a
+    # leitura se apoia no título e nas opções, e o rodapé só precisa parecer
+    # rodapé de modal.
+    texto = _tela("modelo-ocioso") + f"\n  {rodape}\n"
+    assert detecta_pergunta_motor(texto) == PerguntaMotor(
+        tipo="modelo", destino="Haiku 4.5", opcao_em_foco="sim"
+    )
+
+
+@pytest.mark.parametrize(
+    "depois",
+    [
+        "\n  Enter to confirm · Esc to cancel\n  Enter to confirm · Esc to cancel",
+        "\n  Sonnet 5 - 00:10",
+        "\n❯ ",
+    ],
+)
+def test_rodape_repetido_ou_outra_linha_nao_conta(depois: str) -> None:
+    assert detecta_pergunta_motor(_tela("modelo-ocioso") + depois + "\n") is None
 
 
 def test_opcoes_sem_titulo_nao_contam() -> None:
