@@ -45,8 +45,6 @@ description: Troca de motor (família, modelo, esforço) dos agentes pelo cockpi
 
 - Buracos conhecidos, aceitos por serem raros (revisão do Codex, 06/12): família gravada pelo menu do terminal (`PATCH /motor-familia`) com statusline muda faz a gaveta tentar troca QUENTE no processo de outra família; chave nova do OpenCode no Arsenal para no "aprovar chave" do CC (a VPS pré-aprova no `subir-frota.sh`, o `agentes.py` não).
 
-- Aberto (revisão do Codex, 10/12): o `/rename` do `subir-frota.sh` manda `Enter` direto no pane se o `curl` falhar; se o diálogo de conta estiver na tela nesse instante, o Enter cai em `Exit Claude Code`. Pré-existente, não visto nos testes.
-
 ## Operar por script
 
 ```bash
