@@ -105,8 +105,21 @@ async def test_responde_dialogo_de_conta_so_com_foco_reconferido(
     assert pane.mock_calls == esperado
 
 
-@pytest.mark.parametrize("local", [True, False], ids=["arsenal", "vps"])
-def test_ligar_copia_conversa_ao_subir(monkeypatch, tmp_path, local) -> None:
+_ID_RETOMAR = "11111111-1111-4111-8111-111111111111"
+_ID_TROCA = "22222222-2222-4222-8222-222222222222"
+
+
+@pytest.mark.parametrize(("local", "troca_motor_id", "resume_session_id", "processo_em"), [
+    pytest.param(True, None, None, 0.0, id="arsenal"),
+    pytest.param(False, None, None, 0.0, id="vps"),
+    pytest.param(True, _ID_TROCA, None, 0.0, id="arsenal-troca-de-motor"),
+    pytest.param(True, None, _ID_RETOMAR, 0.0, id="arsenal-retomar"),
+    pytest.param(False, None, _ID_RETOMAR, 0.0, id="vps-retomar"),
+    pytest.param(False, None, None, 3.75, id="vps-processo-no-fim-do-prazo"),
+])
+def test_ligar_trata_dialogo_de_conta(
+    monkeypatch, tmp_path, local, troca_motor_id, resume_session_id, processo_em,
+) -> None:
     telas = [
         _AVISO_CONTA_SEM_ORG,
         _AVISO_CONTA_SEM_ORG_EM_COPIAR,
@@ -117,6 +130,9 @@ def test_ligar_copia_conversa_ao_subir(monkeypatch, tmp_path, local) -> None:
     teclas: list[str] = []
     agora = 0.0
     prompt_observado = False
+    # O processo aparece antes de a TUI desenhar o diálogo. No boot tardio,
+    # isso põe o diálogo depois do prazo original de 4 s.
+    dialogo_em = processo_em + tmux_driver._LIGAR_POLL_INTERVAL_S
 
     def dormir(segundos):
         nonlocal agora
@@ -124,7 +140,7 @@ def test_ligar_copia_conversa_ao_subir(monkeypatch, tmp_path, local) -> None:
 
     def captura(start=0, end=None, **_):
         nonlocal prompt_observado
-        tela = telas[len(teclas)] if agora else ["Claude Code iniciando"]
+        tela = telas[len(teclas)] if agora >= dialogo_em else ["Claude Code iniciando"]
         if tela is telas[-1] and start == 1:
             prompt_observado = True
         return tela[start:None if end is None else end + 1]
@@ -152,23 +168,35 @@ def test_ligar_copia_conversa_ao_subir(monkeypatch, tmp_path, local) -> None:
         monkeypatch.delenv("COCKPIT_LANCADOR", raising=False)
         monkeypatch.setattr(tmux_driver, "_SUBIR_FROTA", launcher)
         monkeypatch.setattr(tmux_driver, "_shutdown_agent_sync", Mock())
-        inventario = tmux_driver.TmuxSessionInventory({"canario"}, {"canario"})
-        monkeypatch.setattr(tmux_driver, "_list_session_inventory_sync", lambda: inventario)
+        monkeypatch.setattr(
+            tmux_driver, "_list_session_inventory_sync",
+            lambda: tmux_driver.TmuxSessionInventory(
+                {"canario"}, {"canario"} if agora >= processo_em else set(),
+            ),
+        )
         thread = Mock()
         monkeypatch.setattr(tmux_driver, "threading", SimpleNamespace(Lock=Lock, Thread=thread))
 
-    resultado = tmux_driver._boot_agent_sync("canario")
+    resultado = tmux_driver._boot_agent_sync(
+        "canario", resume_session_id=resume_session_id, troca_motor_id=troca_motor_id,
+    )
 
     if not local:
-        assert agora == 0 and not teclas
+        assert agora == processo_em and not teclas
         # Só roda o trabalho assíncrono depois de o Ligar já ter retornado.
         if thread.return_value.start.called:
             kwargs = thread.call_args.kwargs
             assert kwargs["daemon"]
             kwargs["target"](*kwargs["args"])
-    assert teclas == ["Down", "Enter", "Up", "Enter"]
-    assert resultado == {"attempted": True, "confirmed": True}
-    assert prompt_observado
+    if resume_session_id is None:
+        assert teclas == ["Down", "Enter", "Up", "Enter"]
+        assert resultado == {"attempted": True, "confirmed": True}
+        assert prompt_observado
+    else:
+        assert teclas == []
+        assert resultado == {"attempted": True, "confirmed": not local}
+        if not local:
+            thread.assert_not_called()
 
 
 def _desliga(session_name: str, tem_sessao: bool, diario: list[str]) -> dict[str, object]:

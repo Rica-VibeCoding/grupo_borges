@@ -2099,7 +2099,7 @@ def _local_launch_sync(session_name: str, action: str, resume: str | None = None
         while time.monotonic() < deadline:
             if _estado_da_largada_sync(session_name) == "pronta":
                 return {"attempted": True, "confirmed": True}
-            if action == "ligar" and troca_motor_id is None:
+            if action == "ligar" and resume is None:
                 _responder_dialogo_de_conta_sem_lock_sync(session_name)
             time.sleep(_LIGAR_POLL_INTERVAL_S)
         return {"attempted": True, "confirmed": False}
@@ -2246,9 +2246,13 @@ def _boot_agent_sync(
     while time.monotonic() < deadline:
         if session_name in _list_session_inventory_sync().claude_process_sessions:
             # O processo confirma o Ligar antes de a TUI terminar de subir.
-            threading.Thread(
-                target=_vigiar_dialogo_de_conta_sync, args=(session_name, deadline), daemon=True,
-            ).start()
+            # Retomar exige o ID original da conversa.
+            if resume_session_id is None:
+                threading.Thread(
+                    target=_vigiar_dialogo_de_conta_sync,
+                    args=(session_name, time.monotonic() + _LIGAR_TIMEOUT_S),
+                    daemon=True,
+                ).start()
             return {"attempted": True, "confirmed": True}
         time.sleep(_LIGAR_POLL_INTERVAL_S)
     # O script continua trabalhando — o que falta é a confirmação, não o boot.
