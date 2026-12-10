@@ -55,7 +55,13 @@ class Aba(Modelo):
     aba: str = Field(min_length=1, max_length=128)
 
 
-Entrada = Annotated[Clique | Rolagem | Texto | Tecla | Aba, Field(discriminator="tipo")]
+class Ir(Modelo):
+    tipo: Literal["ir"]
+    x: float = Field(ge=0, le=1)
+    y: float = Field(ge=0, le=1)
+
+
+Entrada = Annotated[Clique | Rolagem | Texto | Tecla | Aba | Ir, Field(discriminator="tipo")]
 Controle = Annotated[str | None, Header(alias="X-Tela-Controle")]
 
 
@@ -124,6 +130,12 @@ async def assumir(sid: str, request: Request, aparelho: Aparelho | None = None):
     return {"controle": await executar(tela.servico.assumir(s, viewport))}
 
 
+@router.get("/sessoes/{sid}/pagina")
+async def pagina(sid: str, request: Request, x_tela_controle: Controle = None):
+    s = tela.servico.obter(sid, dono(request))
+    return await executar(tela.servico.pagina(s, x_tela_controle))
+
+
 @router.post("/sessoes/{sid}/devolver")
 async def devolver(sid: str, request: Request, x_tela_controle: Controle = None):
     s = tela.servico.obter(sid, dono(request))
@@ -166,12 +178,13 @@ class PedidoHumano(Modelo):
     agente: str = Field(min_length=1, max_length=64, pattern=r"^[a-zA-Z0-9_-]+$")
     prazo_s: int = Field(default=600, ge=2, le=1800)
     teste: bool = False
+    foco: str | None = Field(default=None, max_length=300)
 
 
 @router.post("/pedidos", status_code=201)
 async def pedir_humano(pedido: PedidoHumano):
     p = await tela.pedidos.criar(
-        pedido.chrome, pedido.motivo, pedido.agente, pedido.prazo_s, teste=pedido.teste
+        pedido.chrome, pedido.motivo, pedido.agente, pedido.prazo_s, teste=pedido.teste, foco=pedido.foco
     )
     return p.corpo()
 

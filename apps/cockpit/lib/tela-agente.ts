@@ -18,6 +18,8 @@ export type Pedido = {
   status: StatusDoPedido;
   aviso_enviado: boolean;
   url: string;
+  /** Seletor CSS que o agente apontou: ao assumir, a página rola até ele (sem ele, até o captcha). */
+  foco?: string | null;
 };
 
 export type Sessao = {
@@ -47,7 +49,16 @@ export type Entrada =
   | { tipo: 'rolagem'; quadro: string; x: number; y: number; delta_x: number; delta_y: number }
   | { tipo: 'texto'; texto: string }
   | { tipo: 'tecla'; tecla: 'Enter' | 'Tab' | 'Backspace' }
-  | { tipo: 'aba'; aba: string };
+  | { tipo: 'aba'; aba: string }
+  /** Leva a vista ao ponto do mapa da página: frações do documento inteiro. */
+  | { tipo: 'ir'; x: number; y: number };
+
+/** A página inteira numa imagem só (o mapa), com a janela que o Chrome mostra agora, em CSS px. */
+export type Pagina = {
+  jpeg: string;
+  pagina: { largura: number; altura: number };
+  vista: { x: number; y: number; largura: number; altura: number };
+};
 
 /** Erro HTTP da API com o código: a tela escolhe o texto pelo número. */
 export class FalhaDaTela extends Error {
@@ -140,6 +151,9 @@ export const enviarEntrada = (sessao: string, controle: string, entrada: Entrada
     { method: 'POST', body: JSON.stringify(entrada) },
     controle,
   );
+
+export const fetchPagina = (sessao: string, controle: string) =>
+  pede<Pagina>(`/sessoes/${encodeURIComponent(sessao)}/pagina`, {}, controle);
 
 export const fetchAbas = (sessao: string) => pede<Aba[]>(`/sessoes/${encodeURIComponent(sessao)}/abas`);
 

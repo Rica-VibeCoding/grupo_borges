@@ -6,6 +6,10 @@
  * vai ao Chrome, e a tela diz por quê. `touch-action: none` aqui: o dedo no quadro
  * nunca dá zoom nem rola a página.
  *
+ * No controle, "Mapa da página" troca o quadro pela página inteira, encolhida até
+ * caber, com a janela de agora marcada: um toque leva a vista àquele ponto. É o
+ * caminho para o captcha que ficou longe, sem rolar às cegas.
+ *
  * A moldura carrega o estado: âmbar no controle (o toque age), apagada vendo.
  * Cor nunca sozinha — a barra de estado diz a palavra.
  *
@@ -23,6 +27,7 @@ import {
   pxDaPagina,
   VISTA_INTEIRA,
   type Entrada,
+  type Pagina,
   type Quadro,
   type Vista,
 } from '@/lib/tela-agente';
@@ -40,12 +45,14 @@ export function QuadroAoVivo({
   noControle,
   rotulo,
   enviar,
+  pedirPagina,
   aoTocarSemControle,
 }: {
   quadro: Quadro | null;
   noControle: boolean;
   rotulo: string;
   enviar: (entrada: Entrada) => Promise<boolean>;
+  pedirPagina: () => Promise<Pagina | null>;
   aoTocarSemControle: () => void;
 }) {
   const imagem = useRef<HTMLImageElement>(null);
@@ -58,9 +65,35 @@ export function QuadroAoVivo({
   const vistaAtual = useRef(vista);
   // Assumir e devolver mudam a proporção da página: a ampliação de antes não serve mais.
   const proporcao = quadro ? `${quadro.largura}x${quadro.altura}` : null;
+  /** O mapa aberto, já no tamanho que cabe na moldura. */
+  const [mapa, setMapa] = useState<{ pagina: Pagina; largura: number; altura: number } | null>(null);
+  const [buscandoMapa, setBuscandoMapa] = useState(false);
   useEffect(() => {
     setVista(VISTA_INTEIRA);
+    setMapa(null);
   }, [proporcao]);
+  useEffect(() => {
+    if (!noControle) setMapa(null);
+  }, [noControle]);
+
+  async function abreMapa() {
+    if (buscandoMapa || !moldura.current) return;
+    setBuscandoMapa(true);
+    const pagina = await pedirPagina();
+    setBuscandoMapa(false);
+    const caixa = moldura.current?.getBoundingClientRect();
+    if (!pagina || !caixa || pagina.pagina.largura <= 0 || pagina.pagina.altura <= 0) return;
+    // Encolhe até caber inteira: página alta fica estreita no meio, com a janela marcada.
+    const escala = Math.min(caixa.width / pagina.pagina.largura, caixa.height / pagina.pagina.altura);
+    setMapa({ pagina, largura: pagina.pagina.largura * escala, altura: pagina.pagina.altura * escala });
+  }
+
+  function vaiNoMapa(e: React.PointerEvent<HTMLDivElement>) {
+    const caixa = e.currentTarget.getBoundingClientRect();
+    const prende = (v: number) => Math.min(1, Math.max(0, v));
+    setMapa(null);
+    void enviar({ tipo: 'ir', x: prende((e.clientX - caixa.left) / caixa.width), y: prende((e.clientY - caixa.top) / caixa.height) });
+  }
   useEffect(() => {
     vistaAtual.current = vista;
   }, [vista]);
@@ -229,6 +262,36 @@ export function QuadroAoVivo({
             }}
           />
         ) : null}
+        {mapa ? (
+          // Por cima do quadro, no mesmo lugar: o dedo não procura outra tela.
+          <div className="absolute inset-0 grid place-items-center" style={{ background: 'var(--ck-surface-canvas)', touchAction: 'none' }}>
+            <div
+              onPointerUp={vaiNoMapa}
+              className="relative"
+              style={{ width: mapa.largura, height: mapa.altura, cursor: 'pointer' }}
+            >
+              <img
+                src={`data:image/jpeg;base64,${mapa.pagina.jpeg}`}
+                alt=""
+                draggable={false}
+                className="block h-full w-full select-none"
+                style={{ WebkitTouchCallout: 'none' }}
+              />
+              {/* A janela que o Chrome mostra agora: o resto é a página que está fora da vista. */}
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute"
+                style={{
+                  left: `${(mapa.pagina.vista.x / mapa.pagina.pagina.largura) * 100}%`,
+                  top: `${(mapa.pagina.vista.y / mapa.pagina.pagina.altura) * 100}%`,
+                  width: `${Math.min(1, mapa.pagina.vista.largura / mapa.pagina.pagina.largura) * 100}%`,
+                  height: `${Math.min(1, mapa.pagina.vista.altura / mapa.pagina.pagina.altura) * 100}%`,
+                  boxShadow: '0 0 0 2px var(--ck-state-attention), 0 0 0 9999px var(--ck-scrim)',
+                }}
+              />
+            </div>
+          </div>
+        ) : null}
         <MotionConfig reducedMotion="user">
         <AnimatePresence>
           {marca ? (
@@ -256,14 +319,38 @@ export function QuadroAoVivo({
       {/* No dedo, a dica da pinça; ampliado, o caminho de volta. */}
       <div className="flex items-center" style={{ gap: 'var(--ck-space-3)', minHeight: 'var(--ck-touch-min)' }}>
         <p className="hidden min-w-0 flex-1 text-pretty pointer-coarse:block" style={{ fontSize: 'var(--ck-text-xs)', color: 'var(--ck-text-secondary)' }}>
-          {vista.escala > 1 ? `Ampliado ${vista.escala.toFixed(1).replace('.', ',')}×.` : 'Dois dedos ampliam a imagem.'}
-          {noControle ? ' Um dedo rola a página; um toque clica.' : ''}
+          {mapa
+            ? 'Toque onde quer ir. O quadro marcado é o que aparece agora.'
+            : <>
+                {vista.escala > 1 ? `Ampliado ${vista.escala.toFixed(1).replace('.', ',')}×.` : 'Dois dedos ampliam a imagem.'}
+                {noControle ? ' Um dedo rola a página; um toque clica.' : ''}
+              </>}
         </p>
-        {vista.escala > 1 ? (
+        {noControle ? (
+          <button
+            type="button"
+            onClick={() => (mapa ? setMapa(null) : void abreMapa())}
+            disabled={buscandoMapa}
+            aria-pressed={mapa !== null}
+            className="ck-veil ck-foco-fio ml-auto shrink-0"
+            style={{
+              minHeight: 'var(--ck-touch-min)',
+              padding: '0 var(--ck-space-4)',
+              borderRadius: 'var(--ck-radius-pill)',
+              border: '1px solid var(--ck-edge-functional)',
+              fontSize: 'var(--ck-text-sm)',
+              color: 'var(--ck-text-primary)',
+              opacity: buscandoMapa ? 0.6 : 1,
+            }}
+          >
+            {mapa ? 'Fechar mapa' : buscandoMapa ? 'Abrindo…' : 'Mapa da página'}
+          </button>
+        ) : null}
+        {vista.escala > 1 && !mapa ? (
           <button
             type="button"
             onClick={() => setVista(VISTA_INTEIRA)}
-            className="ck-veil ck-foco-fio ml-auto shrink-0"
+            className={`ck-veil ck-foco-fio shrink-0 ${noControle ? '' : 'ml-auto'}`}
             style={{
               minHeight: 'var(--ck-touch-min)',
               padding: '0 var(--ck-space-4)',

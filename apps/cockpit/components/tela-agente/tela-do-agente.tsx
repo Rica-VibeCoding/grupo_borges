@@ -230,6 +230,7 @@ export function TelaDoAgente({
               noControle={noControle}
               rotulo={rotulo}
               enviar={tela.enviar}
+              pedirPagina={tela.pagina}
               aoTocarSemControle={() => tela.avisar('Para mexer no Chrome, toque em Assumir. O agente fica esperando até você devolver.')}
             />
           </div>

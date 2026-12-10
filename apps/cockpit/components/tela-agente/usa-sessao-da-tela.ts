@@ -249,7 +249,7 @@ export function usaSessaoDaTela(chrome: string, pedidoDaUrl: string | null) {
     pedidoPendente.current = pedido && (pedido.status === 'aguardando' || pedido.status === 'em_atendimento') ? pedido.id : null;
   }, [pedido]);
 
-  const { assumir, devolver, ajustar, enviar } = usaAcoesDaPosse({
+  const { assumir, devolver, ajustar, enviar, pagina } = usaAcoesDaPosse({
     sessao,
     controle,
     tevePosse,
@@ -284,6 +284,7 @@ export function usaSessaoDaTela(chrome: string, pedidoDaUrl: string | null) {
     ajustar,
     devolver,
     enviar,
+    pagina,
     reconectar,
     avisar: (texto: string) => setAviso({ texto, tipo: 'dica' }),
   };

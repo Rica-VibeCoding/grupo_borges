@@ -5,7 +5,7 @@ import base64
 import io
 import json
 import time
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, call
 
 import httpx
 import pytest
@@ -93,6 +93,57 @@ async def assumir_fake(s, monkeypatch):
     return posse, {"X-Tela-Controle": token}
 
 
+async def test_pagina_exige_controle_e_retorna_captura_e_vista(bancada, monkeypatch):
+    c, _, cdp = bancada
+    s = await nova(bancada)
+    _, headers = await assumir_fake(s, monkeypatch)
+    url = f"/api/tela-agente/sessoes/{s.id}/pagina"
+    cdp.cmd.reset_mock()
+    assert (await c.get(url)).status_code == 403
+    cdp.cmd.assert_not_awaited()
+
+    cdp.cmd.side_effect = [
+        {
+            "cssContentSize": {"width": 1200, "height": 15000},
+            "cssVisualViewport": {"pageX": 20, "pageY": 300, "clientWidth": 390, "clientHeight": 700},
+        },
+        {"data": "anBlZw=="},
+    ]
+    atividade = s.atividade
+    r = await c.get(url, headers=headers)
+    assert r.status_code == 200
+    assert r.json() == {
+        "jpeg": "anBlZw==",
+        "pagina": {"largura": 1200, "altura": 12000},
+        "vista": {"x": 20, "y": 300, "largura": 390, "altura": 700},
+    }
+    assert cdp.cmd.await_args_list == [
+        call("Page.getLayoutMetrics"),
+        call("Page.captureScreenshot", {
+            "format": "jpeg", "quality": 50, "captureBeyondViewport": True,
+            "clip": {"x": 0, "y": 0, "width": 1200, "height": 12000, "scale": 1600 / 12000},
+        }),
+    ]
+    assert s.atividade > atividade
+
+
+async def test_entrada_ir_centraliza_e_atualiza_quadro(bancada, monkeypatch):
+    c, _, cdp = bancada
+    s = await nova(bancada)
+    _, headers = await assumir_fake(s, monkeypatch)
+    s.quadros["velho"] = (time.monotonic(), "aba-1", 1920, 1080)
+    r = await c.post(f"/api/tela-agente/sessoes/{s.id}/entrada", headers=headers,
+                     json={"tipo": "ir", "x": 0, "y": 1})
+    assert r.status_code == 200
+    metodo, params = cdp.cmd.await_args.args
+    assert metodo == "Runtime.evaluate"
+    assert "window.scrollTo" in params["expression"]
+    assert "0.0 * document.scrollingElement.scrollWidth - innerWidth / 2" in params["expression"]
+    assert "1.0 * document.scrollingElement.scrollHeight - innerHeight / 2" in params["expression"]
+    assert not s.quadros
+    cdp.recomecar_quadros.assert_awaited_once()
+
+
 async def test_entrada_escala_teclas_scroll_e_aba(bancada, monkeypatch):
     c, svc, cdp = bancada
     s = await nova(bancada)
@@ -137,6 +188,8 @@ async def test_entrada_escala_teclas_scroll_e_aba(bancada, monkeypatch):
         {"tipo": "texto", "texto": "x", "script": "alert(1)"},
         {"tipo": "tecla", "tecla": "Delete"},
         {"tipo": "rolagem", "quadro": "x", "x": 0, "y": 0, "delta_y": "inf"},
+        {"tipo": "ir", "x": -0.01, "y": 0},
+        {"tipo": "ir", "x": 1, "y": 1.01},
     ],
 )
 async def test_entrada_invalida(bancada, body):
@@ -342,7 +395,7 @@ async def test_cdp_ack_descarta_sem_acumular_e_ver_nao_ativa():
         await cdp.fechar()
 
 
-async def criar_pedido(bancada, prazo=60, *, teste=False):
+async def criar_pedido(bancada, prazo=60, *, teste=False, foco=None):
     c, _, _ = bancada
     r = await c.post(
         "/api/tela-agente/pedidos",
@@ -352,10 +405,57 @@ async def criar_pedido(bancada, prazo=60, *, teste=False):
             "agente": "teste",
             "prazo_s": prazo,
             "teste": teste,
+            "foco": foco,
         },
     )
     assert r.status_code == 201, r.text
+    assert r.json()["foco"] == foco
     return tela.pedidos.obter(r.json()["id"])
+
+
+@pytest.mark.parametrize("pedido_terminado", [None, True])
+async def test_assumir_sem_pedido_pendente_nao_prepara_pagina(bancada, monkeypatch, pedido_terminado):
+    _, _, cdp = bancada
+    p = await criar_pedido(bancada, teste=True) if pedido_terminado else None
+    s = await nova(bancada)
+    if p:
+        tela.pedidos.concluir(p, "devolvido")
+    await assumir_fake(s, monkeypatch)
+    cdp.cmd.assert_awaited_once_with("Page.bringToFront")
+    cdp.recomecar_quadros.assert_not_awaited()
+
+
+@pytest.mark.parametrize("resultado", [False, True, RuntimeError("CDP indisponível")])
+async def test_assumir_prepara_pagina_do_pedido(bancada, monkeypatch, resultado):
+    c, _, cdp = bancada
+    foco = '#form [data-x="a b"]'
+    await criar_pedido(bancada, teste=True, foco=foco)
+    s = await nova(bancada)
+    cdp.cmd.side_effect = [
+        {}, resultado if isinstance(resultado, Exception) else {"result": {"value": resultado}},
+    ]
+    s.quadros["velho"] = (time.monotonic(), "aba-1", 1920, 1080)
+    _, headers = await assumir_fake(s, monkeypatch)
+    metodo, params = cdp.cmd.await_args.args
+    assert metodo == "Runtime.evaluate"
+    assert params["expression"].endswith(f"({json.dumps(foco)})")
+    assert "__cockpitPedidoLimpo" in params["expression"]
+    assert "scrollIntoView" in params["expression"]
+    assert bool(s.quadros) is (resultado is not True)
+    assert cdp.recomecar_quadros.await_count == (1 if resultado is True else 0)
+
+    cdp.cmd.side_effect = None
+    cdp.mock_calls.clear()
+    r = await c.post(f"/api/tela-agente/sessoes/{s.id}/devolver", headers=headers)
+    assert r.status_code == 200
+    assert cdp.mock_calls[:2] == [
+        call.cmd("Runtime.evaluate", {
+            "expression": "document.adoptedStyleSheets = document.adoptedStyleSheets"
+            ".filter(f => f !== window.__cockpitPedidoLimpo); delete window.__cockpitPedidoLimpo",
+            "returnByValue": True,
+        }),
+        call.redimensionar(None),
+    ]
 
 
 async def test_humano_aguarda_so_devolver_conclui(bancada, monkeypatch):

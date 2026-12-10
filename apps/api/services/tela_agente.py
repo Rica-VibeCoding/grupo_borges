@@ -61,6 +61,54 @@ FORMATO_QUADRO = "jpeg"
 QUALIDADE_QUADRO = 45
 LIMITE_QUADRO = 960
 
+PREPARAR_PEDIDO = """(foco => {
+    // Folha adotada, não <style>: a CSP de muito site (a demo do reCAPTCHA, por exemplo) barra o <style> injetado.
+    if (!window.__cockpitPedidoLimpo) {
+        const folha = new CSSStyleSheet();
+        folha.replaceSync(`
+            ins.adsbygoogle, [id^="google_ads"], [id^="div-gpt-ad"],
+            iframe[src*="doubleclick"], iframe[src*="googlesyndication"],
+            iframe[id^="google_ads"], body > footer, body > * > footer,
+            [role="contentinfo"] { display: none !important; }
+        `);
+        window.__cockpitPedidoLimpo = folha;
+        document.adoptedStyleSheets = [...document.adoptedStyleSheets, folha];
+    }
+    let el;
+    try {
+        el = document.querySelector(foco ?? `
+            iframe[src*="recaptcha"], iframe[src*="hcaptcha"],
+            iframe[src*="challenges.cloudflare"], .g-recaptcha, .h-captcha,
+            .cf-turnstile, [data-sitekey]
+        `);
+    } catch {
+        return false;
+    }
+    if (!el) return false;
+    el.scrollIntoView({block: 'center', inline: 'center', behavior: 'instant'});
+    return true;
+})"""
+
+
+async def avaliar(cdp, expressao):
+    r = await cdp.cmd("Runtime.evaluate", {"expression": expressao, "returnByValue": True})
+    if "exceptionDetails" in r:
+        raise RuntimeError("Chrome não conseguiu avaliar a expressão")
+    return r.get("result", {}).get("value")
+
+
+async def remover_estilo_pedido(cdp):
+    if cdp.estilo_pedido is True:
+        try:
+            await avaliar(
+                cdp,
+                "document.adoptedStyleSheets = document.adoptedStyleSheets"
+                ".filter(f => f !== window.__cockpitPedidoLimpo); delete window.__cockpitPedidoLimpo",
+            )
+            cdp.estilo_pedido = False
+        except Exception:
+            log.warning("Não foi possível remover o estilo do pedido", exc_info=True)
+
 
 async def processo(*args, env=None, limite_s=15):
     p = await asyncio.create_subprocess_exec(
@@ -155,6 +203,7 @@ class CDP:
         self.sid = None
         self.alvo = None
         self.viewport = None
+        self.estilo_pedido = False
         self.geracao = 0
         self.reader = asyncio.create_task(self._ler())
 
@@ -248,6 +297,7 @@ class CDP:
         if alvo and alvo not in {a["id"] for a in abas}:
             raise HTTPException(404, "aba não existe")
         if self.sid:
+            await remover_estilo_pedido(self)
             if self.viewport:
                 # A emulação pertence ao target: nunca deixar ajuste na aba anterior.
                 await self.cmd("Emulation.clearDeviceMetricsOverride")
@@ -255,6 +305,7 @@ class CDP:
                 await self.cmd("Page.stopScreencast")
                 await self.cmd("Target.detachFromTarget", {"sessionId": self.sid}, browser=True)
             self.sid = None
+            self.estilo_pedido = False
         # CDP não informa 'active' em TargetInfo. Descobre visibilityState sem ativar.
         visivel = None
         for aba in [a for a in abas if a["id"] == alvo] if alvo else abas:
@@ -327,6 +378,11 @@ class CDP:
             )
             return r["result"]["value"]
         return (await self.cmd("Page.getLayoutMetrics"))["cssVisualViewport"]
+
+    async def recomecar_quadros(self):
+        # Com o screencast no ar o Chrome recusa outro start: para antes, como no redimensionar.
+        await self.cmd("Page.stopScreencast")
+        await self.iniciar_quadros()
 
     async def iniciar_quadros(self):
         self.geracao += 1
@@ -463,13 +519,21 @@ class ServicoTela:
                 if viewport:
                     await s.cdp.redimensionar(viewport)
                     s.quadros.clear()
+                if s.pedido_id:
+                    p = pedidos.obter(s.pedido_id)
+                    if not p.terminado.is_set():
+                        s.cdp.estilo_pedido = True
+                        try:
+                            rolou = await avaliar(s.cdp, f"{PREPARAR_PEDIDO}({json.dumps(p.foco)})")
+                            if rolou is True:
+                                s.quadros.clear()
+                                await s.cdp.recomecar_quadros()
+                        except Exception:
+                            log.warning("Não foi possível preparar a página do pedido", exc_info=True)
+                        p.status = "em_atendimento"
             except BaseException:
                 await self.devolver(s)
                 raise
-            if s.pedido_id:
-                p = pedidos.obter(s.pedido_id)
-                if not p.terminado.is_set():
-                    p.status = "em_atendimento"
             return s.token
 
     async def devolver(self, s):
@@ -479,6 +543,7 @@ class ServicoTela:
             try:
                 if s.posse:
                     try:
+                        await remover_estilo_pedido(s.cdp)
                         await s.cdp.redimensionar(None)
                     except BaseException:
                         # Fecha o CDP antes de entregar a trava se a limpeza falhar.
@@ -615,6 +680,39 @@ class ServicoTela:
             ),
         }
 
+    async def pagina(self, s, token):
+        async with s.operacao:
+            self.controlar(s, token)
+            metricas = await s.cdp.cmd("Page.getLayoutMetrics")
+            conteudo, vista = metricas["cssContentSize"], metricas["cssVisualViewport"]
+            largura, altura = max(1, conteudo["width"]), max(1, min(conteudo["height"], 12000))
+            captura = await s.cdp.cmd(
+                "Page.captureScreenshot",
+                {
+                    "format": "jpeg",
+                    "quality": 50,
+                    "captureBeyondViewport": True,
+                    "clip": {
+                        "x": 0,
+                        "y": 0,
+                        "width": largura,
+                        "height": altura,
+                        "scale": min(1, 1600 / altura, 800 / largura),
+                    },
+                },
+            )
+            s.atividade = time.monotonic()
+            return {
+                "jpeg": captura["data"],
+                "pagina": {"largura": largura, "altura": altura},
+                "vista": {
+                    "x": vista["pageX"],
+                    "y": vista["pageY"],
+                    "largura": vista["clientWidth"],
+                    "altura": vista["clientHeight"],
+                },
+            }
+
     async def entrada(self, s, token, pedido):
         async with s.operacao:
             self.controlar(s, token)
@@ -690,6 +788,16 @@ class ServicoTela:
             elif tipo == "aba":
                 await s.cdp.selecionar(pedido.aba, assumir=True)
                 s.quadros.clear()
+            elif tipo == "ir":
+                await avaliar(
+                    s.cdp,
+                    "window.scrollTo({"
+                    f"left: {pedido.x} * document.scrollingElement.scrollWidth - innerWidth / 2, "
+                    f"top: {pedido.y} * document.scrollingElement.scrollHeight - innerHeight / 2, "
+                    "behavior: 'instant'})",
+                )
+                s.quadros.clear()
+                await s.cdp.recomecar_quadros()
             s.atividade = time.monotonic()
 
     async def shutdown(self):
@@ -741,6 +849,7 @@ class PedidoHumano:
     terminado: asyncio.Event = field(default_factory=asyncio.Event)
     timer: asyncio.Task | None = None
     aviso_finalizado: asyncio.Event | None = None
+    foco: str | None = None
 
     def corpo(self):
         maquina = CATALOGO[self.chrome][0]
@@ -748,6 +857,7 @@ class PedidoHumano:
             "id": self.id,
             "chrome": self.chrome,
             "motivo": self.motivo,
+            "foco": self.foco,
             "agente": self.agente,
             "prazo_s": self.prazo_s,
             "expira_em": self.criado_em + self.prazo_s,
@@ -774,12 +884,12 @@ class PedidosHumanos:
             raise HTTPException(410, "pedido encerrado ou API reiniciada")
         return p
 
-    async def criar(self, chrome, motivo, agente, prazo_s, *, teste=False):
+    async def criar(self, chrome, motivo, agente, prazo_s, *, teste=False, foco=None):
         if chrome not in CATALOGO:
             raise HTTPException(404, "Chrome desconhecido")
         if self.pendente(chrome):
             raise HTTPException(409, "já existe pedido pendente para este Chrome")
-        p = PedidoHumano(uuid.uuid4().hex, chrome, motivo, agente, prazo_s)
+        p = PedidoHumano(uuid.uuid4().hex, chrome, motivo, agente, prazo_s, foco=foco)
         # Retenção limitada em memória; o evento urgente é persistido pelo resumo.
         referenciados = {s.pedido_id for s in servico.sessoes.values()}
         for antigo in list(self.pedidos.values()):

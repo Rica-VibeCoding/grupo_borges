@@ -75,6 +75,12 @@ Uma resposta 200 de entrada confirma CDP, **não** o efeito final do site.
 - Tecla: `{tipo:"tecla", tecla:"Enter"}`; também `Tab` e `Backspace`.
 - Trocar aba: `{tipo:"aba", aba:"<target-id>"}`. Lista em
   `GET /sessoes/{id}/abas` → `[{id,titulo,url}]`. Só trocar exige posse.
+- Ir a um ponto: `{tipo:"ir", x:0.5, y:0.8}` — frações do documento inteiro
+  (`0 ≤ x,y ≤ 1`); centraliza esse ponto na vista e recomeça os quadros.
+
+Mapa da página: `GET /sessoes/{id}/pagina` com token → `{jpeg, pagina:{largura,altura},
+vista:{x,y,largura,altura}}`, CSS px. Página inteira numa captura só (altura até 12000,
+imagem até 1600×800); `vista` é a janela que o Chrome mostra agora.
 
 Não envie entrada antes de receber quadro; use o id **da imagem exibida**.
 Quadro de outra aba, viewport alterado ou histórico com mais de 10s: 409, espere
@@ -96,6 +102,7 @@ Não é teto universal de bytes: depende da imagem. Erros HTTP: 403 posse/identi
 `bh.sh humano "resolve o captcha"` cria o pedido **antes de pegar qualquer trava**,
 avisa via `registrar_evento(..., nivel="urgente")` e bloqueia por SSE. Não invocar
 de dentro de um heredoc que já segura o Chrome: o wrapper detecta e sai 2.
+`--foco '<seletor CSS>'` antes do motivo diz onde a página deve abrir.
 `BH_HUMANO_PRAZO_S`: padrão 600, 2–1800s; `BH_AGENTE`: identificação no aviso.
 `BH_COCKPIT_URL`: API, padrão `https://borges.tailfe77db.ts.net:3445`;
 na bancada use `http://127.0.0.1:8015`. Não aponta para :3446 (essa é a UI).
@@ -103,10 +110,13 @@ Saídas: **0** Devolver explícito; **3** prazo; **4** API/rede/reinício interr
 espera; **2** uso inválido. O comando não navega nem fecha aba; ao retomar, o agente
 confere o estado real e usa `BH_ALVO` quando precisa preservar um alvo específico.
 
-- `POST /pedidos` → 201; JSON `{chrome,motivo,agente,prazo_s:600}`.
+- `POST /pedidos` → 201; JSON `{chrome,motivo,agente,prazo_s:600,foco?}`.
+  Com o pedido aberto, o Assumir esconde propaganda e rodapé (folha adotada, que a
+  CSP não barra) e rola até `foco` — sem ele, até o primeiro captcha conhecido
+  (reCAPTCHA, hCaptcha, Turnstile, `[data-sitekey]`). O Devolver tira a folha.
   Opcional `teste:true` pula apenas o aviso urgente (`aviso_enviado:false`);
   pedido, prazo, associação à tela e conclusão funcionam igual. Padrão `teste:false`.
-- `GET /pedidos/{pedido}` → `{id,chrome,motivo,agente,prazo_s,expira_em,status,
+- `GET /pedidos/{pedido}` → `{id,chrome,motivo,foco,agente,prazo_s,expira_em,status,
   aviso_enviado,url}`. `expira_em` é epoch em segundos.
 - `GET /pedidos/{pedido}/esperar` → SSE `estado` (até 5s) e `terminado`.
   Status: `aguardando`, `em_atendimento`, `devolvido`, `expirado`, `interrompido`.

@@ -14,9 +14,11 @@ import {
   assumir as postAssumir,
   devolver as postDevolver,
   enviarEntrada,
+  fetchPagina,
   FalhaDaTela,
   textoDaFalha,
   type Entrada,
+  type Pagina,
   type Pedido,
   type Quadro,
   type Tamanho,
@@ -204,5 +206,19 @@ export function usaAcoesDaPosse(c: ContextoDaPosse) {
     }
   }, []);
 
-  return { assumir, devolver, ajustar, enviar };
+  /** O mapa da página. `null` se não veio (o aviso já está na tela). */
+  const pagina = useCallback(async (): Promise<Pagina | null> => {
+    const sid = c.sessao.current;
+    if (!sid || !c.controle.current) return null;
+    try {
+      return await fetchPagina(sid, c.controle.current);
+    } catch (erro) {
+      if (!mesma(sid)) return null;
+      perdeuAPosse(statusDe(erro));
+      c.setAviso({ texto: textoDaFalha('entrada', statusDe(erro), (erro as Error).message), tipo: 'erro' });
+      return null;
+    }
+  }, []);
+
+  return { assumir, devolver, ajustar, enviar, pagina };
 }
