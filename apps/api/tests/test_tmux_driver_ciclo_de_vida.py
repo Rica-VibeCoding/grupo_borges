@@ -11,6 +11,7 @@ from __future__ import annotations
 import subprocess
 import sys
 from pathlib import Path
+from threading import Lock
 from types import SimpleNamespace
 from unittest.mock import Mock, call, patch
 
@@ -43,6 +44,20 @@ _AVISO_CONTA_EM_COPIAR = [
     "  ❯ Copy to conta@example.test (Org) and continue",
     _AVISO_CONTA[-1],
 ]
+_AVISO_CONTA_SEM_ORG = [
+    _AVISO_CONTA[0],
+    "  Started as API key (ANTHROPIC_API_KEY)",
+    "  Using      conta@example.test",
+    _AVISO_CONTA[3],
+    "    Copy to conta@example.test and continue",
+    _AVISO_CONTA[-1],
+]
+_AVISO_CONTA_SEM_ORG_EM_COPIAR = [
+    *_AVISO_CONTA_SEM_ORG[:3],
+    "    Exit Claude Code",
+    "  ❯ Copy to conta@example.test and continue",
+    _AVISO_CONTA_SEM_ORG[-1],
+]
 _CONFIRMACAO_COPIA = [
     "Copy this session to conta@example.test (Org)?",
     "  Continuing this conversation in a new account shares its history, ...",
@@ -60,6 +75,7 @@ _CONFIRMACAO_COPIA_EM_CONTINUAR = [
 
 @pytest.mark.parametrize(("antes", "depois", "seta", "respondeu"), [
     (_AVISO_CONTA, _AVISO_CONTA_EM_COPIAR, "Down", True),
+    (_AVISO_CONTA_SEM_ORG, _AVISO_CONTA_SEM_ORG_EM_COPIAR, "Down", True),
     (_AVISO_CONTA_EM_COPIAR, _AVISO_CONTA_EM_COPIAR, None, True),
     (_CONFIRMACAO_COPIA, _CONFIRMACAO_COPIA_EM_CONTINUAR, "Up", True),
     (_CONFIRMACAO_COPIA_EM_CONTINUAR, _CONFIRMACAO_COPIA_EM_CONTINUAR, None, True),
@@ -87,6 +103,72 @@ async def test_responde_dialogo_de_conta_so_com_foco_reconferido(
     if respondeu:
         esperado.append(call.cmd("send-keys", "Enter"))
     assert pane.mock_calls == esperado
+
+
+@pytest.mark.parametrize("local", [True, False], ids=["arsenal", "vps"])
+def test_ligar_copia_conversa_ao_subir(monkeypatch, tmp_path, local) -> None:
+    telas = [
+        _AVISO_CONTA_SEM_ORG,
+        _AVISO_CONTA_SEM_ORG_EM_COPIAR,
+        [linha.replace(" (Org)", "") for linha in _CONFIRMACAO_COPIA],
+        [linha.replace(" (Org)", "") for linha in _CONFIRMACAO_COPIA_EM_CONTINUAR],
+        ["─" * 40, "❯ ", "─" * 40],
+    ]
+    teclas: list[str] = []
+    agora = 0.0
+    prompt_observado = False
+
+    def dormir(segundos):
+        nonlocal agora
+        agora += segundos
+
+    def captura(start=0, end=None, **_):
+        nonlocal prompt_observado
+        tela = telas[len(teclas)] if agora else ["Claude Code iniciando"]
+        if tela is telas[-1] and start == 1:
+            prompt_observado = True
+        return tela[start:None if end is None else end + 1]
+
+    def comando(*argv):
+        if argv[0] == "send-keys":
+            teclas.append(argv[1])
+        return SimpleNamespace(returncode=0, stdout=["2\t1"])
+
+    pane = SimpleNamespace(
+        pane_current_command="claude", pane_height=50, capture_pane=captura, cmd=comando,
+    )
+    server = _servidor(True, [])
+    server.sessions.get = lambda **_: SimpleNamespace(active_pane=pane)
+    launcher = tmp_path / "launcher"
+    launcher.touch()
+    monkeypatch.setattr(tmux_driver, "_server_for", lambda _: server)
+    monkeypatch.setattr(tmux_driver, "time", SimpleNamespace(monotonic=lambda: agora, sleep=dormir))
+    monkeypatch.setattr(tmux_driver, "_LIGAR_TIMEOUT_S", 4.0)
+    run = Mock(return_value=subprocess.CompletedProcess([], 0, "", ""))
+    monkeypatch.setattr(tmux_driver.subprocess, "run", run)
+    if local:
+        monkeypatch.setenv("COCKPIT_LANCADOR", str(launcher))
+    else:
+        monkeypatch.delenv("COCKPIT_LANCADOR", raising=False)
+        monkeypatch.setattr(tmux_driver, "_SUBIR_FROTA", launcher)
+        monkeypatch.setattr(tmux_driver, "_shutdown_agent_sync", Mock())
+        inventario = tmux_driver.TmuxSessionInventory({"canario"}, {"canario"})
+        monkeypatch.setattr(tmux_driver, "_list_session_inventory_sync", lambda: inventario)
+        thread = Mock()
+        monkeypatch.setattr(tmux_driver, "threading", SimpleNamespace(Lock=Lock, Thread=thread))
+
+    resultado = tmux_driver._boot_agent_sync("canario")
+
+    if not local:
+        assert agora == 0 and not teclas
+        # Só roda o trabalho assíncrono depois de o Ligar já ter retornado.
+        if thread.return_value.start.called:
+            kwargs = thread.call_args.kwargs
+            assert kwargs["daemon"]
+            kwargs["target"](*kwargs["args"])
+    assert teclas == ["Down", "Enter", "Up", "Enter"]
+    assert resultado == {"attempted": True, "confirmed": True}
+    assert prompt_observado
 
 
 def _desliga(session_name: str, tem_sessao: bool, diario: list[str]) -> dict[str, object]:
