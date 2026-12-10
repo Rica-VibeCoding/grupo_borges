@@ -47,6 +47,8 @@ export type Aba = { id: string; titulo: string; url: string };
 export type Entrada =
   | { tipo: 'clique'; quadro: string; x: number; y: number }
   | { tipo: 'rolagem'; quadro: string; x: number; y: number; delta_x: number; delta_y: number }
+  /** Segurar e puxar (peça de captcha): botão apertado no início, solto no fim. */
+  | { tipo: 'arrasto'; fase: 'inicio' | 'meio' | 'fim'; quadro: string; x: number; y: number }
   | { tipo: 'texto'; texto: string }
   | { tipo: 'tecla'; tecla: 'Enter' | 'Tab' | 'Backspace' }
   | { tipo: 'aba'; aba: string }

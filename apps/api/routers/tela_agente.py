@@ -31,6 +31,14 @@ class Clique(Modelo):
     y: float = Field(ge=0, lt=1)
 
 
+class Arrasto(Modelo):
+    tipo: Literal["arrasto"]
+    fase: Literal["inicio", "meio", "fim"]
+    quadro: str
+    x: float = Field(ge=0, lt=1)
+    y: float = Field(ge=0, lt=1)
+
+
 class Rolagem(Modelo):
     tipo: Literal["rolagem"]
     quadro: str
@@ -61,7 +69,7 @@ class Ir(Modelo):
     y: float = Field(ge=0, le=1)
 
 
-Entrada = Annotated[Clique | Rolagem | Texto | Tecla | Aba | Ir, Field(discriminator="tipo")]
+Entrada = Annotated[Clique | Arrasto | Rolagem | Texto | Tecla | Aba | Ir, Field(discriminator="tipo")]
 Controle = Annotated[str | None, Header(alias="X-Tela-Controle")]
 
 

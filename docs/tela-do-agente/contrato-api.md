@@ -84,6 +84,15 @@ Uma resposta 200 de entrada confirma CDP, **não** o efeito final do site.
 - Ir a um ponto: `{tipo:"ir", x:0.5, y:0.8}` — frações do documento inteiro
   (`0 ≤ x,y ≤ 1`); centraliza esse ponto na vista e recomeça os quadros.
 
+Arrasto (peça de captcha de quebra-cabeça): `{tipo:"arrasto", fase:"inicio"|"meio"|"fim",
+quadro, x, y}` — início aperta o botão, meio move com ele apertado, fim solta. Devolver,
+fechar ou trocar de aba com arrasto aberto solta o botão antes. Na tela: dedo parado
+450 ms vira "puxar"; no mouse, arrastar já puxa (a roda rola).
+
+Foco ao assumir um pedido, em ordem: `foco` do agente → captcha de iframe (reCAPTCHA,
+hCaptcha, Turnstile, `[data-sitekey]`) → GeeTest → imagem com "captcha" no nome, fora
+de cabeçalho/menu/rodapé, sem SVG e com 60px ou mais (o logo de site casava).
+
 Mapa da página: `GET /sessoes/{id}/pagina` com token → `{jpeg, pagina:{largura,altura},
 vista:{x,y,largura,altura}, trecho:{y,altura}}`, CSS px. A imagem é só o trecho de
 três telas acima a quatro abaixo da vista (largura até 800); `vista` é a janela que o

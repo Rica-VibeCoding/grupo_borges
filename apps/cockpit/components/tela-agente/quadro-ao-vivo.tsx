@@ -36,8 +36,11 @@ import {
 /** Abaixo disto o dedo tocou; acima, arrastou. */
 const FOLGA_DO_TOQUE_PX = 8;
 const RITMO_DA_ROLAGEM_MS = 100;
+/** Dedo parado por isto vira "puxar": o arraste segura o botão no Chrome em vez de rolar. */
+const SEGURAR_PARA_PUXAR_MS = 450;
+const RITMO_DO_PUXAR_MS = 50;
 
-type Gesto = { id: number; x0: number; y0: number; x: number; y: number; arrastando: boolean };
+type Gesto = { id: number; x0: number; y0: number; x: number; y: number; arrastando: boolean; puxando: boolean; espera: number };
 type Marca = { id: number; x: number; y: number };
 type Pinca = { distancia: number; meio: { x: number; y: number }; vista: Vista };
 
@@ -116,6 +119,11 @@ export function QuadroAoVivo({
   }, [vista]);
   const rolagem = useRef({ dx: 0, dy: 0, x: 0.5, y: 0.5, timer: 0 });
   const [marca, setMarca] = useState<Marca | null>(null);
+  /** Onde o dedo segura a peça agora, na moldura; nulo fora do "puxar". */
+  const [puxando, setPuxando] = useState<{ x: number; y: number } | null>(null);
+  // As fases do puxar vão em fila: um "fim" que chegasse antes do "meio" soltaria a peça no lugar errado.
+  const filaDoPuxar = useRef<Promise<unknown>>(Promise.resolve());
+  const puxar = useRef({ ultimo: 0, timer: 0, x: 0, y: 0 });
   // O último quadro em ref: o gesto usa o id DA IMAGEM EXIBIDA, não um velho do fechamento.
   const atual = useRef(quadro);
   useEffect(() => {
@@ -164,7 +172,54 @@ export function QuadroAoVivo({
     // `ponto` e `agendaRolagem` leem refs: não precisam reassinar.
   }, [noControle, quadro !== null]);
 
-  useEffect(() => () => window.clearTimeout(rolagem.current.timer), []);
+  useEffect(
+    () => () => {
+      window.clearTimeout(rolagem.current.timer);
+      window.clearTimeout(puxar.current.timer);
+      window.clearTimeout(gesto.current?.espera);
+    },
+    [],
+  );
+
+  function mandaPuxar(fase: 'inicio' | 'meio' | 'fim', clienteX: number, clienteY: number) {
+    const onde = ponto(clienteX, clienteY);
+    const q = atual.current;
+    if (!onde || !q) return;
+    const prende = (v: number) => Math.min(0.999, Math.max(0, v));
+    filaDoPuxar.current = filaDoPuxar.current.then(() => enviar({ tipo: 'arrasto', fase, quadro: q.id, x: prende(onde.x), y: prende(onde.y) }));
+  }
+
+  function comecaPuxar(g: Gesto) {
+    g.puxando = true;
+    puxar.current.ultimo = Date.now();
+    mandaPuxar('inicio', g.x0, g.y0);
+    const caixa = moldura.current?.getBoundingClientRect();
+    if (caixa) setPuxando({ x: g.x - caixa.left, y: g.y - caixa.top });
+  }
+
+  /** Movimento do puxar, no máximo um a cada 50 ms; o último ponto sempre vai. */
+  function movePuxar(clienteX: number, clienteY: number) {
+    const p = puxar.current;
+    p.x = clienteX;
+    p.y = clienteY;
+    const caixa = moldura.current?.getBoundingClientRect();
+    if (caixa) setPuxando({ x: clienteX - caixa.left, y: clienteY - caixa.top });
+    if (p.timer) return;
+    const falta = RITMO_DO_PUXAR_MS - (Date.now() - p.ultimo);
+    p.timer = window.setTimeout(() => {
+      p.timer = 0;
+      p.ultimo = Date.now();
+      mandaPuxar('meio', p.x, p.y);
+    }, Math.max(0, falta));
+  }
+
+  function terminaPuxar(clienteX: number, clienteY: number) {
+    const p = puxar.current;
+    window.clearTimeout(p.timer);
+    p.timer = 0;
+    mandaPuxar('fim', clienteX, clienteY);
+    setPuxando(null);
+  }
 
   function meioEDistancia() {
     const [a, b] = [...dedos.current.values()];
@@ -180,12 +235,24 @@ export function QuadroAoVivo({
     dedos.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (dedos.current.size === 2 && moldura.current) {
       // Segundo dedo: o gesto vira pinça; nada de clique nem rolagem no Chrome.
+      const g = gesto.current;
+      if (g) {
+        window.clearTimeout(g.espera);
+        if (g.puxando) terminaPuxar(g.x, g.y);
+      }
       gesto.current = null;
       pincaEmCurso.current = { ...meioEDistancia(), vista: vistaAtual.current };
       return;
     }
     if (dedos.current.size === 1 && !pincaEmCurso.current) {
-      gesto.current = { id: e.pointerId, x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY, arrastando: false };
+      const g: Gesto = { id: e.pointerId, x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY, arrastando: false, puxando: false, espera: 0 };
+      gesto.current = g;
+      // O dedo parado vira "puxar"; o mouse já puxa ao arrastar (a roda é que rola).
+      if (noControle && e.pointerType !== 'mouse') {
+        g.espera = window.setTimeout(() => {
+          if (gesto.current === g && !g.arrastando) comecaPuxar(g);
+        }, SEGURAR_PARA_PUXAR_MS);
+      }
     }
   }
 
@@ -200,7 +267,22 @@ export function QuadroAoVivo({
     }
     const g = gesto.current;
     if (!g || g.id !== e.pointerId) return;
-    if (!g.arrastando && Math.hypot(e.clientX - g.x0, e.clientY - g.y0) > FOLGA_DO_TOQUE_PX) g.arrastando = true;
+    if (g.puxando) {
+      g.x = e.clientX;
+      g.y = e.clientY;
+      return movePuxar(e.clientX, e.clientY);
+    }
+    if (!g.arrastando && Math.hypot(e.clientX - g.x0, e.clientY - g.y0) > FOLGA_DO_TOQUE_PX) {
+      g.arrastando = true;
+      window.clearTimeout(g.espera);
+      if (noControle && e.pointerType === 'mouse') {
+        g.arrastando = false;
+        comecaPuxar(g);
+        g.x = e.clientX;
+        g.y = e.clientY;
+        return movePuxar(e.clientX, e.clientY);
+      }
+    }
     // Só o dedo e a caneta rolam arrastando; o mouse tem a roda.
     if (g.arrastando && noControle && e.pointerType !== 'mouse') {
       const q = atual.current;
@@ -223,6 +305,11 @@ export function QuadroAoVivo({
       return;
     }
     const g = gesto.current;
+    if (g?.id === e.pointerId) window.clearTimeout(g.espera);
+    if (g?.id === e.pointerId && g.puxando) {
+      gesto.current = null;
+      return terminaPuxar(e.clientX, e.clientY);
+    }
     gesto.current = null;
     if (!g || g.id !== e.pointerId || g.arrastando) return;
     const onde = ponto(e.clientX, e.clientY);
@@ -237,6 +324,12 @@ export function QuadroAoVivo({
   function aoCancelar(e: React.PointerEvent<HTMLImageElement>) {
     dedos.current.delete(e.pointerId);
     if (dedos.current.size === 0) pincaEmCurso.current = null;
+    const g = gesto.current;
+    if (g?.id === e.pointerId) {
+      window.clearTimeout(g.espera);
+      // O botão não fica preso no Chrome: solta onde o dedo estava.
+      if (g.puxando) terminaPuxar(g.x, g.y);
+    }
     gesto.current = null;
   }
 
@@ -338,6 +431,22 @@ export function QuadroAoVivo({
           ) : null}
         </AnimatePresence>
         </MotionConfig>
+        {/* Segurando a peça: o anel cheio acompanha o dedo até soltar. */}
+        {puxando ? (
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute"
+            style={{
+              left: puxando.x - 22,
+              top: puxando.y - 22,
+              width: 44,
+              height: 44,
+              borderRadius: 'var(--ck-radius-pill)',
+              border: '3px solid var(--ck-state-attention)',
+              background: 'color-mix(in oklab, var(--ck-state-attention) 25%, transparent)',
+            }}
+          />
+        ) : null}
       </div>
       {/* No dedo, a dica da pinça; ampliado, o caminho de volta. */}
       <div className="flex items-center" style={{ gap: 'var(--ck-space-3)', minHeight: 'var(--ck-touch-min)' }}>
@@ -346,7 +455,7 @@ export function QuadroAoVivo({
             ? 'Arraste para ver mais e toque onde quer ir. O quadro marcado é o que aparece agora.'
             : <>
                 {vista.escala > 1 ? `Ampliado ${vista.escala.toFixed(1).replace('.', ',')}×.` : 'Dois dedos ampliam a imagem.'}
-                {noControle ? ' Um dedo rola a página; um toque clica.' : ''}
+                {noControle ? (puxando ? ' Puxando: solte para largar a peça.' : ' Um dedo rola; um toque clica; segure meio segundo e puxe para arrastar uma peça.') : ''}
               </>}
         </p>
         {noControle ? (

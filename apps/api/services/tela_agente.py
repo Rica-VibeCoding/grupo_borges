@@ -78,16 +78,28 @@ PREPARAR_PEDIDO = """(foco => {
         window.__cockpitPedidoLimpo = folha;
         document.adoptedStyleSheets = [...document.adoptedStyleSheets, folha];
     }
+    const grupos = [
+        foco,
+        `iframe[src*="recaptcha"], iframe[src*="hcaptcha"],
+            iframe[src*="challenges.cloudflare"], .g-recaptcha, .h-captcha,
+            .cf-turnstile, [data-sitekey]`,
+        '[class^="geetest_"], [class*=" geetest_"]',
+    ];
+    // Imagem com "captcha" no nome casa também logo de site: fora cabeçalho, menu, rodapé, SVG e miniatura.
+    const imagem = `img[src*="captcha" i], img[alt*="captcha" i],
+        img[id*="captcha" i], img[class*="captcha" i]`;
     let el;
     try {
-        el = document.querySelector(foco ?? `
-            iframe[src*="recaptcha"], iframe[src*="hcaptcha"],
-            iframe[src*="challenges.cloudflare"], .g-recaptcha, .h-captcha,
-            .cf-turnstile, [data-sitekey]
-        `);
+        for (const seletor of grupos) {
+            if (seletor == null) continue;
+            el = document.querySelector(seletor);
+            if (el) break;
+        }
     } catch {
         return false;
     }
+    el ??= [...document.querySelectorAll(imagem)].find(i =>
+        !i.closest('header, nav, footer') && !/\\.svg([?#]|$)/i.test(i.src) && i.naturalWidth >= 60);
     if (!el) return false;
     el.scrollIntoView({block: 'center', inline: 'center', behavior: 'instant'});
     return true;
@@ -481,6 +493,7 @@ class Sessao:
     quadros: dict = field(default_factory=dict)
     sequencia: int = 0
     pedido_id: str | None = None
+    arrasto: tuple[float, float] | None = None
     operacao: asyncio.Lock = field(default_factory=asyncio.Lock)
     encerramento: asyncio.Lock = field(default_factory=asyncio.Lock)
     vigia: asyncio.Task | None = None
@@ -578,6 +591,16 @@ class ServicoTela:
                 with anyio.CancelScope(shield=True):
                     await posse.fechar()
 
+    async def _soltar_arrasto(self, s):
+        if s.arrasto is None:
+            return
+        x, y = s.arrasto
+        await s.cdp.cmd(
+            "Input.dispatchMouseEvent",
+            {"type": "mouseReleased", "x": x, "y": y, "button": "left", "buttons": 0, "clickCount": 1},
+        )
+        s.arrasto = None
+
     async def devolver(self, s):
         import anyio
 
@@ -585,6 +608,7 @@ class ServicoTela:
             try:
                 if s.posse:
                     try:
+                        await self._soltar_arrasto(s)
                         await remover_estilo_pedido(s.cdp)
                         await s.cdp.redimensionar(None)
                     except BaseException:
@@ -593,6 +617,7 @@ class ServicoTela:
                         raise
             finally:
                 posse, s.posse, s.token = s.posse, None, None
+                s.arrasto = None
                 s.quadros.clear()
                 if posse:
                     await posse.fechar()
@@ -697,6 +722,7 @@ class ServicoTela:
                     ):
                         continue
                     if frame.get("trocar_ativa"):
+                        await self._soltar_arrasto(s)
                         await s.cdp.selecionar()
                         s.quadros.clear()
                         continue
@@ -801,7 +827,7 @@ class ServicoTela:
         async with s.operacao:
             self.controlar(s, token)
             tipo = pedido.tipo
-            if tipo in ("clique", "rolagem"):
+            if tipo in ("clique", "arrasto", "rolagem"):
                 q = s.quadros.get(pedido.quadro)
                 if (
                     not q
@@ -824,6 +850,26 @@ class ServicoTela:
                         {**mouse, "type": "mousePressed", "buttons": 1},
                         ("Input.dispatchMouseEvent", {**mouse, "type": "mouseReleased", "buttons": 0}),
                     )
+                elif tipo == "arrasto":
+                    # Uma resposta perdida do CDP ainda pode deixar o botão pressionado.
+                    s.arrasto = (x, y)
+                    ponto = {"x": x, "y": y}
+                    if pedido.fase == "inicio":
+                        await s.cdp.cmd(
+                            "Input.dispatchMouseEvent",
+                            {**ponto, "type": "mouseMoved", "buttons": 0},
+                            (
+                                "Input.dispatchMouseEvent",
+                                {**ponto, "type": "mousePressed", "button": "left", "buttons": 1, "clickCount": 1},
+                            ),
+                        )
+                    elif pedido.fase == "meio":
+                        await s.cdp.cmd(
+                            "Input.dispatchMouseEvent",
+                            {**ponto, "type": "mouseMoved", "button": "left", "buttons": 1},
+                        )
+                    else:
+                        await self._soltar_arrasto(s)
                 else:
                     await s.cdp.cmd(
                         "Input.dispatchMouseEvent",
@@ -855,6 +901,7 @@ class ServicoTela:
                         },
                     )
             elif tipo == "aba":
+                await self._soltar_arrasto(s)
                 await s.cdp.selecionar(pedido.aba, assumir=True)
                 s.quadros.clear()
             elif tipo == "ir":

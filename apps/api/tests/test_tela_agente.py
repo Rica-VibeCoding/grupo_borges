@@ -206,6 +206,9 @@ async def test_entrada_escala_teclas_scroll_e_aba(bancada, monkeypatch):
     "body",
     [
         {"tipo": "clique", "quadro": "x", "x": 1.1, "y": 0},
+        {"tipo": "arrasto", "fase": "cancelar", "quadro": "x", "x": 0, "y": 0},
+        {"tipo": "arrasto", "fase": "inicio", "quadro": "x", "x": 1, "y": 0},
+        {"tipo": "arrasto", "fase": "meio", "quadro": "x", "x": 0, "y": -0.1},
         {"tipo": "texto", "texto": ""},
         {"tipo": "texto", "texto": "x", "script": "alert(1)"},
         {"tipo": "tecla", "tecla": "Delete"},
@@ -225,8 +228,9 @@ async def test_entrada_invalida(bancada, body):
     assert r.status_code == 422
 
 
-async def test_quadro_velho_recusa_sem_cdp(bancada, monkeypatch):
-    c, svc, cdp = bancada
+@pytest.mark.parametrize("entrada", [{"tipo": "clique"}, {"tipo": "arrasto", "fase": "inicio"}])
+async def test_quadro_velho_recusa_sem_cdp(bancada, monkeypatch, entrada):
+    c, _, cdp = bancada
     s = await nova(bancada)
     _, headers = await assumir_fake(s, monkeypatch)
     s.quadros["1"] = (time.monotonic() - 11, s.cdp.alvo, 100, 100)
@@ -234,10 +238,42 @@ async def test_quadro_velho_recusa_sem_cdp(bancada, monkeypatch):
     r = await c.post(
         f"/api/tela-agente/sessoes/{s.id}/entrada",
         headers=headers,
-        json={"tipo": "clique", "quadro": "1", "x": 0.1, "y": 0.2},
+        json={**entrada, "quadro": "1", "x": 0.1, "y": 0.2},
     )
     assert r.status_code == 409
     cdp.cmd.assert_not_awaited()
+
+
+@pytest.mark.parametrize("saida", ["devolver", "fechar"])
+async def test_arrasto_aberto_solto_no_ultimo_ponto_antes_da_posse(bancada, monkeypatch, saida):
+    c, _, cdp = bancada
+    s = await nova(bancada)
+    posse, headers = await assumir_fake(s, monkeypatch)
+    s.quadros["1"] = (time.monotonic(), s.cdp.alvo, 1920, 1080)
+    base = f"/api/tela-agente/sessoes/{s.id}"
+    for fase, x, y in [("inicio", 0.25, 0.5), ("meio", 0.5, 0.75)]:
+        r = await c.post(
+            base + "/entrada", headers=headers,
+            json={"tipo": "arrasto", "fase": fase, "quadro": "1", "x": x, "y": y},
+        )
+        assert r.status_code == 200, r.text
+    cdp.cmd.reset_mock()
+
+    async def soltar():
+        cdp.cmd.assert_awaited_once_with(
+            "Input.dispatchMouseEvent",
+            {"type": "mouseReleased", "x": 960, "y": 810, "button": "left", "buttons": 0, "clickCount": 1},
+        )
+        cdp.fechar.assert_not_awaited()
+        assert s.arrasto is None
+
+    posse.fechar.side_effect = soltar
+    if saida == "devolver":
+        r = await c.post(base + "/devolver", headers=headers)
+    else:
+        r = await c.delete(base)
+    assert r.status_code == 200, r.text
+    posse.fechar.assert_awaited_once()
 
 
 async def test_leitor_novo_substitui_o_anterior_pela_rota(bancada):
@@ -591,6 +627,22 @@ async def test_assumir_sem_pedido_pendente_nao_prepara_pagina(bancada, monkeypat
     await assumir_fake(s, monkeypatch)
     cdp.cmd.assert_awaited_once_with("Page.bringToFront")
     cdp.recomecar_quadros.assert_not_awaited()
+
+
+def test_preparar_pedido_procura_grupos_em_ordem_de_prioridade():
+    js = " ".join(tela.PREPARAR_PEDIDO.split())
+    grupos = [
+        "foco,",
+        'iframe[src*="recaptcha"], iframe[src*="hcaptcha"], iframe[src*="challenges.cloudflare"], '
+        '.g-recaptcha, .h-captcha, .cf-turnstile, [data-sitekey]',
+        '[class^="geetest_"], [class*=" geetest_"]',
+        'img[src*="captcha" i], img[alt*="captcha" i], img[id*="captcha" i], img[class*="captcha" i]',
+    ]
+    seletores = js[js.index("const grupos = ["):js.index("for (const seletor of grupos)")]
+    posicoes = [seletores.index(grupo) for grupo in grupos]
+    assert posicoes == sorted(posicoes)
+    assert "el = document.querySelector(seletor); if (el) break;" in js
+    assert "catch { return false; }" in js
 
 
 @pytest.mark.parametrize("resultado", [False, True, RuntimeError("CDP indisponível")])
@@ -1118,6 +1170,34 @@ async def test_clique_envia_press_e_release_antes_de_esperar_respostas(viewport_
         if not pendente.done():
             pendente.cancel()
             await asyncio.gather(pendente, return_exceptions=True)
+
+
+async def test_arrasto_envia_eventos_em_pixels_css(viewport_real, monkeypatch):
+    c, _, s, wire = viewport_real
+    _, headers = await assumir_aparelho(c, s, wire, monkeypatch)
+    s.quadros["1"] = (time.monotonic(), s.cdp.alvo, 390, 700)
+    url = f"/api/tela-agente/sessoes/{s.id}/entrada"
+    fases = [
+        ("inicio", 0.5, 0.25, (195, 175), [
+            {"type": "mouseMoved", "buttons": 0},
+            {"type": "mousePressed", "button": "left", "buttons": 1, "clickCount": 1},
+        ]),
+        ("meio", 0.75, 0.5, (292.5, 350), [{"type": "mouseMoved", "button": "left", "buttons": 1}]),
+        ("fim", 0.5, 0.75, (195, 525), [{"type": "mouseReleased", "button": "left", "buttons": 0, "clickCount": 1}]),
+    ]
+    for fase, x, y, ponto, eventos in fases:
+        wire.sent.clear()
+        atividade = s.atividade
+        r = await c.post(
+            url, headers=headers,
+            json={"tipo": "arrasto", "fase": fase, "quadro": "1", "x": x, "y": y},
+        )
+        assert r.status_code == 200, r.text
+        assert [m["params"] for m in wire.sent if m["method"] == "Input.dispatchMouseEvent"] == [
+            {"x": ponto[0], "y": ponto[1], **evento} for evento in eventos
+        ]
+        assert s.arrasto == (None if fase == "fim" else ponto)
+        assert s.atividade > atividade
 
 
 def falhar_captura(monkeypatch, cdp, falha):
