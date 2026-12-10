@@ -64,7 +64,9 @@ export function QuadroAoVivo({
   const [vista, setVista] = useState<Vista>(VISTA_INTEIRA);
   const vistaAtual = useRef(vista);
   // Assumir e devolver mudam a proporção da página: a ampliação de antes não serve mais.
-  const proporcao = quadro ? `${quadro.largura}x${quadro.altura}` : null;
+  // Pela razão, não pelo tamanho: com zoom no Chrome, quadros da mesma página chegam
+  // em 390×700 e 317×569, e o tamanho exato fecharia o mapa e a pinça à toa.
+  const proporcao = quadro ? (quadro.largura / quadro.altura).toFixed(2) : null;
   /** O mapa aberto, já no tamanho que cabe na moldura. */
   const [mapa, setMapa] = useState<{ pagina: Pagina; largura: number; altura: number } | null>(null);
   const [buscandoMapa, setBuscandoMapa] = useState(false);

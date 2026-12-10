@@ -107,8 +107,10 @@ async def test_pagina_exige_controle_e_retorna_captura_e_vista(bancada, monkeypa
             "cssContentSize": {"width": 1200, "height": 15000},
             "cssVisualViewport": {"pageX": 20, "pageY": 300, "clientWidth": 390, "clientHeight": 700},
         },
+        {},
         {"data": "anBlZw=="},
     ]
+    cdp.viewport = (390, 700)
     atividade = s.atividade
     r = await c.get(url, headers=headers)
     assert r.status_code == 200
@@ -119,11 +121,15 @@ async def test_pagina_exige_controle_e_retorna_captura_e_vista(bancada, monkeypa
     }
     assert cdp.cmd.await_args_list == [
         call("Page.getLayoutMetrics"),
+        call("Page.stopScreencast"),
         call("Page.captureScreenshot", {
             "format": "jpeg", "quality": 50, "captureBeyondViewport": True,
             "clip": {"x": 0, "y": 0, "width": 1200, "height": 12000, "scale": 1600 / 12000},
         }),
     ]
+    # A captura além da vista muda o tamanho por um instante: o do Rica volta e o fluxo recomeça.
+    cdp._aplicar_viewport.assert_awaited_once()
+    cdp.iniciar_quadros.assert_awaited_once()
     assert s.atividade > atividade
 
 

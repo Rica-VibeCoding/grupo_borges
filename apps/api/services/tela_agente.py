@@ -686,21 +686,30 @@ class ServicoTela:
             metricas = await s.cdp.cmd("Page.getLayoutMetrics")
             conteudo, vista = metricas["cssContentSize"], metricas["cssVisualViewport"]
             largura, altura = max(1, conteudo["width"]), max(1, min(conteudo["height"], 12000))
-            captura = await s.cdp.cmd(
-                "Page.captureScreenshot",
-                {
-                    "format": "jpeg",
-                    "quality": 50,
-                    "captureBeyondViewport": True,
-                    "clip": {
-                        "x": 0,
-                        "y": 0,
-                        "width": largura,
-                        "height": altura,
-                        "scale": min(1, 1600 / altura, 800 / largura),
+            # A captura além da vista redimensiona a página por um instante: sem pausar, sai
+            # quadro de outra proporção e a tela fecha o mapa; depois reaplica o tamanho do Rica.
+            await s.cdp.cmd("Page.stopScreencast")
+            try:
+                captura = await s.cdp.cmd(
+                    "Page.captureScreenshot",
+                    {
+                        "format": "jpeg",
+                        "quality": 50,
+                        "captureBeyondViewport": True,
+                        "clip": {
+                            "x": 0,
+                            "y": 0,
+                            "width": largura,
+                            "height": altura,
+                            "scale": min(1, 1600 / altura, 800 / largura),
+                        },
                     },
-                },
-            )
+                )
+            finally:
+                if s.cdp.viewport:
+                    await s.cdp._aplicar_viewport()
+                s.quadros.clear()
+                await s.cdp.iniciar_quadros()
             s.atividade = time.monotonic()
             return {
                 "jpeg": captura["data"],
