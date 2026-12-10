@@ -249,6 +249,7 @@ def servidor(pc):
                 resposta = conexao.getresponse()
                 return resposta.status, json.loads(resposta.read())
 
+        pedir.endereco = (host, porta)
         try:
             yield pedir
         finally:
@@ -501,9 +502,11 @@ def test_abertos_exige_chave_antes_de_enumerar(servidor, pc, headers):
 
 
 @pytest.mark.parametrize("metodo,rota", [("GET", "conta"), ("POST", "conta/ativa")])
-def test_contas_501_so_depois_de_autenticar(servidor, pc, metodo, rota):
+def test_contas_so_depois_de_autenticar(servidor, pc, monkeypatch, metodo, rota):
+    listar, trocar = Mock(), Mock()
+    monkeypatch.setattr(painel.contas_claude, "listar_contas", listar)
+    monkeypatch.setattr(painel.contas_claude, "trocar_conta", trocar)
     caminho = "/api/maquina/" + rota
-    assert servidor(caminho, metodo=metodo) == (501, {"mensagem": "Esta máquina não guarda contas."})
     assert servidor(caminho, headers={}, metodo=metodo)[0] == 401
     assert servidor(caminho, headers={"Authorization": "Bearer errada"}, metodo=metodo)[0] == 401
     assert servidor(caminho, headers={"Host": "externo", "Authorization": "Bearer segredo-de-teste"},
@@ -511,3 +514,24 @@ def test_contas_501_so_depois_de_autenticar(servidor, pc, metodo, rota):
     pc.chave.unlink()
     assert servidor(caminho, metodo=metodo)[0] == 503
     pc.windows.janelas.assert_not_called()
+    listar.assert_not_called()
+    trocar.assert_not_called()
+
+
+def test_conta_lista_e_troca(servidor, pc, monkeypatch):
+    lista = {"ativa": None, "contas": [{"id": "woodpro"}], "revalidando": False}
+    trocar = Mock(return_value=lista)
+    monkeypatch.setattr(painel.contas_claude, "listar_contas", Mock(return_value=lista))
+    monkeypatch.setattr(painel.contas_claude, "trocar_conta", trocar)
+    assert servidor("/api/maquina/conta") == (200, lista)
+    with closing(http.client.HTTPConnection(*servidor.endereco, timeout=2)) as conexao:
+        for corpo, status in [('{"conta_id": "woodpro"}', 200), ('{"conta_id": 1}', 400), ("", 400)]:
+            conexao.request("POST", "/api/maquina/conta/ativa", body=corpo, headers={
+                "Authorization": "Bearer segredo-de-teste"})
+            resposta = conexao.getresponse()
+            resposta.read()
+            assert resposta.status == status
+    trocar.assert_called_once_with("woodpro")
+    monkeypatch.setattr(painel.contas_claude, "listar_contas",
+                        Mock(side_effect=painel.contas_claude.FalhaConta(409, "x")))
+    assert servidor("/api/maquina/conta") == (409, {"mensagem": "x"})

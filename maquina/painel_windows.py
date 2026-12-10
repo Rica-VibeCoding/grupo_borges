@@ -19,6 +19,8 @@ import subprocess
 import threading
 import time
 
+import contas_claude
+
 
 TAILNET = ipaddress.ip_network("100.64.0.0/10")
 PORTA = 8787
@@ -401,25 +403,34 @@ class H(BaseHTTPRequestHandler):
         try:
             self.server.painel.autorizar(self.headers.get_all("Authorization", []))
             if self.path == "/api/maquina/conta":
-                return self.responder(501, {"mensagem": "Esta máquina não guarda contas."})
+                return self.responder(200, contas_claude.listar_contas())
             if self.path == "/api/maquina/abertos":
                 return self.responder(200, self.server.painel.abertos())
             return self.responder(200, self.server.painel.resumo())
-        except Falha as exc:
+        except (Falha, contas_claude.FalhaConta) as exc:
             return self.responder(exc.status, {"mensagem": exc.mensagem})
         except OSError:
             return self.responder(503, {"mensagem": "Não foi possível consultar a máquina."})
 
     def do_POST(self):
         if self.path == "/api/maquina/conta/ativa":
-            # Mesma validação de Host e chave do GET, antes de recusar a operação.
+            # Mesma validação de Host e chave do GET antes de ler o corpo.
             if self.headers.get_all("Host", []) != [self.server.autoridade]:
                 return self.responder(403, {"mensagem": "Host recusado. Use o IP Tailscale e a porta do painel."})
             try:
                 self.server.painel.autorizar(self.headers.get_all("Authorization", []))
-                return self.responder(501, {"mensagem": "Esta máquina não guarda contas."})
-            except Falha as exc:
+                tamanho = int(self.headers.get("Content-Length") or 0)
+                if not 1 <= tamanho <= 1024:
+                    raise ValueError("Pedido muito grande ou vazio.")
+                dados = json.loads(self.rfile.read(tamanho))
+                if (not isinstance(dados, dict) or dados.keys() != {"conta_id"}
+                        or not isinstance(dados["conta_id"], str)):
+                    raise ValueError("Informe somente um conta_id válido.")
+                return self.responder(200, contas_claude.trocar_conta(dados["conta_id"]))
+            except (Falha, contas_claude.FalhaConta) as exc:
                 return self.responder(exc.status, {"mensagem": exc.mensagem})
+            except (ValueError, UnicodeError) as exc:
+                return self.responder(400, {"mensagem": str(exc)})
         return self.responder(404, {"mensagem": "Página não encontrada."})
 
     def log_message(self, *_):
