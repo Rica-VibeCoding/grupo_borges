@@ -56,10 +56,13 @@ CATALOGO = {
 INATIVIDADE = 180
 SEM_FLUXO = 20
 FPS = 2
+# Com o controle na mão, 2 q/s faz o toque parecer travado; assistindo, 2 bastam e poupam banda.
+FPS_CONTROLE = 10
 ESTADO_INTERVALO = 2
 FORMATO_QUADRO = "jpeg"
 QUALIDADE_QUADRO = 45
 LIMITE_QUADRO = 960
+LIMITE_QUADRO_CONTROLE = 1600
 
 PREPARAR_PEDIDO = """(foco => {
     // Folha adotada, não <style>: a CSP de muito site (a demo do reCAPTCHA, por exemplo) barra o <style> injetado.
@@ -203,6 +206,7 @@ class CDP:
         self.sid = None
         self.alvo = None
         self.viewport = None
+        self.viewport_css = None
         self.estilo_pedido = False
         self.geracao = 0
         self.reader = asyncio.create_task(self._ler())
@@ -237,18 +241,14 @@ class CDP:
                     and msg.get("sessionId") == self.sid
                     and not msg["params"]["visible"]
                 ):
-                    if self.eventos.full():
-                        self.eventos.get_nowait()
-                    self.eventos.put_nowait({"trocar_ativa": True})
+                    await self._enfileirar_quadro({"trocar_ativa": True})
                 elif msg.get("method") == "Page.screencastFrame":
-                    # ACK sempre, inclusive quadros descartados: fila limitada não trava CDP.
-                    await self.enviar(
-                        "Page.screencastFrameAck",
-                        {"sessionId": msg["params"]["sessionId"]},
-                        msg.get("sessionId"),
-                    )
-                    if msg.get("sessionId") == self.sid:
-                        self._enfileirar_quadro(msg["params"])
+                    sid = msg.get("sessionId")
+                    frame = msg["params"]
+                    if sid == self.sid:
+                        await self._enfileirar_quadro(frame)
+                    else:
+                        await self.confirmar_quadro({**frame, "_sid": sid})
         except Exception as exc:
             erro = exc
         finally:
@@ -256,10 +256,18 @@ class CDP:
                 if not f.done():
                     f.set_exception(erro)
 
-    def _enfileirar_quadro(self, frame):
-        if self.eventos.full():
-            self.eventos.get_nowait()
+    async def confirmar_quadro(self, frame):
+        # Só screencastFrame tem sessionId. O ACK precisa ir para a sessão de origem.
+        if "sessionId" in frame:
+            await self.enviar(
+                "Page.screencastFrameAck", {"sessionId": frame["sessionId"]}, frame["_sid"]
+            )
+
+    async def _enfileirar_quadro(self, frame):
+        descartado = self.eventos.get_nowait() if self.eventos.full() else None
         self.eventos.put_nowait({**frame, "_sid": self.sid, "_geracao": self.geracao})
+        if descartado is not None:
+            await self.confirmar_quadro(descartado)
 
     async def enviar(self, method, params, sid=None):
         self.i += 1
@@ -269,18 +277,32 @@ class CDP:
         await self.ws.send(json.dumps(msg))
         return self.i
 
-    async def cmd(self, method, params=None, *, browser=False):
+    async def cmd(self, method, params=None, *seguintes, browser=False):
         if self.reader.done():
             raise RuntimeError("CDP desconectado")
-        # Não ceder entre reservar id e registrar o future.
-        mid = self.i + 1
-        f = asyncio.get_running_loop().create_future()
-        self.pendentes[mid] = f
+        pendentes = {}
+        sid = None if browser else self.sid
         try:
-            await self.enviar(method, params or {}, None if browser else self.sid)
-            return await asyncio.wait_for(f, 8)
+            for metodo, dados in ((method, params or {}), *seguintes):
+                mid = self.i + 1
+                f = asyncio.get_running_loop().create_future()
+                self.pendentes[mid] = pendentes[mid] = f
+                await self.enviar(metodo, dados, sid)
+            if not seguintes:
+                return await asyncio.wait_for(f, 8)
+            respostas = await asyncio.wait_for(
+                asyncio.gather(*pendentes.values(), return_exceptions=True), 8
+            )
+            for resposta in respostas:
+                if isinstance(resposta, BaseException):
+                    raise resposta
         finally:
-            self.pendentes.pop(mid, None)
+            for mid, f in pendentes.items():
+                self.pendentes.pop(mid, None)
+                if f.done() and not f.cancelled():
+                    f.exception()
+                else:
+                    f.cancel()
 
     async def abas(self):
         r = await self.cmd("Target.getTargets", browser=True)
@@ -348,7 +370,7 @@ class CDP:
         largura, altura = self.viewport
         await self.cmd(
             "Emulation.setDeviceMetricsOverride",
-            {"width": largura, "height": altura, "deviceScaleFactor": 1, "mobile": False},
+            {"width": largura, "height": altura, "deviceScaleFactor": 2, "mobile": False},
         )
 
     async def redimensionar(self, viewport):
@@ -365,7 +387,7 @@ class CDP:
         # Descarta quadros das métricas anteriores e força quadro de página estática.
         await self.iniciar_quadros()
 
-    async def viewport_css(self):
+    async def _consultar_viewport_css(self):
         if self.viewport:
             # O JPEG inclui a barra; cssVisualViewport.clientWidth a exclui.
             # innerWidth/Height correspondem à imagem inteira, inclusive com zoom.
@@ -386,9 +408,12 @@ class CDP:
 
     async def iniciar_quadros(self):
         self.geracao += 1
+        self.viewport_css = None
         while not self.eventos.empty():
-            self.eventos.get_nowait()
+            await self.confirmar_quadro(self.eventos.get_nowait())
         await self.cmd("Page.enable")
+        self.viewport_css = await self._consultar_viewport_css()
+        limite = LIMITE_QUADRO_CONTROLE if self.viewport else LIMITE_QUADRO
         # Página estática pode nunca repintar. Semeia a mesma fila antes do fluxo;
         # qualquer quadro vivo posterior o substitui, sem regredir a imagem.
         try:
@@ -403,12 +428,12 @@ class CDP:
             # captureScreenshot não tem maxWidth/maxHeight. Limita o viewport inteiro
             # após capturar, sem recortar barras nem depender de zoom/deviceScaleFactor.
             with Image.open(io.BytesIO(base64.b64decode(frame["data"]))) as img:
-                if max(img.size) > LIMITE_QUADRO:
-                    img.thumbnail((LIMITE_QUADRO, LIMITE_QUADRO), Image.Resampling.LANCZOS)
+                if max(img.size) > limite:
+                    img.thumbnail((limite, limite), Image.Resampling.LANCZOS)
                     out = io.BytesIO()
                     img.save(out, format=FORMATO_QUADRO, quality=QUALIDADE_QUADRO)
                     frame["data"] = base64.b64encode(out.getvalue()).decode()
-            self._enfileirar_quadro(frame)
+            await self._enfileirar_quadro(frame)
         except Exception:
             # O quadro inicial é melhor-esforço; nunca impedir o fluxo ou a devolução.
             log.warning("Captura inicial indisponível; seguindo com o screencast", exc_info=True)
@@ -417,9 +442,10 @@ class CDP:
             {
                 "format": FORMATO_QUADRO,
                 "quality": QUALIDADE_QUADRO,
-                "maxWidth": LIMITE_QUADRO,
-                "maxHeight": LIMITE_QUADRO,
+                "maxWidth": limite,
+                "maxHeight": limite,
                 "everyNthFrame": 1,
+                "maxFramesInFlight": 1,
             },
         )
 
@@ -502,39 +528,47 @@ class ServicoTela:
             raise HTTPException(409, "a trava foi perdida; devolva e assuma novamente")
 
     async def assumir(self, s, viewport=None):
-        async with s.operacao:
-            if not s.fluxo or time.monotonic() - s.fluxo_em > SEM_FLUXO:
-                raise HTTPException(409, "conecte os quadros antes de assumir")
-            if s.posse:
-                raise HTTPException(409, "esta tela já está assumida")
-            posse = await Posse.abrir(s.chrome)
-            if s.fechada:
-                await posse.fechar()
-                raise HTTPException(410, "tela encerrada durante a espera da trava")
-            s.posse = posse
-            s.token = uuid.uuid4().hex
-            s.atividade = time.monotonic()
-            try:
-                await s.cdp.cmd("Page.bringToFront")
-                if viewport:
-                    await s.cdp.redimensionar(viewport)
-                    s.quadros.clear()
-                if s.pedido_id:
-                    p = pedidos.obter(s.pedido_id)
-                    if not p.terminado.is_set():
-                        s.cdp.estilo_pedido = True
-                        try:
-                            rolou = await avaliar(s.cdp, f"{PREPARAR_PEDIDO}({json.dumps(p.foco)})")
-                            if rolou is True:
-                                s.quadros.clear()
-                                await s.cdp.recomecar_quadros()
-                        except Exception:
-                            log.warning("Não foi possível preparar a página do pedido", exc_info=True)
-                        p.status = "em_atendimento"
-            except BaseException:
-                await self.devolver(s)
-                raise
-            return s.token
+        if not s.fluxo or time.monotonic() - s.fluxo_em > SEM_FLUXO:
+            raise HTTPException(409, "conecte os quadros antes de assumir")
+        if s.posse:
+            raise HTTPException(409, "esta tela já está assumida")
+        posse = await Posse.abrir(s.chrome)
+        try:
+            async with s.operacao:
+                if s.fechada:
+                    raise HTTPException(410, "tela encerrada durante a espera da trava")
+                if s.posse:
+                    raise HTTPException(409, "esta tela já está assumida")
+                s.posse, posse = posse, None
+                s.token = uuid.uuid4().hex
+                s.atividade = time.monotonic()
+                try:
+                    await s.cdp.cmd("Page.bringToFront")
+                    if viewport:
+                        await s.cdp.redimensionar(viewport)
+                        s.quadros.clear()
+                    if s.pedido_id:
+                        p = pedidos.obter(s.pedido_id)
+                        if not p.terminado.is_set():
+                            s.cdp.estilo_pedido = True
+                            try:
+                                rolou = await avaliar(s.cdp, f"{PREPARAR_PEDIDO}({json.dumps(p.foco)})")
+                                if rolou is True:
+                                    s.quadros.clear()
+                                    await s.cdp.recomecar_quadros()
+                            except Exception:
+                                log.warning("Não foi possível preparar a página do pedido", exc_info=True)
+                            p.status = "em_atendimento"
+                except BaseException:
+                    await self.devolver(s)
+                    raise
+                return s.token
+        finally:
+            if posse:
+                import anyio
+
+                with anyio.CancelScope(shield=True):
+                    await posse.fechar()
 
     async def devolver(self, s):
         import anyio
@@ -619,46 +653,51 @@ class ServicoTela:
                 except TimeoutError:
                     continue
                 agora = time.monotonic()
-                await asyncio.sleep(max(0, ultimo + 1 / FPS - agora))
+                await asyncio.sleep(max(0, ultimo + 1 / (FPS_CONTROLE if s.posse else FPS) - agora))
                 # Durante a espera, prioriza o quadro mais recente.
                 while not s.cdp.eventos.empty():
-                    frame = s.cdp.eventos.get_nowait()
+                    descartado, frame = frame, s.cdp.eventos.get_nowait()
+                    await s.cdp.confirmar_quadro(descartado)
+                await s.cdp.confirmar_quadro(frame)
                 ultimo = time.monotonic()
                 async with s.operacao:
                     if s.fechada:
                         break
-                    if frame.get("trocar_ativa"):
-                        await s.cdp.selecionar()
-                        s.quadros.clear()
-                        continue
                     if (
                         frame.get("_sid", s.cdp.sid) != s.cdp.sid
                         or frame.get("_geracao", s.cdp.geracao) != s.cdp.geracao
                     ):
                         continue
-                    viewport = await s.cdp.viewport_css()
-                    with Image.open(io.BytesIO(base64.b64decode(frame["data"]))) as img:
-                        largura, altura = img.size
+                    if frame.get("trocar_ativa"):
+                        await s.cdp.selecionar()
+                        s.quadros.clear()
+                        continue
+                    viewport = s.cdp.viewport_css
+                    if viewport is None:
+                        continue
+                    alvo = s.cdp.alvo
                     s.sequencia += 1
                     qid = str(s.sequencia)
                     s.quadros[qid] = (
                         ultimo,
-                        s.cdp.alvo,
+                        alvo,
                         viewport["clientWidth"],
                         viewport["clientHeight"],
                     )
                     s.quadros = dict(list(s.quadros.items())[-4:])
-                    corpo = {
-                        "id": qid,
-                        "aba": s.cdp.alvo,
-                        "jpeg": frame["data"],
-                        "largura": largura,
-                        "altura": altura,
-                        "viewport": {
-                            "largura": viewport["clientWidth"],
-                            "altura": viewport["clientHeight"],
-                        },
-                    }
+                with Image.open(io.BytesIO(base64.b64decode(frame["data"]))) as img:
+                    largura, altura = img.size
+                corpo = {
+                    "id": qid,
+                    "aba": alvo,
+                    "jpeg": frame["data"],
+                    "largura": largura,
+                    "altura": altura,
+                    "viewport": {
+                        "largura": viewport["clientWidth"],
+                        "altura": viewport["clientHeight"],
+                    },
+                }
                 yield {"event": "quadro", "data": json.dumps(corpo, separators=(",", ":"))}
             yield self.estado(s)
         finally:
@@ -734,35 +773,20 @@ class ServicoTela:
                     or (time.monotonic() - q[0] > 10 and pedido.quadro != str(s.sequencia))
                 ):
                     raise HTTPException(409, "quadro antigo; espere outro quadro")
-                viewport = await s.cdp.viewport_css()
+                viewport = s.cdp.viewport_css
                 if (
-                    abs(viewport["clientWidth"] - q[2]) > 1
+                    viewport is None
+                    or abs(viewport["clientWidth"] - q[2]) > 1
                     or abs(viewport["clientHeight"] - q[3]) > 1
                 ):
                     raise HTTPException(409, "viewport mudou; espere outro quadro")
                 x, y = pedido.x * q[2], pedido.y * q[3]
                 if tipo == "clique":
+                    mouse = {"x": x, "y": y, "button": "left", "clickCount": 1}
                     await s.cdp.cmd(
                         "Input.dispatchMouseEvent",
-                        {
-                            "type": "mousePressed",
-                            "x": x,
-                            "y": y,
-                            "button": "left",
-                            "buttons": 1,
-                            "clickCount": 1,
-                        },
-                    )
-                    await s.cdp.cmd(
-                        "Input.dispatchMouseEvent",
-                        {
-                            "type": "mouseReleased",
-                            "x": x,
-                            "y": y,
-                            "button": "left",
-                            "buttons": 0,
-                            "clickCount": 1,
-                        },
+                        {**mouse, "type": "mousePressed", "buttons": 1},
+                        ("Input.dispatchMouseEvent", {**mouse, "type": "mouseReleased", "buttons": 0}),
                     )
                 else:
                     await s.cdp.cmd(

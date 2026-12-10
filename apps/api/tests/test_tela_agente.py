@@ -23,7 +23,7 @@ async def bancada(monkeypatch):
     cdp.eventos = asyncio.Queue(maxsize=1)
     cdp.reader = asyncio.create_task(asyncio.sleep(999))
     cdp.cmd.return_value = {"cssVisualViewport": {"clientWidth": 1920, "clientHeight": 1080}}
-    cdp.viewport_css.return_value = {"clientWidth": 1920, "clientHeight": 1080}
+    cdp.viewport_css = {"clientWidth": 1920, "clientHeight": 1080}
     cdp.abas.return_value = [{"id": "aba-1", "titulo": "Prova", "url": "https://example.org"}]
     monkeypatch.setattr(tela.CDP, "abrir", AsyncMock(return_value=cdp))
     pedidos = tela.PedidosHumanos()
@@ -175,6 +175,10 @@ async def test_entrada_escala_teclas_scroll_e_aba(bancada, monkeypatch):
             "buttons": 1,
             "clickCount": 1,
         },
+        (
+            "Input.dispatchMouseEvent",
+            {"type": "mouseReleased", "x": 480, "y": 540, "button": "left", "buttons": 0, "clickCount": 1},
+        ),
     )
     cdp.cmd.assert_any_await("Input.insertText", {"text": "olá"})
     cdp.selecionar.assert_any_await("aba-2", assumir=True)
@@ -339,6 +343,8 @@ class Wire:
     def __init__(self):
         self.queue = asyncio.Queue()
         self.sent = []
+        self.tamanho = (1920, 1080)
+        self.escala = 1
 
     def __aiter__(self):
         return self
@@ -368,14 +374,34 @@ class Wire:
             result = {"sessionId": "sid1"}
         if msg["method"] == "Runtime.evaluate":
             result = {"result": {"value": "visible"}}
+        if msg["method"] == "Page.getLayoutMetrics":
+            result = {"cssVisualViewport": {"clientWidth": 1920, "clientHeight": 1080}}
         if msg["method"] == "Page.captureScreenshot":
             out = io.BytesIO()
-            Image.new("RGB", getattr(self, "tamanho", (1920, 1080))).save(out, format="JPEG")
+            Image.new("RGB", self.tamanho_captura()).save(out, format="JPEG")
             result = {"data": base64.b64encode(out.getvalue()).decode()}
         await self.queue.put({"id": msg["id"], "result": result})
 
     async def close(self):
         pass
+
+    def tamanho_captura(self):
+        largura, altura = self.tamanho
+        return largura * self.escala, altura * self.escala
+
+    def acks(self):
+        return [
+            (m["sessionId"], m["params"]["sessionId"])
+            for m in self.sent
+            if m["method"] == "Page.screencastFrameAck"
+        ]
+
+    def quadro(self, id_quadro, data, sid="sid1"):
+        self.queue.put_nowait({
+            "method": "Page.screencastFrame",
+            "sessionId": sid,
+            "params": {"sessionId": id_quadro, "data": data},
+        })
 
 
 async def test_cdp_ack_descarta_sem_acumular_e_ver_nao_ativa():
@@ -384,21 +410,70 @@ async def test_cdp_ack_descarta_sem_acumular_e_ver_nao_ativa():
     try:
         await cdp.selecionar()
         assert not any(x["method"] == "Page.bringToFront" for x in wire.sent)
-        assert any(x["method"] == "Page.startScreencast" for x in wire.sent)
+        fluxo = next(x["params"] for x in wire.sent if x["method"] == "Page.startScreencast")
+        assert fluxo["maxFramesInFlight"] == 1
         for i in range(20):
-            await wire.queue.put(
-                {
-                    "method": "Page.screencastFrame",
-                    "sessionId": "sid1",
-                    "params": {"sessionId": i, "data": str(i)},
-                }
-            )
-        await asyncio.sleep(0.05)
+            wire.quadro(i, str(i))
+        wire.quadro(20, "antigo", sid="sid-antigo")
+        await cdp.abas()  # A resposta vem depois dos quadros no fio.
         assert cdp.eventos.qsize() == 1
-        assert (await cdp.eventos.get())["data"] == "19"
-        assert len([x for x in wire.sent if x["method"] == "Page.screencastFrameAck"]) == 20
+        assert wire.acks() == [("sid1", i) for i in range(19)] + [("sid-antigo", 20)]
+        await cdp.iniciar_quadros()
+        assert wire.acks()[-1] == ("sid1", 19)
+        assert len(wire.acks()) == 21
+        assert "sessionId" not in cdp.eventos.get_nowait()
     finally:
         await cdp.fechar()
+
+
+@pytest.mark.parametrize("resultado", ["sucesso", "fechada", "concorrente"])
+async def test_assumir_espera_posse_sem_bloquear_quadros(bancada, monkeypatch, resultado):
+    _, svc, cdp = bancada
+    s = await nova(bancada)
+    s.fluxo = True
+    esperando, liberar = asyncio.Event(), asyncio.Event()
+    posse, concorrente = AsyncMock(), AsyncMock()
+    posse.p.returncode = concorrente.p.returncode = None
+
+    async def abrir(_):
+        esperando.set()
+        await liberar.wait()
+        return posse
+
+    monkeypatch.setattr(tela.Posse, "abrir", abrir)
+    gen = svc.eventos(s)
+    assert (await anext(gen))["event"] == "estado"
+    assumindo = asyncio.create_task(svc.assumir(s))
+    try:
+        await asyncio.wait_for(esperando.wait(), 1)
+        out = io.BytesIO()
+        Image.new("RGB", (96, 54)).save(out, format="JPEG")
+        cdp.eventos.put_nowait({"data": base64.b64encode(out.getvalue()).decode()})
+        assert (await asyncio.wait_for(anext(gen), 1))["event"] == "quadro"
+
+        if resultado == "sucesso":
+            liberar.set()
+            assert await asyncio.wait_for(assumindo, 1) == s.token and s.posse is posse
+            posse.fechar.assert_not_awaited()
+        else:
+            if resultado == "fechada":
+                await svc.fechar(s)
+            else:
+                monkeypatch.setattr(tela.Posse, "abrir", AsyncMock(return_value=concorrente))
+                token = await svc.assumir(s)
+            liberar.set()
+            with pytest.raises(HTTPException) as exc:
+                await asyncio.wait_for(assumindo, 1)
+            assert exc.value.status_code == (410 if resultado == "fechada" else 409)
+            posse.fechar.assert_awaited_once()
+            if resultado == "concorrente":
+                assert s.posse is concorrente and s.token == token
+                concorrente.fechar.assert_not_awaited()
+    finally:
+        if not assumindo.done():
+            assumindo.cancel()
+            await asyncio.gather(assumindo, return_exceptions=True)
+        await gen.aclose()
 
 
 async def criar_pedido(bancada, prazo=60, *, teste=False, foco=None):
@@ -629,6 +704,7 @@ async def test_estado_periodico_com_e_sem_quadros(bancada, monkeypatch, animada)
     _, svc, cdp = bancada
     monkeypatch.setattr(tela, "ESTADO_INTERVALO", 0.06)
     monkeypatch.setattr(tela, "FPS", 200)
+    monkeypatch.setattr(tela, "FPS_CONTROLE", 200)
     s = await nova(bancada)
     await assumir_fake(s, monkeypatch)
     out = io.BytesIO()
@@ -687,7 +763,6 @@ class WireViewport(Wire):
     def __init__(self, animada=True):
         super().__init__()
         self.animada = animada
-        self.tamanho = (1920, 1080)
         self.falhar_limpeza = False
         self.fechado = False
 
@@ -696,12 +771,14 @@ class WireViewport(Wire):
         method, params = msg["method"], msg["params"]
         if method == "Emulation.setDeviceMetricsOverride":
             self.tamanho = (params["width"], params["height"])
+            self.escala = params["deviceScaleFactor"]
         if method == "Emulation.clearDeviceMetricsOverride":
             if self.falhar_limpeza:
                 self.sent.append(msg)
                 await self.queue.put({"id": msg["id"], "error": {"message": "desconectado"}})
                 return
             self.tamanho = (1920, 1080)
+            self.escala = 1
         if method == "Page.getLayoutMetrics":
             self.sent.append(msg)
             await self.queue.put(
@@ -735,18 +812,15 @@ class WireViewport(Wire):
         await super().send(raw)
         if method == "Page.startScreencast" and self.animada:
             out = io.BytesIO()
-            Image.new("RGB", self.tamanho).save(out, format="JPEG")
-            await self.queue.put(
-                {
-                    "method": "Page.screencastFrame",
-                    "sessionId": "sid1",
-                    "params": {"sessionId": 1, "data": base64.b64encode(out.getvalue()).decode()},
-                }
-            )
+            img = Image.new("RGB", self.tamanho_captura())
+            img.thumbnail((params["maxWidth"], params["maxHeight"]))
+            img.save(out, format="JPEG")
+            self.quadro(msg["id"], base64.b64encode(out.getvalue()).decode())
 
     async def close(self):
         self.fechado = True
         self.tamanho = (1920, 1080)
+        self.escala = 1
 
 
 @pytest.mark.parametrize(
@@ -776,6 +850,7 @@ async def test_quadro_inicial_sem_repintura_chega_pelo_sse(bancada, monkeypatch,
         captura = next(m["params"] for m in wire.sent if m["method"] == "Page.captureScreenshot")
         fluxo = next(m["params"] for m in wire.sent if m["method"] == "Page.startScreencast")
         assert captura == {"format": fluxo["format"], "quality": fluxo["quality"], "captureBeyondViewport": False}
+        assert fluxo["maxWidth"] == fluxo["maxHeight"] == 960
         # A captura não é screencastFrame: não inventar um ACK nem esperar por repintura.
         assert "Page.screencastFrameAck" not in methods
         assert cdp.eventos.empty()
@@ -790,14 +865,16 @@ async def test_reinicio_estatico_descarta_quadro_inicial_do_viewport_anterior(ba
     monkeypatch.setattr(tela.CDP, "abrir", AsyncMock(return_value=cdp))
     s = await nova(bancada)
     geracao = cdp.geracao
-    await cdp.redimensionar((390, 700))
+    await cdp.redimensionar((390, 900))
     assert cdp.eventos.qsize() == 1 and cdp.geracao == geracao + 1
     gen = svc.eventos(s)
     try:
         assert (await anext(gen))["event"] == "estado"
         q = json.loads((await asyncio.wait_for(anext(gen), 1))["data"])
-        assert q["largura"] == q["viewport"]["largura"] == 390
-        assert q["altura"] == q["viewport"]["altura"] == 700
+        assert q["viewport"] == {"largura": 390, "altura": 900}
+        assert (q["largura"], q["altura"]) == (693, 1600)
+        fluxo = [m["params"] for m in wire.sent if m["method"] == "Page.startScreencast"][-1]
+        assert fluxo["maxWidth"] == fluxo["maxHeight"] == 1600
     finally:
         await gen.aclose()
 
@@ -830,6 +907,85 @@ async def assumir_aparelho(c, s, wire, monkeypatch, tamanho=(390, 700)):
     )
     assert r.status_code == 200, r.text
     return posse, {"X-Tela-Controle": r.json()["controle"]}
+
+
+async def test_ack_respeita_fps_e_quadros_e_entrada_usam_cache(viewport_real, monkeypatch):
+    c, svc, s, wire = viewport_real
+    await assumir_aparelho(c, s, wire, monkeypatch)
+    anterior = next(m["id"] for m in reversed(wire.sent) if m["method"] == "Page.startScreencast")
+    wire.sent.clear()
+    await s.cdp.recomecar_quadros()
+    atual = next(m["id"] for m in wire.sent if m["method"] == "Page.startScreencast")
+    gen = svc.eventos(s)
+    proximo = None
+    try:
+        assert (await anext(gen))["event"] == "estado"
+        assert wire.acks() == [("sid1", anterior)]
+        primeiro = json.loads((await anext(gen))["data"])
+        acks = [("sid1", anterior), ("sid1", atual)]
+        assert wire.acks() == acks
+        wire.quadro(1000, primeiro["jpeg"])
+        await s.cdp.abas()
+        proximo = asyncio.create_task(anext(gen))
+        await asyncio.sleep(0.02)
+        assert not proximo.done() and wire.acks() == acks
+        segundo = json.loads((await asyncio.wait_for(proximo, 1))["data"])
+        assert wire.acks() == [*acks, ("sid1", 1000)]
+        assert primeiro["viewport"] == segundo["viewport"]
+        await svc.entrada(
+            s, s.token, router.Clique(tipo="clique", quadro=primeiro["id"], x=0.5, y=0.5)
+        )
+        await svc.entrada(
+            s, s.token, router.Rolagem(tipo="rolagem", quadro=segundo["id"], x=0.5, y=0.5, delta_y=20)
+        )
+        consultas = [m for m in wire.sent if m["method"] == "Runtime.evaluate"]
+        assert len(consultas) == 1 and "innerWidth" in consultas[0]["params"]["expression"]
+        s.quadros["outro-viewport"] = (time.monotonic(), s.cdp.alvo, 700, 390)
+        with pytest.raises(HTTPException) as exc:
+            await svc.entrada(
+                s, s.token, router.Clique(tipo="clique", quadro="outro-viewport", x=0.5, y=0.5)
+            )
+        assert exc.value.status_code == 409 and "viewport mudou" in exc.value.detail
+        assert len([m for m in wire.sent if m["method"] == "Runtime.evaluate"]) == 1
+    finally:
+        if proximo is not None and not proximo.done():
+            proximo.cancel()
+            await asyncio.gather(proximo, return_exceptions=True)
+        await gen.aclose()
+
+
+async def test_clique_envia_press_e_release_antes_de_esperar_respostas(viewport_real, monkeypatch):
+    _, svc, s, wire = viewport_real
+    await assumir_fake(s, monkeypatch)
+    s.quadros["1"] = (time.monotonic(), s.cdp.alvo, 1905, 1080)
+    enviados = asyncio.Event()
+    cliques = []
+    enviar = wire.send
+
+    async def reter(raw):
+        msg = json.loads(raw)
+        if msg["method"] == "Input.dispatchMouseEvent":
+            cliques.append(msg)
+            if len(cliques) == 2:
+                enviados.set()
+        else:
+            await enviar(raw)
+
+    monkeypatch.setattr(wire, "send", reter)
+    clique = router.Clique(tipo="clique", quadro="1", x=0.5, y=0.5)
+    pendente = asyncio.create_task(svc.entrada(s, s.token, clique))
+    try:
+        await asyncio.wait_for(enviados.wait(), 1)
+        assert [m["params"]["type"] for m in cliques] == ["mousePressed", "mouseReleased"]
+        wire.queue.put_nowait({"id": cliques[0]["id"], "result": {}})
+        await s.cdp.abas()
+        assert not pendente.done()
+        wire.queue.put_nowait({"id": cliques[1]["id"], "result": {}})
+        await asyncio.wait_for(pendente, 1)
+    finally:
+        if not pendente.done():
+            pendente.cancel()
+            await asyncio.gather(pendente, return_exceptions=True)
 
 
 def falhar_captura(monkeypatch, cdp, falha):
@@ -943,7 +1099,7 @@ async def test_tamanho_com_posse_reaplica_viewport_e_descarta_quadros(viewport_r
         assert r.status_code == 409
         novo = json.loads((await asyncio.wait_for(anext(gen), 2))["data"])
         assert novo["viewport"] == {"largura": 700, "altura": 390}
-        assert (novo["largura"], novo["altura"]) == (700, 390)
+        assert (novo["largura"], novo["altura"]) == (1400, 780)
     finally:
         await gen.aclose()
 
@@ -985,13 +1141,14 @@ async def test_override_e_retirada_antes_da_trava(viewport_real, monkeypatch, sa
     assert override["params"] == {
         "width": 390,
         "height": 700,
-        "deviceScaleFactor": 1,
+        "deviceScaleFactor": 2,
         "mobile": False,
     }
     gen = svc.eventos(s)
     assert (await anext(gen))["event"] == "estado"
     q = json.loads((await anext(gen))["data"])
-    assert q["largura"] == q["viewport"]["largura"] == 390
+    assert (q["largura"], q["altura"]) == (780, 1400)
+    assert q["viewport"] == {"largura": 390, "altura": 700}
     r = await c.post(
         f"/api/tela-agente/sessoes/{s.id}/entrada",
         headers=headers,
@@ -1063,9 +1220,10 @@ async def test_assumir_sem_corpo_preserva_viewport(viewport_real, monkeypatch):
 
 
 async def test_quadro_em_processamento_nao_atravessa_redimensionamento(viewport_real):
-    _, svc, s, _ = viewport_real
+    _, svc, s, wire = viewport_real
     gen = svc.eventos(s)
     assert (await anext(gen))["event"] == "estado"
+    id_velho = next(m["id"] for m in wire.sent if m["method"] == "Page.startScreencast")
     try:
         async with s.operacao:
             proximo = asyncio.create_task(anext(gen))
@@ -1075,7 +1233,8 @@ async def test_quadro_em_processamento_nao_atravessa_redimensionamento(viewport_
             await s.cdp.redimensionar((390, 700))
         e = await asyncio.wait_for(proximo, 2)
         q = json.loads(e["data"])
-        assert q["largura"] == q["viewport"]["largura"] == 390
+        assert q["largura"] == 780 and q["viewport"]["largura"] == 390
+        assert wire.acks().count(("sid1", id_velho)) == 1
     finally:
         await gen.aclose()
 
