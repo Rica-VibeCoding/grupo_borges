@@ -48,6 +48,9 @@ async def cockpit(tmp_path, monkeypatch):
     boot = AsyncMock(return_value={"attempted": True, "confirmed": False})
     monkeypatch.setattr(agents.tmux_driver, "shutdown_agent", desligar)
     monkeypatch.setattr(agents.tmux_driver, "boot_agent", boot)
+    monkeypatch.setattr(
+        agents.tmux_driver, "responder_dialogo_de_conta", AsyncMock(return_value=False),
+    )
     monkeypatch.setattr(claude_runtime, "runtime_for_agent", AsyncMock(return_value=None))
     monkeypatch.setattr(agents, "_TROCA_BOOT_LOG", tmp_path / "boot.log")
     monkeypatch.setattr(agents.desligamento_deliberado, "marcar", Mock())
@@ -231,6 +234,37 @@ async def test_boot_sem_relato_expira_mesmo_com_tmux_confirmado(cockpit, monkeyp
     })
     assert atrasado.json() == {"aceito": False}
     assert (await client.get(f"{TROCA}/atual")).json() == falhou
+
+
+async def test_boot_confirma_depois_de_responder_os_dois_dialogos_de_conta(
+    cockpit, monkeypatch, statusline,
+):
+    client, _, _, _, boot = cockpit
+    monkeypatch.setattr(agents, "_TROCA_STATUSLINE_INTERVALO_S", 0.01)
+
+    async def ligar(*_, **__):
+        claude_runtime.runtime_for_agent.return_value = claude_runtime.ClaudeRuntime("nova", "idle")
+        return {"attempted": True, "confirmed": False}
+
+    respostas = iter([False, True, True])
+
+    async def responder(sessao):
+        assert sessao == "pane-pavan"
+        respondeu = next(respostas)
+        if respondeu and dialogo.await_count == 3:
+            statusline("nova", int(time.time()), effort={"level": "max"})
+        return respondeu
+
+    boot.side_effect = ligar
+    dialogo = agents.tmux_driver.responder_dialogo_de_conta
+    dialogo.side_effect = responder
+    assert (await client.post(TROCA, json=ESCOLHA)).status_code == 202
+    terminou = await esperar(client, lambda op: op["estado"] != "andando")
+    detalhe = terminou["passos"][-1]["detalhe"]
+    assert terminou["estado"] == "ok", detalhe
+    assert terminou["modelo_confirmado"] == MODELO
+    assert dialogo.await_count == 3
+    assert "Diálogo de troca de conta respondido no Claude Code." in detalhe
 
 
 @pytest.mark.parametrize("nivel", ["max", None, "high"])

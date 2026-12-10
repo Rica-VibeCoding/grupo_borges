@@ -2306,6 +2306,65 @@ async def estado_da_largada(session_name: str) -> EstadoDaLargada:
     return await asyncio.to_thread(_estado_da_largada_sync, session_name)
 
 
+_DIALOGOS_DE_CONTA = (
+    ("Down", re.compile(
+        r"(?m)^This session belongs to another account\n"
+        r"(?:[^\n]+\n){0,12}"
+        r"(?P<outro>❯ *)?Exit Claude Code\n"
+        r"(?P<copiar>❯ *)?(?P<destino>Copy to .+ and continue)\n"
+        r"Enter to confirm · Esc to exit\Z"
+    )),
+    ("Up", re.compile(
+        r"(?m)^(?P<destino>Copy this session to .+\?)\n"
+        r"(?:[^\n]+\n){0,12}"
+        r"(?P<copiar>❯ *)?Continue\n"
+        r"(?P<outro>❯ *)?Go Back\n"
+        r"Enter to confirm · Esc to cancel\Z"
+    )),
+)
+
+
+def _foco_dialogo_de_conta(pane: libtmux.Pane) -> tuple[str, str, bool] | None:
+    linhas, _ = _capture_pane_with_sgr_fallback(pane, start=0, end=None, join_wrapped=True)
+    texto = "\n".join(linha for raw in linhas if (linha := _ANSI_ESCAPE.sub("", raw).strip()))
+    for seta, padrao in _DIALOGOS_DE_CONTA:
+        tela = padrao.search(texto)
+        if tela and bool(tela["copiar"]) != bool(tela["outro"]):
+            return seta, tela["destino"], bool(tela["copiar"])
+    return None
+
+
+def _responder_dialogo_de_conta_sync(session_name: str) -> bool:
+    lock = _dispatch_lock_for(session_name)
+    if not lock.acquire(blocking=False):
+        return False
+    try:
+        server = _server_for(session_name)
+        if not server.has_session(session_name):
+            return False
+        pane = server.sessions.get(session_name=session_name).active_pane
+        if (pane.pane_current_command or "").lower() not in _CLAUDE_PANE_COMMANDS:
+            return False
+        foco = _foco_dialogo_de_conta(pane)
+        if foco is None:
+            return False
+        seta, destino, copiar_em_foco = foco
+        if not copiar_em_foco:
+            if not _send_key(pane, seta):
+                return False
+            time.sleep(_SUBMIT_POLL_INTERVAL_S)
+        return _foco_dialogo_de_conta(pane) == (seta, destino, True) and _send_key(pane, "Enter")
+    except (libtmux_exc.LibTmuxException, AttributeError, IndexError):
+        return False
+    finally:
+        lock.release()
+
+
+async def responder_dialogo_de_conta(session_name: str) -> bool:
+    """Confirma uma das telas de cópia da conversa para a conta atual."""
+    return await asyncio.to_thread(_responder_dialogo_de_conta_sync, session_name)
+
+
 def _load_tmux_buffer(server: libtmux.Server, text: str) -> str | None:
     buf_name = f"cockpit-dispatch-{uuid.uuid4().hex[:12]}"
     tmux_argv = ["tmux"]

@@ -12,7 +12,9 @@ import subprocess
 import sys
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, call, patch
+
+import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -25,6 +27,66 @@ def _servidor(tem_sessao: bool, diario: list[str]) -> SimpleNamespace:
         kill_session=lambda nome: diario.append(f"kill-session {nome}"),
         sessions=SimpleNamespace(get=lambda **_: SimpleNamespace(windows=[])),
     )
+
+
+_AVISO_CONTA = [
+    "This session belongs to another account",
+    "  Started as    API key (ANTHROPIC_AUTH_TOKEN)",
+    "  Using         conta@example.test (Org)",
+    "  \x1b[36m❯ Exit Claude Code\x1b[0m",
+    "    Copy to conta@example.test (Org) and continue",
+    "  Enter to confirm · Esc to exit",
+]
+_AVISO_CONTA_EM_COPIAR = [
+    *_AVISO_CONTA[:3],
+    "    Exit Claude Code",
+    "  ❯ Copy to conta@example.test (Org) and continue",
+    _AVISO_CONTA[-1],
+]
+_CONFIRMACAO_COPIA = [
+    "Copy this session to conta@example.test (Org)?",
+    "  Continuing this conversation in a new account shares its history, ...",
+    "    Continue",
+    "  ❯ Go Back",
+    "  Enter to confirm · Esc to cancel",
+]
+_CONFIRMACAO_COPIA_EM_CONTINUAR = [
+    *_CONFIRMACAO_COPIA[:2],
+    "  ❯ Continue",
+    "    Go Back",
+    _CONFIRMACAO_COPIA[-1],
+]
+
+
+@pytest.mark.parametrize(("antes", "depois", "seta", "respondeu"), [
+    (_AVISO_CONTA, _AVISO_CONTA_EM_COPIAR, "Down", True),
+    (_AVISO_CONTA_EM_COPIAR, _AVISO_CONTA_EM_COPIAR, None, True),
+    (_CONFIRMACAO_COPIA, _CONFIRMACAO_COPIA_EM_CONTINUAR, "Up", True),
+    (_CONFIRMACAO_COPIA_EM_CONTINUAR, _CONFIRMACAO_COPIA_EM_CONTINUAR, None, True),
+    (_AVISO_CONTA, _AVISO_CONTA, "Down", False),
+    (_AVISO_CONTA, _CONFIRMACAO_COPIA_EM_CONTINUAR, "Down", False),
+    (_AVISO_CONTA_EM_COPIAR, [*_AVISO_CONTA_EM_COPIAR, "❯ prompt"], None, False),
+])
+async def test_responde_dialogo_de_conta_so_com_foco_reconferido(
+    monkeypatch, antes, depois, seta, respondeu,
+) -> None:
+    pane = Mock(pane_current_command="claude")
+    pane.capture_pane.side_effect = [antes, depois]
+    pane.cmd.return_value = SimpleNamespace(returncode=0)
+    server = _servidor(True, [])
+    server.sessions.get = lambda **_: SimpleNamespace(active_pane=pane)
+    monkeypatch.setattr(tmux_driver, "_server_for", lambda _: server)
+
+    assert await tmux_driver.responder_dialogo_de_conta("canario") is respondeu
+
+    captura = call.capture_pane(start=0, end=None, escape_sequences=True, join_wrapped=True)
+    esperado = [captura]
+    if seta:
+        esperado.append(call.cmd("send-keys", seta))
+    esperado.append(captura)
+    if respondeu:
+        esperado.append(call.cmd("send-keys", "Enter"))
+    assert pane.mock_calls == esperado
 
 
 def _desliga(session_name: str, tem_sessao: bool, diario: list[str]) -> dict[str, object]:

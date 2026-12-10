@@ -5154,9 +5154,10 @@ async def _executar_troca_de_motor(
     quente = False
     modelo_vivo = None
     origem = "gancho do Claude Code"
+    detalhe_dialogo = ""
 
     async def registrar(estado: str, detalhe: str, **kwargs: Any) -> None:
-        await db.passo_troca_motor(op_id, passo, estado, detalhe, **kwargs)
+        await db.passo_troca_motor(op_id, passo, estado, detalhe + detalhe_dialogo, **kwargs)
 
     try:
         await registrar("andando", "Verificando se há turno em andamento.")
@@ -5250,13 +5251,17 @@ async def _executar_troca_de_motor(
             prazo = time.time() + _TROCA_CONFIRMACAO_S
 
         passo = "confirmada"
+        aguardando_modelo = "Aguardando o modelo reportado pelo Claude Code."
         await registrar(
-            "andando", "Aguardando o modelo reportado pelo Claude Code.",
+            "andando", aguardando_modelo,
             aguardar=None if quente else ("boot", prazo, session_id),
         )
         esforco_boot = None
         while not evento.is_set() and time.time() < prazo:
             if not quente:
+                if await tmux_driver.responder_dialogo_de_conta(session):
+                    detalhe_dialogo = " Diálogo de troca de conta respondido no Claude Code."
+                    await registrar("andando", aguardando_modelo)
                 relato = await _relato_statusline_do_boot(
                     agent, op_id, operacao["criada_em"], sessao_anterior, escolha.modelo_resolvido,
                 )
