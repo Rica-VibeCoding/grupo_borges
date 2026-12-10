@@ -5,6 +5,7 @@ import base64
 import io
 import json
 import time
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, call
 
 import httpx
@@ -93,7 +94,17 @@ async def assumir_fake(s, monkeypatch):
     return posse, {"X-Tela-Controle": token}
 
 
-async def test_pagina_exige_controle_e_retorna_captura_e_vista(bancada, monkeypatch):
+@pytest.mark.parametrize(
+    "largura, page_y, y0, altura_trecho, escala",
+    [
+        (1200, 300, 0, 3100, 800 / 1200),
+        (1200, 8000, 5900, 4900, 800 / 1200),
+        (600, 14200, 12100, 2900, 1),
+    ],
+)
+async def test_pagina_exige_controle_e_retorna_trecho_e_vista(
+    bancada, monkeypatch, largura, page_y, y0, altura_trecho, escala
+):
     c, _, cdp = bancada
     s = await nova(bancada)
     _, headers = await assumir_fake(s, monkeypatch)
@@ -104,8 +115,8 @@ async def test_pagina_exige_controle_e_retorna_captura_e_vista(bancada, monkeypa
 
     cdp.cmd.side_effect = [
         {
-            "cssContentSize": {"width": 1200, "height": 15000},
-            "cssVisualViewport": {"pageX": 20, "pageY": 300, "clientWidth": 390, "clientHeight": 700},
+            "cssContentSize": {"width": largura, "height": 15000},
+            "cssVisualViewport": {"pageX": 20, "pageY": page_y, "clientWidth": 390, "clientHeight": 700},
         },
         {},
         {"data": "anBlZw=="},
@@ -116,15 +127,16 @@ async def test_pagina_exige_controle_e_retorna_captura_e_vista(bancada, monkeypa
     assert r.status_code == 200
     assert r.json() == {
         "jpeg": "anBlZw==",
-        "pagina": {"largura": 1200, "altura": 12000},
-        "vista": {"x": 20, "y": 300, "largura": 390, "altura": 700},
+        "pagina": {"largura": largura, "altura": 15000},
+        "trecho": {"y": y0, "altura": altura_trecho},
+        "vista": {"x": 20, "y": page_y, "largura": 390, "altura": 700},
     }
     assert cdp.cmd.await_args_list == [
         call("Page.getLayoutMetrics"),
         call("Page.stopScreencast"),
         call("Page.captureScreenshot", {
             "format": "jpeg", "quality": 50, "captureBeyondViewport": True,
-            "clip": {"x": 0, "y": 0, "width": 1200, "height": 12000, "scale": 1600 / 12000},
+            "clip": {"x": 0, "y": y0, "width": largura, "height": altura_trecho, "scale": escala},
         }),
     ]
     # A captura além da vista muda o tamanho por um instante: o do Rica volta e o fluxo recomeça.
@@ -228,25 +240,76 @@ async def test_quadro_velho_recusa_sem_cdp(bancada, monkeypatch):
     cdp.cmd.assert_not_awaited()
 
 
-async def test_quadro_e_desconexao_soltam_trava(bancada, monkeypatch):
+async def test_leitor_novo_substitui_o_anterior_pela_rota(bancada):
+    _, svc, _ = bancada
+    s = await nova(bancada)
+    request = SimpleNamespace(state=SimpleNamespace())
+    anterior = (await router.quadros(s.id, request)).body_iterator
+    try:
+        assert (await anext(anterior))["event"] == "estado"
+        assert s.lendo and s.leitor == 1
+        atual = (await router.quadros(s.id, request)).body_iterator
+        try:
+            assert (await anext(atual))["event"] == "estado"
+            with pytest.raises(StopAsyncIteration):
+                await anext(anterior)
+            assert s.lendo and s.leitor == 2 and not s.fechada
+        finally:
+            await atual.aclose()
+    finally:
+        await anterior.aclose()
+    assert not s.lendo and s.fechada and s.id not in svc.sessoes
+
+
+async def test_queda_com_posse_preserva_sessao_e_trava(bancada, monkeypatch):
     _, svc, cdp = bancada
     s = await nova(bancada)
-    posse, _ = await assumir_fake(s, monkeypatch)
+    posse = AsyncMock()
+    posse.p.returncode = None
+    monkeypatch.setattr(tela.Posse, "abrir", AsyncMock(return_value=posse))
     out = io.BytesIO()
     Image.new("RGB", (960, 540)).save(out, format="JPEG")
     await cdp.eventos.put({"data": base64.b64encode(out.getvalue()).decode()})
     gen = svc.eventos(s)
-    e = await anext(gen)
-    if e["event"] == "estado":
+    try:
+        assert (await anext(gen))["event"] == "estado"
+        token = await svc.assumir(s)
         e = await anext(gen)
-    q = json.loads(e["data"])
-    assert q["largura"] == 960 and q["viewport"]["largura"] == 1920
-    await gen.aclose()
+        assert e["event"] == "quadro"
+        q = json.loads(e["data"])
+        assert q["largura"] == 960 and q["viewport"]["largura"] == 1920
+    finally:
+        await gen.aclose()
+    assert not s.lendo and not s.fechada and svc.sessoes[s.id] is s
+    assert s.posse is posse and s.token == token
+    posse.fechar.assert_not_awaited()
+    cdp.fechar.assert_not_awaited()
+
+
+async def test_abrir_substitui_sessao_solta_apenas_do_mesmo_dono(bancada, monkeypatch):
+    c, svc, _ = bancada
+    antiga = await nova(bancada)
+    posse, _ = await assumir_fake(antiga, monkeypatch)
+    url = f"/api/tela-agente/chromes/{antiga.chrome}/sessoes"
+    gen = svc.eventos(antiga)
+    try:
+        assert (await anext(gen))["event"] == "estado"
+        assert (await c.post(url)).status_code == 409
+    finally:
+        await gen.aclose()
+    with pytest.raises(HTTPException) as exc:
+        await svc.abrir(antiga.chrome, "outra-pessoa")
+    assert exc.value.status_code == 409
+    assert svc.sessoes[antiga.id] is antiga
+    posse.fechar.assert_not_awaited()
+
+    nova_sessao = await nova(bancada)
+    assert nova_sessao.id != antiga.id and nova_sessao.dono == antiga.dono
+    assert antiga.fechada and antiga.id not in svc.sessoes
     posse.fechar.assert_awaited_once()
-    assert s.id not in svc.sessoes
 
 
-async def test_delete_aguarda_limpeza_do_sse_e_libera_nova_sessao(bancada, monkeypatch):
+async def test_delete_aguarda_limpeza_em_curso_e_libera_nova_sessao(bancada, monkeypatch):
     c, svc, cdp = bancada
     s = await nova(bancada)
     posse, _ = await assumir_fake(s, monkeypatch)
@@ -259,7 +322,8 @@ async def test_delete_aguarda_limpeza_do_sse_e_libera_nova_sessao(bancada, monke
     posse.fechar.side_effect = soltar
     gen = svc.eventos(s)
     assert (await anext(gen))["event"] == "estado"
-    limpeza = asyncio.create_task(gen.aclose())
+    await gen.aclose()
+    limpeza = asyncio.create_task(svc.fechar(s))
     await asyncio.wait_for(liberando.wait(), 1)
     assert s.fechada and s.id in svc.sessoes
     base = f"/api/tela-agente/sessoes/{s.id}"
@@ -267,7 +331,7 @@ async def test_delete_aguarda_limpeza_do_sse_e_libera_nova_sessao(bancada, monke
     try:
         await asyncio.sleep(0.01)
         assert not removendo.done()
-        # Enquanto limpa, a reserva impede outra conexão ao mesmo Chrome.
+        # Enquanto limpa, a sessão impede outra conexão ao mesmo Chrome.
         assert (await c.post("/api/tela-agente/chromes/campanha-arsenal/sessoes")).status_code == 409
         with pytest.raises(HTTPException) as exc:
             await svc.encerrar(s.id, "outra-pessoa")
@@ -308,21 +372,44 @@ async def test_limpeza_remove_reserva_mesmo_se_fechar_cdp_falhar(bancada):
     assert (await c.delete(f"/api/tela-agente/sessoes/{s.id}")).status_code == 200
 
 
-@pytest.mark.parametrize("motivo", ["inatividade", "sem-fluxo", "cdp"])
+@pytest.mark.parametrize("motivo", ["inatividade", "cdp"])
 async def test_vigia_libera_sem_depender_do_fluxo(bancada, monkeypatch, motivo):
     _, svc, cdp = bancada
     s = await nova(bancada)
     posse, _ = await assumir_fake(s, monkeypatch)
     if motivo == "inatividade":
         s.atividade -= tela.INATIVIDADE + 1
-    if motivo == "sem-fluxo":
-        s.fluxo_em -= tela.SEM_FLUXO + 1
     if motivo == "cdp":
         cdp.reader.cancel()
         await asyncio.sleep(0)
     await asyncio.wait_for(s.vigia, 2)
     assert s.fechada
     posse.fechar.assert_awaited_once()
+
+
+@pytest.mark.parametrize("com_posse, limite", [(True, 60), (False, 20)])
+async def test_vigia_aplica_limite_sem_fluxo(bancada, monkeypatch, com_posse, limite):
+    _, _, cdp = bancada
+    s = await nova(bancada)
+    if com_posse:
+        posse, _ = await assumir_fake(s, monkeypatch)
+    s.fluxo_em = s.atividade = 0
+    agora = limite
+    consultou = asyncio.Event()
+
+    def monotonic():
+        consultou.set()
+        return agora
+
+    monkeypatch.setattr(tela, "time", SimpleNamespace(monotonic=monotonic))
+    await asyncio.wait_for(consultou.wait(), 2)
+    assert not s.fechada
+    agora += 1
+    await asyncio.wait_for(s.vigia, 2)
+    assert s.fechada
+    cdp.fechar.assert_awaited_once()
+    if com_posse:
+        posse.fechar.assert_awaited_once()
 
 
 async def test_quadro_estatico_continua_clicavel(bancada, monkeypatch):
@@ -682,8 +769,6 @@ def test_titulo_do_pedido_longo_preserva_acao_sem_jargao():
 
 
 async def test_router_montado_exige_identidade_tailscale(monkeypatch):
-    from types import SimpleNamespace
-
     from main import app
 
     monkeypatch.setattr(
@@ -877,6 +962,53 @@ async def test_reinicio_estatico_descarta_quadro_inicial_do_viewport_anterior(ba
         assert fluxo["maxWidth"] == fluxo["maxHeight"] == 1600
     finally:
         await gen.aclose()
+
+
+async def test_reconexao_recomeca_quadros_de_pagina_estatica(bancada, monkeypatch):
+    _, svc, _ = bancada
+    cdp = tela.CDP(WireViewport(animada=False))
+    monkeypatch.setattr(tela.CDP, "abrir", AsyncMock(return_value=cdp))
+    s = await nova(bancada)
+    anterior, atual = svc.eventos(s), svc.eventos(s)
+    pendente = None
+    try:
+        assert (await anext(anterior))["event"] == "estado"
+        quadro_velho = json.loads((await anext(anterior))["data"])["id"]
+        assert quadro_velho in s.quadros
+
+        esperando = asyncio.Event()
+        receber = cdp.eventos.get
+
+        async def aguardar_quadro():
+            esperando.set()
+            return await receber()
+
+        monkeypatch.setattr(cdp.eventos, "get", aguardar_quadro)
+        pendente = asyncio.create_task(anext(anterior))
+        await asyncio.wait_for(esperando.wait(), 1)
+        geracao = cdp.geracao
+        recomecar = cdp.recomecar_quadros
+
+        async def reiniciar():
+            assert s.operacao.locked() and not s.quadros
+            await recomecar()
+
+        monkeypatch.setattr(cdp, "recomecar_quadros", AsyncMock(side_effect=reiniciar))
+        assert (await anext(atual))["event"] == "estado"
+        cdp.recomecar_quadros.assert_awaited_once()
+        assert cdp.geracao == geracao + 1
+        with pytest.raises(StopAsyncIteration):
+            await asyncio.wait_for(pendente, 1)
+        evento = await asyncio.wait_for(anext(atual), 1)
+        assert evento["event"] == "quadro"
+        assert json.loads(evento["data"])["id"] != quadro_velho
+        assert s.lendo and not s.fechada
+    finally:
+        if pendente is not None and not pendente.done():
+            pendente.cancel()
+            await asyncio.gather(pendente, return_exceptions=True)
+        await anterior.aclose()
+        await atual.aclose()
 
 
 @pytest.fixture
@@ -1130,7 +1262,7 @@ async def test_tamanho_recusa_como_entrada_sem_controle(viewport_real, monkeypat
     assert "velho" in s.quadros
 
 
-@pytest.mark.parametrize("saida", ["devolver", "inatividade", "queda", "sem-fluxo", "cdp"])
+@pytest.mark.parametrize("saida", ["devolver", "inatividade", "sem-fluxo", "cdp"])
 async def test_override_e_retirada_antes_da_trava(viewport_real, monkeypatch, saida):
     c, svc, s, wire = viewport_real
     s.quadros["velho"] = (time.monotonic(), "t1", 1920, 1080)
@@ -1161,13 +1293,13 @@ async def test_override_e_retirada_antes_da_trava(viewport_real, monkeypatch, sa
         assert (
             await c.post(f"/api/tela-agente/sessoes/{s.id}/devolver", headers=headers)
         ).status_code == 200
-    elif saida == "queda":
-        await gen.aclose()
     else:
         if saida == "inatividade":
             s.atividade -= tela.INATIVIDADE + 1
         elif saida == "sem-fluxo":
-            s.fluxo_em -= tela.SEM_FLUXO + 1
+            await gen.aclose()
+            assert wire.tamanho == (390, 700) and s.posse is posse
+            s.fluxo_em -= tela.TOLERANCIA_QUEDA + 1
         else:
             await wire.queue.put(None)
         await asyncio.wait_for(s.vigia, 2)

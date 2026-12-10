@@ -5,6 +5,9 @@
  *
  * Fases, que são o que o Rica lê na barra: `abrindo` → `vendo` ⇄ `controle`;
  * qualquer queda → `caiu` (reabre sozinho, até 3 vezes, só com a aba visível).
+ * Exceção à sessão nova: caiu ou saiu com a posse na mão (foi pegar o código no SMS,
+ * a página recarregou) — a sessão e o token ficam guardados na aba e o back segura
+ * a vez por 60 s; voltando dentro disso, religa o fluxo na mesma sessão, já no controle.
  * `abrindo` tem prazo: o fluxo manda `estado` a cada 2 s, então sem quadro o
  * `onerror` nunca vem — 5 s sem imagem reabre calado, e na terceira vez cai.
  *
@@ -23,6 +26,7 @@ import {
   type EstadoDoFluxo,
   type Pedido,
   type Quadro,
+  type Sessao,
 } from '@/lib/tela-agente';
 
 import { usaAcoesDaPosse, type EsperaQuadroNovo } from './acoes-da-posse';
@@ -45,6 +49,29 @@ const REPETICOES_DO_409 = 3;
 const ESPERA_DO_409_MS = 700;
 /** Teto da espera pelo DELETE da sessão velha antes de abrir a nova. */
 const TETO_DA_SOLTURA_MS = 4000;
+/** O back segura a posse 60 s sem fluxo; a tela desiste um pouco antes. */
+const TOLERANCIA_DA_VOLTA_MS = 55_000;
+
+type Guardada = { sessao: string; controle: string; em: number };
+const chaveDaGuardada = (chrome: string) => `tela-agente:guardada:${chrome}`;
+
+function guarda(chrome: string, g: Omit<Guardada, 'em'>) {
+  try {
+    sessionStorage.setItem(chaveDaGuardada(chrome), JSON.stringify({ ...g, em: Date.now() }));
+  } catch {}
+}
+
+/** Lê e apaga: a sessão guardada só se tenta uma vez. */
+function retoma(chrome: string): Guardada | null {
+  try {
+    const bruto = sessionStorage.getItem(chaveDaGuardada(chrome));
+    sessionStorage.removeItem(chaveDaGuardada(chrome));
+    const g = bruto ? (JSON.parse(bruto) as Guardada) : null;
+    return g && Date.now() - g.em < TOLERANCIA_DA_VOLTA_MS ? g : null;
+  } catch {
+    return null;
+  }
+}
 
 export function usaSessaoDaTela(chrome: string, pedidoDaUrl: string | null) {
   const [fase, setFase] = useState<Fase>('abrindo');
@@ -92,9 +119,10 @@ export function usaSessaoDaTela(chrome: string, pedidoDaUrl: string | null) {
      * de fechar o fluxo: fechado antes, o back começa a limpeza sozinho, o DELETE
      * leva 410 na hora e o POST seguinte, 409.
      */
-    const solta = () => {
+    const solta = (guardar = false) => {
       const f = fonte;
       const id = sessao.current;
+      const token = controle.current;
       fonte = null;
       controle.current = null;
       sessao.current = null;
@@ -104,6 +132,12 @@ export function usaSessaoDaTela(chrome: string, pedidoDaUrl: string | null) {
       // Fluxo que já caiu fecha na hora: aberto, o navegador o religaria sozinho.
       if (!id || f?.readyState !== EventSource.OPEN) f?.close();
       if (!id) return soltura.current;
+      // Com a posse: não encerra — o back segura a vez e a volta religa nesta sessão.
+      if (guardar && token) {
+        guarda(chrome, { sessao: id, controle: token });
+        f?.close();
+        return soltura.current;
+      }
       const teto = new Promise<void>((cumpre) => window.setTimeout(cumpre, TETO_DA_SOLTURA_MS));
       soltura.current = Promise.race([encerrarSessao(id), teto]).then(() => f?.close());
       return soltura.current;
@@ -116,14 +150,15 @@ export function usaSessaoDaTela(chrome: string, pedidoDaUrl: string | null) {
       const estavaNoControle = tevePosse.current;
       tevePosse.current = false;
       repeticoes.current = 0;
-      void solta();
+      const guardou = estavaNoControle && !motivoDaPerda.current;
+      void solta(guardou);
       setQuadro(null);
       setFase('caiu');
       const n = tentativas.current;
       const tenta = n < ESPERAS_DA_RECONEXAO_MS.length && !document.hidden;
       setAviso({
         tipo: 'erro',
-        texto: [motivoDaPerda.current ?? texto, estavaNoControle && !motivoDaPerda.current ? 'O Chrome voltou para o agente.' : null, tenta ? 'Reconectando sozinho…' : 'Toque em Reconectar.']
+        texto: [motivoDaPerda.current ?? texto, estavaNoControle && !motivoDaPerda.current && !guardou ? 'O Chrome voltou para o agente.' : null, tenta ? 'Reconectando sozinho…' : 'Toque em Reconectar.']
           .filter(Boolean)
           .join(' '),
       });
@@ -152,15 +187,19 @@ export function usaSessaoDaTela(chrome: string, pedidoDaUrl: string | null) {
         cai('O Chrome não mandou imagem.');
       }, PRAZO_DA_PRIMEIRA_IMAGEM_MS);
     };
+    const guardada = retoma(chrome);
     // A sessão anterior (reabertura, Reconectar) solta o Chrome antes do POST novo.
     soltura.current
-      .then(() => (vivo ? abrirSessao(chrome, pedidoPendente.current) : null))
+      .then((): Promise<Pick<Sessao, 'id' | 'pedido'>> | Pick<Sessao, 'id' | 'pedido'> | null =>
+        vivo ? (guardada ? { id: guardada.sessao, pedido: null } : abrirSessao(chrome, pedidoPendente.current)) : null,
+      )
       .then((s) => {
         if (!s) return;
-        if (!vivo) return encerrarSessao(s.id);
+        if (!vivo) return guardada ? undefined : encerrarSessao(s.id);
         sessao.current = s.id;
         setSessaoId(s.id);
-        setPedido(s.pedido);
+        if (guardada) controle.current = guardada.controle;
+        else setPedido(s.pedido);
         const f = new EventSource(urlDosQuadros(s.id));
         fonte = f;
         // Fluxo solto (fechando depois do DELETE) não fala mais com a tela.
@@ -180,7 +219,10 @@ export function usaSessaoDaTela(chrome: string, pedidoDaUrl: string | null) {
             window.clearTimeout(prazo);
             reaberturas.current = 0;
             setConectandoDesde(null);
-            setFase('vendo');
+            // Voltou para a sessão guardada com a vez ainda dele: segue no controle.
+            const noControle = guardada !== null && controle.current === guardada.controle;
+            tevePosse.current = noControle;
+            setFase(noControle ? 'controle' : 'vendo');
             setAviso(motivoDaPerda.current ? { texto: motivoDaPerda.current, tipo: 'erro' } : null);
             motivoDaPerda.current = null;
           }
@@ -230,7 +272,7 @@ export function usaSessaoDaTela(chrome: string, pedidoDaUrl: string | null) {
         setGeracao((g) => g + 1);
       }
     };
-    const aoSair = () => void solta();
+    const aoSair = () => void solta(tevePosse.current);
     document.addEventListener('visibilitychange', aoVoltar);
     window.addEventListener('pagehide', aoSair);
 
@@ -240,7 +282,7 @@ export function usaSessaoDaTela(chrome: string, pedidoDaUrl: string | null) {
       window.clearTimeout(prazo);
       document.removeEventListener('visibilitychange', aoVoltar);
       window.removeEventListener('pagehide', aoSair);
-      void solta();
+      void solta(tevePosse.current);
     };
   }, [chrome, geracao]);
 

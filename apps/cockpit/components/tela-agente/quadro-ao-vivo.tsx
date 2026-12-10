@@ -6,9 +6,10 @@
  * vai ao Chrome, e a tela diz por quê. `touch-action: none` aqui: o dedo no quadro
  * nunca dá zoom nem rola a página.
  *
- * No controle, "Mapa da página" troca o quadro pela página inteira, encolhida até
- * caber, com a janela de agora marcada: um toque leva a vista àquele ponto. É o
- * caminho para o captcha que ficou longe, sem rolar às cegas.
+ * No controle, "Mapa da página" troca o quadro por um trecho largo da página (umas
+ * três telas acima e abaixo), na largura da moldura, com a janela de agora marcada:
+ * o dedo arrasta o mapa e um toque leva a vista àquele ponto. Página inteira encolhida
+ * virava faixa fina em página comprida, difícil de acertar com o dedo.
  *
  * A moldura carrega o estado: âmbar no controle (o toque age), apagada vendo.
  * Cor nunca sozinha — a barra de estado diz a palavra.
@@ -18,7 +19,7 @@
 'use client';
 
 import { AnimatePresence, motion, MotionConfig } from 'motion/react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import {
   limitaRolagem,
@@ -67,8 +68,9 @@ export function QuadroAoVivo({
   // Pela razão, não pelo tamanho: com zoom no Chrome, quadros da mesma página chegam
   // em 390×700 e 317×569, e o tamanho exato fecharia o mapa e a pinça à toa.
   const proporcao = quadro ? (quadro.largura / quadro.altura).toFixed(2) : null;
-  /** O mapa aberto, já no tamanho que cabe na moldura. */
+  /** O mapa aberto, na largura da moldura. */
   const [mapa, setMapa] = useState<{ pagina: Pagina; largura: number; altura: number } | null>(null);
+  const rolagemDoMapa = useRef<HTMLDivElement>(null);
   const [buscandoMapa, setBuscandoMapa] = useState(false);
   useEffect(() => {
     setVista(VISTA_INTEIRA);
@@ -84,17 +86,30 @@ export function QuadroAoVivo({
     const pagina = await pedirPagina();
     setBuscandoMapa(false);
     const caixa = moldura.current?.getBoundingClientRect();
-    if (!pagina || !caixa || pagina.pagina.largura <= 0 || pagina.pagina.altura <= 0) return;
-    // Encolhe até caber inteira: página alta fica estreita no meio, com a janela marcada.
-    const escala = Math.min(caixa.width / pagina.pagina.largura, caixa.height / pagina.pagina.altura);
-    setMapa({ pagina, largura: pagina.pagina.largura * escala, altura: pagina.pagina.altura * escala });
+    if (!pagina || !caixa || pagina.pagina.largura <= 0 || pagina.trecho.altura <= 0) return;
+    // Na largura da moldura; o que passa da altura rola dentro do mapa.
+    const escala = caixa.width / pagina.pagina.largura;
+    setMapa({ pagina, largura: caixa.width, altura: pagina.trecho.altura * escala });
   }
 
-  function vaiNoMapa(e: React.PointerEvent<HTMLDivElement>) {
+  // Abre com a janela de agora no meio da moldura.
+  useLayoutEffect(() => {
+    const caixa = rolagemDoMapa.current;
+    if (!mapa || !caixa) return;
+    const { vista, trecho } = mapa.pagina;
+    const escala = mapa.altura / trecho.altura;
+    caixa.scrollTop = (vista.y - trecho.y + vista.altura / 2) * escala - caixa.clientHeight / 2;
+  }, [mapa]);
+
+  // Clique, não pointerup: o navegador não dispara clique depois de arrastar o mapa.
+  function vaiNoMapa(e: React.MouseEvent<HTMLDivElement>) {
+    if (!mapa) return;
     const caixa = e.currentTarget.getBoundingClientRect();
     const prende = (v: number) => Math.min(1, Math.max(0, v));
+    const { pagina, trecho } = mapa.pagina;
+    const y = trecho.y + ((e.clientY - caixa.top) / caixa.height) * trecho.altura;
     setMapa(null);
-    void enviar({ tipo: 'ir', x: prende((e.clientX - caixa.left) / caixa.width), y: prende((e.clientY - caixa.top) / caixa.height) });
+    void enviar({ tipo: 'ir', x: prende((e.clientX - caixa.left) / caixa.width), y: prende(y / pagina.altura) });
   }
   useEffect(() => {
     vistaAtual.current = vista;
@@ -266,10 +281,15 @@ export function QuadroAoVivo({
         ) : null}
         {mapa ? (
           // Por cima do quadro, no mesmo lugar: o dedo não procura outra tela.
-          <div className="absolute inset-0 grid place-items-center" style={{ background: 'var(--ck-surface-canvas)', touchAction: 'none' }}>
+          <div
+            ref={rolagemDoMapa}
+            className="absolute inset-0 overflow-y-auto overscroll-contain"
+            style={{ background: 'var(--ck-surface-canvas)', touchAction: 'pan-y' }}
+          >
+            <div className="grid min-h-full place-items-center">
             <div
-              onPointerUp={vaiNoMapa}
-              className="relative"
+              onClick={vaiNoMapa}
+              className="relative overflow-hidden"
               style={{ width: mapa.largura, height: mapa.altura, cursor: 'pointer' }}
             >
               <img
@@ -285,12 +305,13 @@ export function QuadroAoVivo({
                 className="pointer-events-none absolute"
                 style={{
                   left: `${(mapa.pagina.vista.x / mapa.pagina.pagina.largura) * 100}%`,
-                  top: `${(mapa.pagina.vista.y / mapa.pagina.pagina.altura) * 100}%`,
+                  top: `${((mapa.pagina.vista.y - mapa.pagina.trecho.y) / mapa.pagina.trecho.altura) * 100}%`,
                   width: `${Math.min(1, mapa.pagina.vista.largura / mapa.pagina.pagina.largura) * 100}%`,
-                  height: `${Math.min(1, mapa.pagina.vista.altura / mapa.pagina.pagina.altura) * 100}%`,
+                  height: `${Math.min(1, mapa.pagina.vista.altura / mapa.pagina.trecho.altura) * 100}%`,
                   boxShadow: '0 0 0 2px var(--ck-state-attention), 0 0 0 9999px var(--ck-scrim)',
                 }}
               />
+            </div>
             </div>
           </div>
         ) : null}
@@ -322,7 +343,7 @@ export function QuadroAoVivo({
       <div className="flex items-center" style={{ gap: 'var(--ck-space-3)', minHeight: 'var(--ck-touch-min)' }}>
         <p className="hidden min-w-0 flex-1 text-pretty pointer-coarse:block" style={{ fontSize: 'var(--ck-text-xs)', color: 'var(--ck-text-secondary)' }}>
           {mapa
-            ? 'Toque onde quer ir. O quadro marcado é o que aparece agora.'
+            ? 'Arraste para ver mais e toque onde quer ir. O quadro marcado é o que aparece agora.'
             : <>
                 {vista.escala > 1 ? `Ampliado ${vista.escala.toFixed(1).replace('.', ',')}×.` : 'Dois dedos ampliam a imagem.'}
                 {noControle ? ' Um dedo rola a página; um toque clica.' : ''}

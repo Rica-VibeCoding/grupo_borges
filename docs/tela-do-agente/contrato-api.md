@@ -43,12 +43,18 @@ A lista de abas permite escolher outra depois de Assumir.
    ao Assumir para obter esse comportamento.
 4. `POST /sessoes/{id}/devolver` → `{devolvido:true}`. Libera posse e mantém a visualização.
 5. Ao sair: `DELETE /sessoes/{id}` → `{encerrada:true}`; feche também o EventSource.
+   Exceção: saindo com a posse (foi pegar código no SMS, a página recarregou), a tela
+   não manda o DELETE — guarda sessão e token no `sessionStorage` da aba e, voltando
+   em até 55 s, religa o fluxo na mesma sessão, já no controle.
 
 Assumir pega os **mesmos locks do bh.sh**: flock VPS e, no Linux remoto, o flock
 que as invocações locais usam; no PC também a pasta em `%TEMP%` e sua renovação.
 Ocupado retorna **409**, sem tomar posse à força. Outra identidade recebe 403.
-Devolver invalida o token. Sem entrada por **180s**, sem fluxo por **20s**, queda CDP,
-fechamento da conexão ou encerramento da API: fecha a sessão e solta a trava.
+Devolver invalida o token. Sem entrada por **180s**, sem fluxo por **20s** (**60s** com
+posse), queda CDP ou encerramento da API: fecha a sessão e solta a trava. Fluxo que cai
+sem posse fecha na hora; com posse, a sessão espera a volta: o fluxo novo derruba o
+velho, recomeça os quadros e o token segue valendo. `POST` de sessão no mesmo Chrome,
+pela mesma identidade, com a anterior sem leitor, encerra a anterior e abre a nova.
 O override é retirado **antes** de liberar a trava em Devolver e nesses caminhos
 de encerramento; se a limpeza CDP falhar, fecha a conexão CDP antes da liberação.
 Ao trocar aba, limpa a anterior e aplica na nova enquanto houver controle.
@@ -57,7 +63,7 @@ SSE/heartbeat não contam como atividade humana. Processo morto fecha pipe/locks
 a trava PC usa também o mecanismo de dono/expiração já existente no harness.
 
 No `onerror`, feche o EventSource, desabilite entrada e reabra uma sessão: não use
-reconexão automática para continuar com token antigo. 410 significa sessão encerrada.
+a reconexão automática do EventSource (a volta com posse é só a do item 5). 410 significa sessão encerrada.
 Uma resposta 200 de entrada confirma CDP, **não** o efeito final do site.
 
 ## Entrada (JSON)
@@ -79,8 +85,10 @@ Uma resposta 200 de entrada confirma CDP, **não** o efeito final do site.
   (`0 ≤ x,y ≤ 1`); centraliza esse ponto na vista e recomeça os quadros.
 
 Mapa da página: `GET /sessoes/{id}/pagina` com token → `{jpeg, pagina:{largura,altura},
-vista:{x,y,largura,altura}}`, CSS px. Página inteira numa captura só (altura até 12000,
-imagem até 1600×800); `vista` é a janela que o Chrome mostra agora.
+vista:{x,y,largura,altura}, trecho:{y,altura}}`, CSS px. A imagem é só o trecho de
+três telas acima a quatro abaixo da vista (largura até 800); `vista` é a janela que o
+Chrome mostra agora. A tela mostra o trecho na largura da moldura, rolando: a página
+inteira encolhida virava faixa fina em página comprida.
 
 Não envie entrada antes de receber quadro; use o id **da imagem exibida**.
 Quadro de outra aba, viewport alterado ou histórico com mais de 10s: 409, espere

@@ -55,6 +55,7 @@ CATALOGO = {
 }
 INATIVIDADE = 180
 SEM_FLUXO = 20
+TOLERANCIA_QUEDA = 60
 FPS = 2
 # Com o controle na mão, 2 q/s faz o toque parecer travado; assistindo, 2 bastam e poupam banda.
 FPS_CONTROLE = 10
@@ -474,6 +475,8 @@ class Sessao:
     posse: Posse | None = None
     token: str | None = None
     fluxo: bool = False
+    leitor: int = 0
+    lendo: bool = False
     fechada: bool = False
     quadros: dict = field(default_factory=dict)
     sequencia: int = 0
@@ -494,11 +497,16 @@ class ServicoTela:
         pedido = pedidos.obter(pedido_id) if pedido_id else pedidos.pendente(chrome)
         if pedido and (pedido.chrome != chrome or pedido.terminado.is_set()):
             raise HTTPException(409, "pedido não está pendente neste Chrome")
-        if chrome in self.criando or any(s.chrome == chrome for s in self.sessoes.values()):
+        antiga = next((s for s in self.sessoes.values() if s.chrome == chrome), None)
+        if chrome in self.criando or (
+            antiga and (antiga.dono != dono or antiga.leitor == 0 or antiga.lendo or antiga.fechada)
+        ):
             raise HTTPException(409, "já existe uma tela aberta para este Chrome")
         self.criando.add(chrome)
         cdp = None
         try:
+            if antiga:
+                await self.fechar(antiga)
             cdp = await CDP.abrir(chrome)
             await cdp.selecionar()
             s = Sessao(uuid.uuid4().hex, chrome, dono, cdp)
@@ -528,7 +536,7 @@ class ServicoTela:
             raise HTTPException(409, "a trava foi perdida; devolva e assuma novamente")
 
     async def assumir(self, s, viewport=None):
-        if not s.fluxo or time.monotonic() - s.fluxo_em > SEM_FLUXO:
+        if not (s.fluxo or s.lendo) or time.monotonic() - s.fluxo_em > SEM_FLUXO:
             raise HTTPException(409, "conecte os quadros antes de assumir")
         if s.posse:
             raise HTTPException(409, "esta tela já está assumida")
@@ -627,8 +635,9 @@ class ServicoTela:
             while not s.fechada:
                 await asyncio.sleep(1)
                 agora = time.monotonic()
+                limite_fluxo = TOLERANCIA_QUEDA if s.posse else SEM_FLUXO
                 if (
-                    agora - s.fluxo_em > SEM_FLUXO
+                    agora - s.fluxo_em > limite_fluxo
                     or (s.posse and agora - s.atividade > INATIVIDADE)
                     or s.cdp.reader.done()
                 ):
@@ -637,14 +646,26 @@ class ServicoTela:
             pass
 
     async def eventos(self, s):
+        meu = s.leitor = s.leitor + 1
+        # A rota reserva o início do fluxo. Durante a leitura, outra conexão pode assumir.
+        s.fluxo = False
+        s.lendo = True
+        s.fluxo_em = time.monotonic()
         ultimo = 0
         estado_em = float("-inf")
         try:
-            while not s.fechada:
+            if meu > 1:
+                async with s.operacao:
+                    if not s.fechada and s.leitor == meu:
+                        s.quadros.clear()
+                        await s.cdp.recomecar_quadros()
+            while not s.fechada and s.leitor == meu:
                 s.fluxo_em = time.monotonic()
                 if s.fluxo_em - estado_em >= ESTADO_INTERVALO:
                     estado_em = s.fluxo_em
                     yield self.estado(s)
+                    if s.fechada or s.leitor != meu:
+                        break
                 try:
                     frame = await asyncio.wait_for(
                         s.cdp.eventos.get(),
@@ -652,16 +673,23 @@ class ServicoTela:
                     )
                 except TimeoutError:
                     continue
+                if s.leitor != meu:
+                    # O leitor antigo pode ainda estar na fila quando chega o quadro da volta.
+                    if s.cdp.eventos.empty():
+                        s.cdp.eventos.put_nowait(frame)
+                    else:
+                        await s.cdp.confirmar_quadro(frame)
+                    break
                 agora = time.monotonic()
                 await asyncio.sleep(max(0, ultimo + 1 / (FPS_CONTROLE if s.posse else FPS) - agora))
                 # Durante a espera, prioriza o quadro mais recente.
-                while not s.cdp.eventos.empty():
+                while s.leitor == meu and not s.cdp.eventos.empty():
                     descartado, frame = frame, s.cdp.eventos.get_nowait()
                     await s.cdp.confirmar_quadro(descartado)
                 await s.cdp.confirmar_quadro(frame)
                 ultimo = time.monotonic()
                 async with s.operacao:
-                    if s.fechada:
+                    if s.fechada or s.leitor != meu:
                         break
                     if (
                         frame.get("_sid", s.cdp.sid) != s.cdp.sid
@@ -699,13 +727,17 @@ class ServicoTela:
                     },
                 }
                 yield {"event": "quadro", "data": json.dumps(corpo, separators=(",", ":"))}
-            yield self.estado(s)
+            if s.leitor == meu:
+                yield self.estado(s)
         finally:
-            # Starlette cancela o gerador ao desconectar; a limpeza precisa sobreviver.
-            import anyio
+            if s.leitor == meu:
+                s.lendo = False
+                if s.fechada or not s.posse:
+                    # Starlette cancela o gerador ao desconectar; a limpeza precisa sobreviver.
+                    import anyio
 
-            with anyio.CancelScope(shield=True):
-                await self.fechar(s)
+                    with anyio.CancelScope(shield=True):
+                        await self.fechar(s)
 
     def estado(self, s):
         return {
@@ -724,7 +756,10 @@ class ServicoTela:
             self.controlar(s, token)
             metricas = await s.cdp.cmd("Page.getLayoutMetrics")
             conteudo, vista = metricas["cssContentSize"], metricas["cssVisualViewport"]
-            largura, altura = max(1, conteudo["width"]), max(1, min(conteudo["height"], 12000))
+            largura, altura = max(1, conteudo["width"]), conteudo["height"]
+            y0 = max(0, vista["pageY"] - 3 * vista["clientHeight"])
+            y1 = min(altura, vista["pageY"] + 4 * vista["clientHeight"])
+            altura_trecho = y1 - y0
             # A captura além da vista redimensiona a página por um instante: sem pausar, sai
             # quadro de outra proporção e a tela fecha o mapa; depois reaplica o tamanho do Rica.
             await s.cdp.cmd("Page.stopScreencast")
@@ -737,10 +772,10 @@ class ServicoTela:
                         "captureBeyondViewport": True,
                         "clip": {
                             "x": 0,
-                            "y": 0,
+                            "y": y0,
                             "width": largura,
-                            "height": altura,
-                            "scale": min(1, 1600 / altura, 800 / largura),
+                            "height": altura_trecho,
+                            "scale": min(1, 800 / largura),
                         },
                     },
                 )
@@ -753,6 +788,7 @@ class ServicoTela:
             return {
                 "jpeg": captura["data"],
                 "pagina": {"largura": largura, "altura": altura},
+                "trecho": {"y": y0, "altura": altura_trecho},
                 "vista": {
                     "x": vista["pageX"],
                     "y": vista["pageY"],

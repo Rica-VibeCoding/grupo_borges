@@ -58,6 +58,8 @@ export type Pagina = {
   jpeg: string;
   pagina: { largura: number; altura: number };
   vista: { x: number; y: number; largura: number; altura: number };
+  /** Faixa da página que veio na imagem (CSS px): umas três telas acima e abaixo da vista. */
+  trecho: { y: number; altura: number };
 };
 
 /** Erro HTTP da API com o código: a tela escolhe o texto pelo número. */
