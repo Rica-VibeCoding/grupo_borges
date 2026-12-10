@@ -7,7 +7,7 @@ description: Troca de motor (família, modelo, esforço) dos agentes pelo cockpi
 
 **Tela:** chip do motor no composer → gaveta `?painel=motor` (`components/gaveta/painel-do-motor.tsx`, `escolha-do-motor.tsx`, `andamento-da-troca.tsx`). Regras sem rede na régua pura `components/shell/regua-da-troca.ts` (+ teste). Leitura compartilhada por aba: `components/shell/troca-de-motor-cliente.ts` (1 s andando, 5 s parada).
 
-**Servidor:** `POST /api/agents/{slug}/troca-de-motor` `{familia, modelo, esforco, force}` → passos `conferida · turno_livre · gravada · desligado · subindo · confirmada`; `GET …/troca-de-motor/atual` (traz `tipo` `quente`/`boot` desde o passo `subindo`; a régua usa ele e só lê o texto dos passos sem ele). Executor: `_executar_troca_de_motor` em `apps/api/routers/agents.py`; tabela `troca_motor`. Prazo de confirmação 60 s.
+**Servidor:** `POST /api/agents/{slug}/troca-de-motor` `{familia, modelo, esforco, force}` → passos `conferida · turno_livre · gravada · desligado · subindo · confirmada`; `GET …/troca-de-motor/atual` (traz `tipo` `quente`/`boot` desde o passo `subindo`; a régua usa ele e só lê o texto dos passos sem ele). Executor: `_executar_troca_de_motor` em `apps/api/routers/agents.py`; tabela `troca_motor`. Prazo de confirmação 60 s; no boot, contados depois do "Boot disparado" (o boot do Arsenal chega a levar 40 s).
 
 ## Dois caminhos
 
@@ -19,6 +19,7 @@ description: Troca de motor (família, modelo, esforço) dos agentes pelo cockpi
 - `~/.claude/statusline.sh` grava `/tmp/cc-status-<session_id>.json` (`model.id`, `effort.level`, `updated_at`). É o relato do próprio CC.
 - **O `SessionStart` do CC (2.1.337) não traz `model`** — o gancho `ze-shared/hooks/sessao-iniciada-cockpit.py` nunca confirma boot. Não "consertar" esperando o gancho.
 - Vincular pela sessão do runtime do agente (pid → `sessions/<pid>.json`), nunca por `pane` (`%0` se repete com socket por agente) nem por cwd (há sessões extras na mesma pasta).
+- **Diálogo de conta.** Conversa retomada com outra credencial (`ANTHROPIC_AUTH_TOKEN`/`ANTHROPIC_API_KEY` do OpenCode ou do proxy × OAuth) abre "This session belongs to another account" (foco em `Exit Claude Code`) e depois "Copy this session to …?" (foco em `Go Back`). `tmux_driver.responder_dialogo_de_conta` copia e segue (D1/D2 do Rica, 10/12): `Down`+`Enter`, depois `Up`+`Enter`. **Esc na 1ª tela FECHA o CC.** Vale na troca e no Ligar; no Retomar (`--resume <id>`) não, porque a cópia ganha outro ID. Com o diálogo, a troca de família leva ~50 s.
 - Modal "Switch model?" ganhou rodapé "Enter to confirm · Esc to cancel": `services/pergunta_motor.py` tira o rodapé antes de detectar.
 
 ## Gaveta
@@ -43,6 +44,8 @@ description: Troca de motor (família, modelo, esforço) dos agentes pelo cockpi
 - Gaveta só mostra recibo de sucesso para a aba que viu a troca andar; falha continua aparecendo.
 
 - Buracos conhecidos, aceitos por serem raros (revisão do Codex, 06/12): família gravada pelo menu do terminal (`PATCH /motor-familia`) com statusline muda faz a gaveta tentar troca QUENTE no processo de outra família; chave nova do OpenCode no Arsenal para no "aprovar chave" do CC (a VPS pré-aprova no `subir-frota.sh`, o `agentes.py` não).
+
+- Aberto (revisão do Codex, 10/12): o `/rename` do `subir-frota.sh` manda `Enter` direto no pane se o `curl` falhar; se o diálogo de conta estiver na tela nesse instante, o Enter cai em `Exit Claude Code`. Pré-existente, não visto nos testes.
 
 ## Operar por script
 
