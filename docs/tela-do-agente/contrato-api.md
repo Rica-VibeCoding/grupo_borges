@@ -38,7 +38,7 @@ A lista de abas permite escolher outra depois de Assumir.
    positivos até 4096. Cada dimensão tem piso aplicado de 320px. Sem corpo mantém
    o viewport atual. Enquanto assumido, a página recebe essa largura/altura via
    [`Emulation.setDeviceMetricsOverride`](https://chromedevtools.github.io/devtools-protocol/tot/Emulation/#method-setDeviceMetricsOverride)
-   (`deviceScaleFactor:1`, `mobile:false`): muda o layout sem o viewport virtual
+   (`deviceScaleFactor:2`, `mobile:false`): muda o layout sem o viewport virtual
    largo de sites antigos na emulação mobile. A UI precisa mandar as dimensões
    ao Assumir para obter esse comportamento.
 4. `POST /sessoes/{id}/devolver` → `{devolvido:true}`. Libera posse e mantém a visualização.
@@ -89,8 +89,13 @@ Troca de aba limpa coordenadas antigas. Mudança de visibilidade reavalia a aba 
 se todas estiverem ocultas/minimizadas, encerra com liberação da posse.
 Não há arraste, barra de endereço, upload ou captura de janela nativa nesta etapa.
 
-JPEG qualidade 45, lado máximo 960px, teto 2 quadros/s. ACK de todos os quadros CDP,
-fila de tamanho 1; rede lenta descarta intermediários. Página estática não gera
+JPEG qualidade 45. Assistindo: lado máximo 960px, teto 2 quadros/s. Com a posse:
+lado máximo 1600px, teto 10 quadros/s (com 2 o arrasto parecia travado; medido em
+10/12: 8,8 q/s e 45 ms do toque ao quadro). Screencast com `maxFramesInFlight:1`: o
+ACK sai quando o quadro é consumido ou descartado, fila de tamanho 1; rede lenta
+descarta intermediários. No Chrome do Arsenal (Wayland, zoom 0,8125) o screencast
+chega com 317px de largura num viewport de 390, mesmo com escala 2; o
+`captureScreenshot` sai em 780x1400. Página estática não gera
 quadros repetidos. Medido em campanha/Arsenal: 126165 bytes SSE em 11,54s
 (**10934 bytes/s**, ~87 kbit/s), incluindo clique/navegação e alteração visual.
 Não é teto universal de bytes: depende da imagem. Erros HTTP: 403 posse/identidade,
