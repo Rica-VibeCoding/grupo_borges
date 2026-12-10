@@ -12,7 +12,8 @@ dois casos, e a forma na tela é esta — o modal é SEMPRE o fim do pane, nada
        ❯ 1. Yes, switch to Haiku 4.5      |  ❯ 1. Yes, switch to medium
          2. No, go back
 
-No CC 2.1.337, o modal termina com o rodapé "Enter to confirm · Esc to cancel".
+No CC 2.1.337, o modal termina com o rodapé "Enter to confirm · Esc to cancel";
+no 2.1.341 o mesmo rodapé veio em minúsculas — a comparação ignora caixa.
 
 - Aparece com o agente OCIOSO também: basta a conversa ter cache no modelo
   (ou esforço) atual. Sessão sem turno no modelo atual troca sem perguntar.
@@ -75,7 +76,7 @@ def detecta_pergunta_motor(texto: str | None) -> PerguntaMotor | None:
     if not texto:
         return None
     linhas = [linha for linha in texto.splitlines() if linha.strip()]
-    if linhas and linhas[-1].strip() == _RODAPE:
+    if linhas and linhas[-1].strip().casefold() == _RODAPE.casefold():
         linhas.pop()
     if len(linhas) < 3:
         return None

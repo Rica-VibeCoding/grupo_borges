@@ -74,6 +74,23 @@ def test_modal_de_modelo_com_rodape_do_cc_2_1_337() -> None:
     )
 
 
+def test_modal_de_modelo_com_rodape_minusculo_do_cc_2_1_341() -> None:
+    # Fim do pane capturado no Canário (Arsenal), CC 2.1.341, em 10/12.
+    texto = """  Switch model?
+  Your next response will be slower and use more tokens
+
+  This conversation is cached for the current model. Switching to Opus 5.5 means the full history gets re-read.
+
+  ❯ 1. Yes, switch to Opus 5.5
+    2. No, go back
+
+  enter to confirm · esc to cancel
+"""
+    assert detecta_pergunta_motor(texto) == PerguntaMotor(
+        tipo="modelo", destino="Opus 5.5", opcao_em_foco="sim"
+    )
+
+
 @pytest.mark.parametrize("rodape", ["", "\n   Enter to confirm · Esc to cancel\n"])
 def test_modal_de_esforco_traz_o_nivel_cru(rodape: str) -> None:
     assert detecta_pergunta_motor(_tela("esforco-ocioso") + rodape) == PerguntaMotor(
