@@ -270,6 +270,33 @@ async def test_boot_codex_proxy_confirma_pela_statusline(cockpit, monkeypatch, s
         assert terminou["estado"] == "ok"
 
 
+async def test_boot_demora_alem_do_prazo_original_e_confirma_pela_statusline(cockpit, monkeypatch, statusline):
+    client, _, _, _, boot = cockpit
+    tempo_real = time.time
+    tempo_de_boot = 0
+    monkeypatch.setattr(time, "time", lambda: tempo_real() + tempo_de_boot)
+    monkeypatch.setattr(agents, "_TROCA_STATUSLINE_INTERVALO_S", 0.01)
+    runtime = claude_runtime.runtime_for_agent
+
+    async def runtime_apos_boot(_):
+        statusline("nova", int(time.time()), effort={"level": "max"})
+        return claude_runtime.ClaudeRuntime("nova", "idle")
+
+    async def ligar(*_, **__):
+        nonlocal tempo_de_boot
+        tempo_de_boot = 2 * agents._TROCA_CONFIRMACAO_S
+        runtime.side_effect = runtime_apos_boot
+        return {"attempted": True, "confirmed": False}
+
+    boot.side_effect = ligar
+    assert (await client.post(TROCA, json=ESCOLHA)).status_code == 202
+    terminou = await esperar(client, lambda op: op["estado"] != "andando")
+    detalhe = terminou["passos"][-1]["detalhe"]
+    assert terminou["estado"] == "ok", detalhe
+    assert terminou["modelo_confirmado"] == MODELO
+    assert "via statusline do Claude Code" in detalhe
+
+
 @pytest.mark.parametrize("motivo", ["velha", "outra sessão", "sessão anterior", "outro modelo"])
 async def test_boot_ignora_statusline_sem_confirmacao_valida(cockpit, monkeypatch, statusline, motivo):
     client, db, _, _, boot = cockpit

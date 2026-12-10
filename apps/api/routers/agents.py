@@ -5247,9 +5247,13 @@ async def _executar_troca_de_motor(
                 return
             await asyncio.to_thread(desligamento_deliberado.desmarcar, session)
             await registrar("ok", "Boot disparado.")
+            prazo = time.time() + _TROCA_CONFIRMACAO_S
 
         passo = "confirmada"
-        await registrar("andando", "Aguardando o modelo reportado pelo Claude Code.")
+        await registrar(
+            "andando", "Aguardando o modelo reportado pelo Claude Code.",
+            aguardar=None if quente else ("boot", prazo, session_id),
+        )
         esforco_boot = None
         while not evento.is_set() and time.time() < prazo:
             if not quente:
