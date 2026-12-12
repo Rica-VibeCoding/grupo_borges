@@ -52,6 +52,28 @@ const fecha = (messages: MessagePayload[], turnoAcabou: boolean) =>
   encerraOrfas(messages, buildToolResultLookup(messages), turnoAcabou);
 
 describe('órfãs do turno — só o último turno em voo pode ter running', () => {
+  it('percorre no máximo um id por resposta em média no mesmo fluxo', () => {
+    const msgs = Array.from({ length: 5_000 }, (_, i) => resposta(i, [uso(`u-${i}`)]));
+    const base = buildToolResultLookup(msgs);
+    const SetOriginal = globalThis.Set;
+    let iteracoes = 0;
+    globalThis.Set = class<T> extends SetOriginal<T> {
+      override *[Symbol.iterator](): SetIterator<T> {
+        for (const id of super[Symbol.iterator]()) {
+          iteracoes++;
+          yield id;
+        }
+      }
+    };
+    try {
+      const lookup = encerraOrfas(msgs, base, false);
+      assert.equal(lookup.size, msgs.length - 1);
+    } finally {
+      globalThis.Set = SetOriginal;
+    }
+    assert.ok(iteracoes <= msgs.length, `${iteracoes} ids percorridos para ${msgs.length} respostas`);
+  });
+
   it('com o turno em voo, a ferramenta do fim continua rodando', () => {
     const msgs = [resposta(1, [uso('a')])];
     const lookup = fecha(msgs, false);
@@ -82,9 +104,30 @@ describe('órfãs do turno — só o último turno em voo pode ter running', () 
     assert.equal(lookup.has('b'), false);
   });
 
+  it('outro id posterior encerra a órfã mesmo se o próprio id também se repetir', () => {
+    const msgs = [
+      resposta(1, [uso('a')], { msgId: 'm' }),
+      resposta(2, [uso('b')]),
+      resposta(3, [uso('c')], { msgId: 'm' }),
+    ];
+    assert.equal(fecha(msgs, false).get('a')?.content, INTERROMPIDO);
+  });
+
   it('resposta de subagente não encerra ferramenta do principal', () => {
     const msgs = [resposta(1, [uso('a')]), resposta(2, [uso('s')], { sidechain: true, agente: 'x' })];
     assert.equal(fecha(msgs, false).has('a'), false);
+  });
+
+  it('cada subagente encerra apenas as próprias órfãs', () => {
+    const msgs = [
+      resposta(1, [uso('a')], { sidechain: true, agente: 'x' }),
+      resposta(2, [uso('b')], { sidechain: true, agente: 'y' }),
+      resposta(3, [uso('c')], { sidechain: true, agente: 'x' }),
+    ];
+    const lookup = fecha(msgs, false);
+    assert.equal(lookup.get('a')?.content, INTERROMPIDO);
+    assert.equal(lookup.has('b'), false);
+    assert.equal(lookup.has('c'), false);
   });
 
   it('AskUserQuestion: o fim do turno não encerra; resposta posterior encerra', () => {
@@ -106,6 +149,11 @@ describe('órfãs do turno — só o último turno em voo pode ter running', () 
   it('resposta sem message.id não conta como posterior (não dá pra provar que é outra)', () => {
     const msgs = [resposta(1, [uso('a')], { msgId: undefined }), resposta(2, [uso('b')], { msgId: undefined })];
     assert.equal(fecha(msgs, false).has('a'), false);
+  });
+
+  it('qualquer id posterior encerra a órfã de uma resposta sem message.id', () => {
+    const msgs = [resposta(1, [uso('a')], { msgId: undefined }), resposta(2, [uso('b')])];
+    assert.equal(fecha(msgs, false).get('a')?.content, INTERROMPIDO);
   });
 });
 

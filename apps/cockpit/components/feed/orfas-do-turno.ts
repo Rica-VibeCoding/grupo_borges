@@ -63,7 +63,8 @@ export function encerraOrfas(
     const fluxo = fluxoDe(payload);
     const vistos = idsDepois.get(fluxo) ?? new Set<string>();
     const proprio = message.id;
-    const temRespostaDepois = [...vistos].some((id) => id !== proprio);
+    const temRespostaDepois =
+      vistos.size > 1 || (vistos.size === 1 && (proprio === undefined || !vistos.has(proprio)));
 
     if (Array.isArray(message.content)) {
       for (const parte of message.content as ContentPart[]) {
