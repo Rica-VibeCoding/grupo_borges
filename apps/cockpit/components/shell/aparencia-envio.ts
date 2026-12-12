@@ -64,7 +64,7 @@ export type FaseEnvio =
   | 'nao-confirmado'
   | 'falhou';
 
-export type AcaoEnvio = 'reenviar' | 'copiar' | 'tentar-de-novo' | 'destravar';
+export type AcaoEnvio = 'reenviar' | 'copiar' | 'tentar-de-novo' | 'destravar' | 'descartar';
 
 export type AparenciaEnvio = {
   /** Cor do filete de 2px à esquerda. `null` = sem filete (só o confirmado). */
@@ -235,6 +235,7 @@ const ROTULO_ACAO: Record<AcaoEnvio, string> = {
   // Voz ativa e o mesmo verbo do começo ao fim: o botão diz o que acontece.
   reenviar: 'Mandar de novo',
   copiar: 'Copiar texto',
+  descartar: 'Descartar',
   'tentar-de-novo': 'Tentar de novo',
   // Diz em QUEM se mexe. "Destravar" sozinho, ao lado de uma mensagem que não
   // entrou, se leria como destravar a mensagem.

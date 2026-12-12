@@ -35,6 +35,7 @@ export type ItemDaFila = {
 };
 
 export type MotivoDaPausa =
+  | 'restaurada'
   /** O compact estourou os 6min sem dar sinal. Ele PODE estar vivo. */
   | 'sem-retorno'
   /** O despacho anterior não confirmou. Drenar por cima trocaria o texto
@@ -105,6 +106,7 @@ export function reagiuAsFases(estado: EstadoDaFila, fases: FasesDoDespacho): Est
   // Fila vazia não guarda pausa: ela é um estado da ESPERA, e sem ninguém
   // esperando ela sobreviveria à própria causa e travaria a fila seguinte.
   if (estado.itens.length === 0) return comPausa(estado, null);
+  if (estado.pausa === 'restaurada') return estado;
   if (fases.compact === 'sem-retorno') return comPausa(estado, 'sem-retorno');
   if (estado.pausa === 'sem-retorno') {
     return fases.compact === 'concluindo' ? comPausa(estado, null) : estado;
@@ -145,6 +147,7 @@ export function soltaPausa(estado: EstadoDaFila): EstadoDaFila {
  */
 export function recadoDaFila(estado: EstadoDaFila): string {
   if (estado.itens.length === 0) return '';
+  if (estado.pausa === 'restaurada') return 'fila recuperada — confira antes de enviar';
   if (estado.pausa === 'sem-retorno') {
     return 'o compact não deu sinal — toque para enviar mesmo assim';
   }

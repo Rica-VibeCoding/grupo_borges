@@ -2,18 +2,15 @@
 
 /**
  * A fila andando: o efeito que despacha o próximo item quando a espera muda de
- * estado. Saiu de `composer.tsx` (02/10); quem enfileira e quem despacha
- * continua sendo o `enviar` de lá, que chega aqui a cada render.
+ * estado. O envio troca o item por uma cópia antes de abrir o POST.
  */
-import { useEffect, useEffectEvent, type Dispatch, type SetStateAction } from 'react';
+import { useEffect, useEffectEvent } from 'react';
 import type { EstadoCompact } from '../../lib/compact';
 import type { FaseEnvio } from '../../lib/envio';
-import type { OrigemEnvio } from '../../lib/usa-envio';
 import {
-  devolveAoInicio,
   proximoDaFila,
   reagiuAsFases,
-  retira,
+  type ItemDaFila,
   type EstadoDaFila,
 } from './fila-de-envio';
 
@@ -25,10 +22,10 @@ export function usaDrenagemDaFila({
   enviar,
 }: {
   fila: EstadoDaFila;
-  setFila: Dispatch<SetStateAction<EstadoDaFila>>;
+  setFila: (fila: EstadoDaFila) => void;
   estadoCompact: EstadoCompact;
   faseLocal: FaseEnvio;
-  enviar: (corpo: string, retomada?: boolean, origemRetomada?: OrigemEnvio) => Promise<boolean>;
+  enviar: (item: ItemDaFila) => Promise<boolean>;
 }): void {
   /**
    * A FILA ANDANDO. Effect Event porque o despacho precisa LER a fila sem
@@ -46,16 +43,12 @@ export function usaDrenagemDaFila({
     const fases = { compact: estadoCompact.fase, envio: faseLocal };
     const atualizado = reagiuAsFases(fila, fases);
     const proximo = proximoDaFila(atualizado, fases);
-    if (!proximo) {
-      setFila(atualizado);
-      return;
-    }
-    setFila(retira(atualizado, proximo.id).estado);
-    // `retomada: true`: o corpo não veio do campo. É o que impede a fila de
-    // comer o que ele escreveu DEPOIS — e o que impede a foto retida de sair
-    // de carona numa mensagem que não é dela.
-    void enviar(proximo.texto, true, proximo.origem).then((saiu) => {
-      if (!saiu) setFila((atual) => devolveAoInicio(atual, proximo));
+    if (atualizado !== fila) setFila(atualizado);
+    if (!proximo) return;
+    // O próprio despacho troca o item por uma cópia incerta numa só gravação.
+    // Se a porta não liberar, ele ainda está na fila.
+    void enviar(proximo).then((saiu) => {
+      if (!saiu) setFila({ ...atualizado, pausa: 'envio-falhou' });
     });
   });
 

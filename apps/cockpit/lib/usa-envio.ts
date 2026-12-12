@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useSyncExternalStore } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 
 import { createControleEnvio, type ControleEnvio } from './controle-envio.ts';
 import { assinaEntrega } from './eco-pendente.ts';
@@ -18,12 +18,14 @@ export type {
   FonteEventosEnvio,
 } from './observacao-do-eco.ts';
 
-export function usaEnvio(agentSlug: string): {
+export function usaEnvio(agentSlug: string, aoMudar?: (fase: EstadoEnvio['fase']) => void): {
   estado: EstadoEnvio;
   enviar: ControleEnvio['enviar'];
   reenviar: (aoFalhar?: () => void) => Promise<void>;
 } {
   const controle = useMemo(() => createControleEnvio(agentSlug), [agentSlug]);
+  const callback = useRef(aoMudar);
+  useLayoutEffect(() => { callback.current = aoMudar; }, [aoMudar]);
   const estado = useSyncExternalStore(
     controle.subscribe,
     controle.getEstado,
@@ -31,7 +33,9 @@ export function usaEnvio(agentSlug: string): {
   );
 
   useEffect(() => {
-    return () => controle.dispose();
+    // A recusa precisa ficar salva mesmo se outro envio vier antes do próximo render.
+    const parar = controle.subscribe(() => callback.current?.(controle.getEstado().fase));
+    return () => { parar(); controle.dispose(); };
   }, [controle]);
 
   // O recibo que não vem do SSE. O eco do stream leva 18,9 s medidos, e a

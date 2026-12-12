@@ -49,6 +49,7 @@
  * cada mudança da frase.
  */
 import type { CSSProperties } from 'react';
+import type { Copia } from './pendencias-de-envio';
 
 import type { EstadoDaFila, ItemDaFila } from './fila-de-envio';
 import { recadoDaFila } from './fila-de-envio';
@@ -98,7 +99,7 @@ function Linha({
   aoEditar,
 }: {
   item: ItemDaFila;
-  aoEditar: (id: string) => void;
+  aoEditar: (item: ItemDaFila) => void;
 }) {
   return (
     <li className="flex items-start" style={{ gap: 'var(--ck-space-1)' }}>
@@ -108,7 +109,7 @@ function Linha({
       <span style={{ ...TRECHO, flex: 1, minWidth: 0 }}>{item.texto}</span>
       <button
         type="button"
-        onClick={() => aoEditar(item.id)}
+        onClick={() => aoEditar(item)}
         aria-label={rotulaEditar(item.texto)}
         className="ck-veil flex items-center"
         style={BOTAO}
@@ -123,15 +124,25 @@ export function BlocoDaFila({
   estado,
   aoEditar,
   aoForcar,
+  copias,
+  aoTentar,
+  aoCopiar,
+  aoDescartar,
+  erro,
 }: {
+  copias: Copia[];
+  aoTentar: (item: ItemDaFila) => void;
+  aoCopiar: (texto: string) => void;
+  aoDescartar: (id: string) => void;
+  erro: boolean;
   estado: EstadoDaFila;
   /** Tira da fila e devolve o texto ao campo. Não existe descarte: cancelar e
    *  editar são o mesmo gesto, e o que sai da fila volta para as mãos dele. */
-  aoEditar: (id: string) => void;
+  aoEditar: (item: ItemDaFila) => void;
   /** Só no estado pausado — o Rica assume o envio que a máquina não assume. */
   aoForcar: () => void;
 }) {
-  const aberto = estado.itens.length > 0;
+  const aberto = estado.itens.length > 0 || copias.length > 0;
   const recado = recadoDaFila(estado);
 
   return (
@@ -143,16 +154,17 @@ export function BlocoDaFila({
         <span role="status" aria-live="polite" style={{ ...MARCA, flex: 1, minWidth: 0 }}>
           {/* A bolinha entra com a frase, nunca sozinha: um bullet perdido numa
               região viva vazia é ruído que o leitor de tela anuncia à toa. */}
-          {aberto ? `• ${recado}` : ''}
+          {recado ? `• ${recado}` : ''}
+          {erro && ' Não consegui salvar neste aparelho. Confira antes de recarregar.'}
         </span>
-        {aberto && estado.pausa !== null ? (
+        {estado.itens.length > 0 && estado.pausa !== null ? (
           <button
             type="button"
             onClick={aoForcar}
             className="ck-veil flex items-center"
             style={BOTAO}
           >
-            enviar mesmo assim
+            {estado.pausa === 'restaurada' ? 'Enviar fila' : 'enviar mesmo assim'}
           </button>
         ) : null}
       </div>
@@ -161,9 +173,6 @@ export function BlocoDaFila({
         className="ck-miniatura flex flex-col"
         data-aberto={aberto ? 'true' : 'false'}
         style={{
-          // `inherit` pega o teto do `.ck-miniatura` sem repetir o número: uma
-          // fila longa rola por dentro em vez de ser decepada.
-          maxHeight: 'inherit',
           overflowY: 'auto',
           gap: 'var(--ck-space-1)',
           margin: 0,
@@ -171,6 +180,31 @@ export function BlocoDaFila({
           listStyle: 'none',
         }}
       >
+        {copias.map(item => (
+          <li key={item.id}>
+            <span style={TRECHO}>
+              {item.estado === 'recusada' ? 'Não saiu' : 'Entrega incerta, confira no chat'} · {item.texto}
+            </span>
+            <div className="flex flex-wrap items-center">
+              {item.estado === 'recusada' && (
+                <button type="button" className="ck-veil" style={BOTAO} onClick={() => aoTentar(item)}>
+                  Tentar de novo
+                </button>
+              )}
+              <button type="button" className="ck-veil" style={BOTAO} onClick={() => aoCopiar(item.texto)}>
+                Copiar
+              </button>
+              <button type="button" className="ck-veil" style={BOTAO} onClick={() => aoEditar(item)}>
+                Editar
+              </button>
+              {item.estado === 'incerta' && (
+                <button type="button" className="ck-veil" style={BOTAO} onClick={() => aoDescartar(item.id)}>
+                  Descartar
+                </button>
+              )}
+            </div>
+          </li>
+        ))}
         {estado.itens.map((item) => (
           <Linha key={item.id} item={item} aoEditar={aoEditar} />
         ))}

@@ -8,11 +8,12 @@
 import type { usaAnexo } from '../../lib/usa-anexo';
 import { rotulaAcao, type AcaoEnvio, type AparenciaEnvio } from './aparencia-envio';
 import { AvisoAnexo } from './gaveta-anexo';
-import { IconeCadeado, IconeCopiar, IconeReenviar } from './icones';
+import { IconeCadeado, IconeCopiar, IconeDescartar, IconeReenviar } from './icones';
 
 const ROTULO_ICONE: Record<AcaoEnvio, (props: { tamanho: number }) => React.ReactElement> = {
   reenviar: IconeReenviar,
   copiar: IconeCopiar,
+  descartar: IconeDescartar,
   'tentar-de-novo': IconeReenviar,
   destravar: IconeCadeado,
 };
