@@ -9,7 +9,7 @@ import type {
   EventSourceConstructor,
   EventSourceLike,
 } from './spike/canario-stream-controller.ts';
-import { HISTORICO_PADRAO, preaqueceConversa } from './preaquece-conversa.ts';
+import { HISTORICO_PADRAO, JANELA_INICIAL, preaqueceConversa } from './preaquece-conversa.ts';
 
 const MENSAGEM = (JSON.parse(
   readFileSync(
@@ -21,7 +21,7 @@ const MENSAGEM = (JSON.parse(
 /** Conta aberturas e deixa disparar os eventos do replay. O número de aberturas
  *  é o que decide se o pré-aquecimento ajudou ou dobrou o custo: chave de cache
  *  divergente abriria uma SEGUNDA conexão para o mesmo agente, com outro replay
- *  de 300 mensagens atrás. */
+ *  das mesmas mensagens. */
 class FonteFalsa implements EventSourceLike {
   static aberturas: string[] = [];
   static viva: FonteFalsa | null = null;
@@ -62,7 +62,7 @@ test('o toque e o feed compartilham a MESMA entrada de cache', () => {
   // três parâmetros, com a constante importada daqui para não divergirem.
   const doFeed = canarioStreamCache.get({
     slug: 'daniel',
-    limit: HISTORICO_PADRAO,
+    limit: JANELA_INICIAL,
     recentes: true,
     eventSourceConstructor: CONSTRUTOR,
   });
@@ -70,7 +70,7 @@ test('o toque e o feed compartilham a MESMA entrada de cache', () => {
 
   assert.equal(canarioStreamCache.size(), 1);
   assert.equal(FonteFalsa.aberturas.length, 1);
-  assert.match(FonteFalsa.aberturas[0]!, /limit=300/);
+  assert.match(FonteFalsa.aberturas[0]!, /limit=40&/);
   assert.match(FonteFalsa.aberturas[0]!, /recentes=1/);
 
   solta();
@@ -90,7 +90,7 @@ test('o que chegou antes do commit já está no PRIMEIRO snapshot do feed', () =
   // A navegação commitou: o feed monta e pede o stream.
   const doFeed = canarioStreamCache.get({
     slug: 'pavan',
-    limit: HISTORICO_PADRAO,
+    limit: JANELA_INICIAL,
     recentes: true,
     eventSourceConstructor: CONSTRUTOR,
   });
@@ -103,4 +103,132 @@ test('o que chegou antes do commit já está no PRIMEIRO snapshot do feed', () =
 
   solta();
   zera();
+});
+
+test('a primeira publicação já mostra o fim com 40 eventos, antes dos 300', async (t) => {
+  zera();
+  t.after(zera);
+  preaqueceConversa('daniel', CONSTRUTOR);
+  const fonte = FonteFalsa.viva!;
+  const limit = Number(new URL(FonteFalsa.aberturas[0], 'http://test').searchParams.get('limit'));
+  const stream = canarioStreamCache.get({
+    slug: 'daniel', recentes: true, limit, eventSourceConstructor: CONSTRUTOR,
+  });
+  const publicacoes: MessagePayload[][] = [];
+  stream.subscribe(() => {
+    const { messages } = stream.getSnapshot();
+    if (messages.length) publicacoes.push(messages);
+  });
+  fonte.emite('replay-start', JSON.stringify({ session_id: MENSAGEM.session_id, total: limit }));
+  for (let id = 301 - limit; id <= 300; id++) {
+    fonte.emite('message', JSON.stringify({ ...MENSAGEM, id }));
+  }
+  assert.equal(publicacoes.length, 0);
+  fonte.emite('replay-end', '{"last_id":300}');
+  assert.equal(publicacoes[0]?.length, 40);
+  assert.equal(publicacoes[0].at(-1)?.id, 300);
+  const busca = t.mock.method(globalThis, 'fetch', async (url: string) => {
+    const params = new URL(url, 'http://test').searchParams;
+    const n = Number(params.get('limit'));
+    const antes = Number(params.get('before_id'));
+    const messages = Array.from({ length: n }, (_, i) => ({ ...MENSAGEM, id: antes - n + i }));
+    return Response.json({ messages, has_more: true });
+  });
+  await stream.completarHistorico(0, HISTORICO_PADRAO);
+  await stream.completarHistorico(0, HISTORICO_PADRAO);
+  assert.equal(busca.mock.callCount(), 1);
+  assert.deepEqual(stream.getSnapshot().messages.map(m => m.id), Array.from({ length: 300 }, (_, i) => i + 1));
+});
+
+test('anteriores e live se juntam sem repetir id nem partir o grupo de ferramentas', async (t) => {
+  zera();
+  t.after(zera);
+  const { createIncrementalRenderItems } = await import('./spike/render-items-incremental.ts');
+  const bash = JSON.parse(readFileSync(
+    join(import.meta.dirname, '../../../fixtures/cockpit-v2/familias/tool__Bash.json'), 'utf8',
+  )).evento as MessagePayload;
+  const passo = (id: number) => ({ ...bash, id, uuid: 'passo-' + id });
+  let reconecta = () => {};
+  const stream = canarioStreamCache.get({
+    slug: 'daniel', recentes: true, limit: 2, eventSourceConstructor: CONSTRUTOR,
+    scheduleFrameFn: (cb) => { cb(); return 0; },
+    aoVoltarDoFundo: (cb) => { reconecta = cb; return () => {}; },
+  });
+  stream.subscribe(() => {});
+  const fonte = FonteFalsa.viva!;
+  fonte.emite('replay-start', JSON.stringify({ session_id: bash.session_id, total: 2 }));
+  for (const id of [3, 4]) fonte.emite('message', JSON.stringify(passo(id)));
+  fonte.emite('replay-end', '{"last_id":4}');
+  const incremental = createIncrementalRenderItems();
+  const itens = () => incremental.update(stream.getSnapshot().messages);
+  assert.equal(itens()[0]?.kind, 'grupo-ferramentas');
+  let url = '';
+  t.mock.method(globalThis, 'fetch', async (input: string) => {
+    url = input;
+    return Response.json({ messages: [passo(1), passo(2), passo(3)], has_more: false });
+  });
+  const pedido = stream.completarHistorico(0, 4);
+  fonte.emite('message', JSON.stringify(passo(5)));
+  await pedido;
+  const params = new URL(url, 'http://test').searchParams;
+  assert.equal(params.get('before_id'), '3');
+  assert.equal(params.get('sessionId'), bash.session_id);
+  assert.equal(params.get('limit'), '2');
+  assert.equal(params.get('enxuto'), '1');
+  assert.equal(params.get('maxResultChars'), '32000');
+  assert.deepEqual(stream.getSnapshot().messages.map(m => m.id), [1, 2, 3, 4, 5]);
+  const [grupo, ...resto] = itens();
+  assert.deepEqual(resto, []);
+  assert.ok(grupo.kind === 'grupo-ferramentas');
+  assert.deepEqual(grupo.itens.map(item => item.payload.id), [1, 2, 3, 4, 5]);
+  reconecta();
+  assert.match(FonteFalsa.aberturas.at(-1)!, /since_id=5/);
+  assert.doesNotMatch(FonteFalsa.aberturas.at(-1)!, /recentes/);
+});
+
+for (const aviso of ['session-reset', 'conversa-trocada']) {
+  test(`descarta anteriores em voo após ${aviso}, mesmo voltando à mesma sessão`, async (t) => {
+    zera();
+    t.after(zera);
+    const stream = canarioStreamCache.get({
+      slug: 'daniel', recentes: true, limit: 1, eventSourceConstructor: CONSTRUTOR,
+    });
+    stream.subscribe(() => {});
+    function replay(id: number) {
+      const fonte = FonteFalsa.viva!;
+      fonte.emite('replay-start', JSON.stringify({ session_id: MENSAGEM.session_id, total: 1 }));
+      fonte.emite('message', JSON.stringify({ ...MENSAGEM, id }));
+      fonte.emite('replay-end', JSON.stringify({ last_id: id }));
+    }
+    replay(2);
+    const busca = t.mock.method(globalThis, 'fetch', async () =>
+      Response.json({ messages: [{ ...MENSAGEM, id: 1 }], has_more: false }));
+    const pendente = stream.completarHistorico(0, 300);
+    FonteFalsa.viva!.emite(aviso, '{}');
+    replay(3);
+    await pendente;
+    await stream.completarHistorico(0, 300);
+    assert.equal(busca.mock.callCount(), 1);
+    assert.equal(stream.getSnapshot().geracao, 1);
+    assert.deepEqual(stream.getSnapshot().messages.map(m => m.id), [3]);
+  });
+}
+
+test('evento antigo recuperado depois do replay chega também pelo live e só entra uma vez', async t => {
+  zera();
+  t.after(zera);
+  const stream = canarioStreamCache.get({
+    slug: 'daniel', recentes: true, limit: 1, eventSourceConstructor: CONSTRUTOR,
+    scheduleFrameFn: cb => { cb(); return 0; },
+  });
+  stream.subscribe(() => {});
+  const fonte = FonteFalsa.viva!;
+  fonte.emite('replay-start', JSON.stringify({ session_id: MENSAGEM.session_id, total: 1 }));
+  fonte.emite('message', JSON.stringify({ ...MENSAGEM, id: 2 }));
+  fonte.emite('replay-end', '{"last_id":2}');
+  const antiga = { ...MENSAGEM, id: 3, timestamp: '2026-01-01T00:00:00Z' };
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ messages: [antiga], has_more: false }));
+  await stream.completarHistorico(0, 300);
+  fonte.emite('message', JSON.stringify(antiga));
+  assert.deepEqual(stream.getSnapshot().messages.map(m => m.id), [3, 2]);
 });

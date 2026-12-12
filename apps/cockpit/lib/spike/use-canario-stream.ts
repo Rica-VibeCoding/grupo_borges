@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useSyncExternalStore } from 'react';
+import { useEffect, useMemo, useSyncExternalStore } from 'react';
 
 import {
   canarioStreamCache,
@@ -22,6 +22,7 @@ export type UseCanarioStreamOptions = {
   slug: string;
   sessionId?: string | null;
   limit?: number;
+  completarAte?: number;
   /** Faz o limite morder na cauda do histórico; ver o controller. */
   recentes?: boolean;
   eventSourceConstructor?: EventSourceConstructor;
@@ -36,6 +37,7 @@ export function useCanarioStream({
   slug,
   sessionId,
   limit = 500,
+  completarAte,
   recentes = false,
   eventSourceConstructor,
 }: UseCanarioStreamOptions) {
@@ -53,9 +55,19 @@ export function useCanarioStream({
     });
   }, [EventSourceImpl, limit, recentes, sessionId, slug]);
 
-  return useSyncExternalStore(
+  const snapshot = useSyncExternalStore(
     store.subscribe,
     store.getSnapshot,
     () => INITIAL_CACHED_CANARIO_STREAM_STATE,
   );
+  const { geracao, status } = snapshot;
+  useEffect(() => {
+    if (!completarAte || status !== 'live' || !('completarHistorico' in store)) return;
+    // Até um replay pré-aquecido espera o primeiro desenho do feed montado.
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => void store.completarHistorico(geracao, completarAte));
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [store, geracao, status, completarAte]);
+  return snapshot;
 }

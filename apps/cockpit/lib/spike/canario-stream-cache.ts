@@ -16,6 +16,7 @@ export type CachedCanarioStreamOptions = Omit<CanarioStreamOptions, 'onSessionRe
 
 export type CachedCanarioStream = {
   getSnapshot(): CachedCanarioStreamState;
+  completarHistorico(geracao: number, ate: number): Promise<void>;
   subscribe(listener: () => void): () => void;
   dispose(): void;
 };
@@ -125,6 +126,9 @@ function createCachedStream(
 
   return {
     getSnapshot: () => snapshot,
+    async completarHistorico(origem, ate) {
+      if (origem === geracao) await controller?.completarHistorico(ate);
+    },
     subscribe(listener) {
       if (disposed) return () => {};
       cancelIdleDispose();

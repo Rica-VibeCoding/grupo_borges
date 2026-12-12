@@ -88,3 +88,11 @@ describe('chegada ao vivo — ferramenta e pensamento', () => {
     assert.equal(c.chegando('gf-p1', 250), false);
   });
 });
+
+it('histórico inserido acima não anima, a mensagem nova abaixo continua animando', () => {
+  const c = criaChegadas();
+  c.observa([fala('a')], 0);
+  c.observa([fala('antiga'), fala('a'), fala('live')], 100);
+  assert.equal(c.chegando('antiga', 100), false);
+  assert.equal(c.chegando('live', 100), true);
+});

@@ -33,7 +33,7 @@ import {
   publicaEscritaViva,
   saindoOutputNoFim,
 } from '@/lib/escrita-viva.ts';
-import { HISTORICO_PADRAO } from '@/lib/preaquece-conversa.ts';
+import { HISTORICO_PADRAO, JANELA_INICIAL } from '@/lib/preaquece-conversa.ts';
 import { criaFeedComEco } from '@/lib/spike/feed-com-eco';
 import { createIncrementalRenderItems } from '@/lib/spike/render-items-incremental';
 import { useCanarioStream } from '@/lib/spike/use-canario-stream';
@@ -78,7 +78,8 @@ const FeedClaudeCode = memo(function FeedClaudeCode({
   // sem frame com conteúdo velho, sem frame vazio no meio.
   const { messages, isRunning, status, geracao, troca, sessaoResolvida } = useCanarioStream({
     slug: agentSlug,
-    limit: HISTORICO_PADRAO,
+    limit: JANELA_INICIAL,
+    completarAte: HISTORICO_PADRAO,
     recentes: true,
   });
   // O FIM do `/compact` é daqui: o composer sabe quando o compact sai, mas só

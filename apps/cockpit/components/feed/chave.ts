@@ -7,8 +7,8 @@ import type { ItemDoFeed } from './grupo-ferramentas.ts';
  * `uuid || id` é a mesma régua do `refDe` da ponte antiga. Os kinds sem
  * `payload` têm chave natural própria — sem isso cairiam no índice, e o índice
  * muda quando qualquer coisa antes deles muda. O grupo de ferramentas ancora
- * no PRIMEIRO membro: a run só cresce para a direita, então a chave — e o
- * estado de aberto/fechado — sobrevive ao grupo engordando no stream.
+ * no PRIMEIRO membro ao nascer. A janela preserva essa identidade se o
+ * histórico trouxer passos anteriores.
  */
 export function chaveDe(item: ItemDoFeed): string {
   switch (item.kind) {
@@ -40,4 +40,31 @@ export function chaveDe(item: ItemDoFeed): string {
     default:
       return item.payload.uuid || String(item.payload.id);
   }
+}
+
+/** Ao completar o histórico o primeiro grupo pode crescer para a esquerda.
+ *  Ele conserva a chave que já tinha na tela, inclusive nos próximos appends. */
+export function janelaDoFeed(itens: readonly ItemDoFeed[], anteriores: readonly string[]) {
+  const vistas = new Set(anteriores);
+  const chaves = itens.map(item => {
+    const chave = chaveDe(item);
+    if (item.kind === 'grupo-ferramentas' && !vistas.has(chave)) {
+      for (const membro of item.itens) {
+        const passo = chaveDe(membro);
+        if (vistas.has('gf-' + passo)) return 'gf-' + passo;
+        if (vistas.has(passo)) return passo;
+      }
+    }
+    return chave;
+  });
+  const antepostas = Math.max(0, chaves.findIndex(chave => vistas.has(chave)));
+  return {
+    chaves, antepostas,
+    opcoes: {
+      count: chaves.length,
+      anchorTo: antepostas > 0 ? 'end' as const : 'start' as const,
+      // Cada medição precisa enxergar as chaves da sua própria janela.
+      getItemKey: (indice: number) => chaves[indice] ?? indice,
+    },
+  };
 }

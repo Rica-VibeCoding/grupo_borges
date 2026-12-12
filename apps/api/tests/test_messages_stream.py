@@ -55,9 +55,10 @@ def _build_app(tmp_path: Path) -> tuple[FastAPI, GrupoBorgesDB]:
         since_id: int,
         limit: int,
         newest_first: bool = False,
+        before_id: int | None = None,
     ) -> list[dict[str, Any]]:
         return db._list_jsonl_message_events(
-            agent_slug, session_id, since_id, limit, newest_first
+            agent_slug, session_id, since_id, limit, newest_first, before_id
         )
 
     db.get_agent = get_agent  # type: ignore[method-assign]
@@ -1305,3 +1306,38 @@ async def test_messages_stream_enxuto_tira_signature_e_usage_no_replay_e_no_live
             {"type": "thinking", "thinking": ""},
             {"type": "text", "text": "resposta"},
         ]
+
+
+@pytest.mark.asyncio
+async def test_messages_before_id_pagina_na_ordem_do_replay_e_sinaliza_fim(tmp_path: Path) -> None:
+    import httpx
+
+    app, db = _build_app(tmp_path)
+    primeiro = _insert_jsonl(db, uuid="primeiro")
+    segundo = _insert_jsonl(db, uuid="segundo", kind="assistant")
+    outra = _insert_jsonl(db, session_id="sess-b", uuid="outra")
+    _insert_jsonl(db, uuid="residuo", text="<command-name>/clear</command-name>")
+    terceiro = _insert_jsonl(db, uuid="terceiro")
+    cursor = _insert_jsonl(db, uuid="cursor")
+    _insert_jsonl(db, uuid="depois")
+    # Recuperado tarde pelo watcher, vem ANTES de todos, apesar do id maior.
+    antigo = _payload(uuid="antigo")
+    antigo["timestamp"] = "2026-05-15T00:00:00Z"
+    recuperado = db._insert_task_event("jsonl:user", None, "daniel", None, antigo, None)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        async def pagina(antes: int) -> dict:
+            resp = await client.get("/api/agents/daniel/messages", params={
+                "sessionId": "sess-a", "before_id": antes, "limit": 2, "enxuto": 1,
+            })
+            assert resp.status_code == 200
+            return resp.json()
+
+        uma = await pagina(cursor)
+        assert [m["id"] for m in uma["messages"]] == [segundo, terceiro]
+        assert "usage" not in uma["messages"][0]["message"]
+        assert uma["has_more"] is True
+        duas = await pagina(segundo)
+        assert [m["id"] for m in duas["messages"]] == [recuperado, primeiro]
+        assert duas["has_more"] is False  # página cheia, mas acabou
+        assert await pagina(recuperado) == {"messages": [], "has_more": False}
+        assert await pagina(outra) == {"messages": [], "has_more": False}

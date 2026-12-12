@@ -54,12 +54,15 @@ export function criaChegadas(): Chegadas {
         for (const item of itens) vistas.add(item.chave);
         return;
       }
+      // A página anterior é carga, mesmo quando chega junto com o live.
+      const primeiraVista = itens.findIndex(item => vistas.has(item.chave));
       itens.forEach((item, indice) => {
         if (vistas.has(item.chave)) return;
         // Só os ainda não vistos chegam aqui — a cauda —, então a pergunta
         // custa pouco mesmo com a lista longa.
         if (ocoEm?.(indice)) return;
         vistas.add(item.chave);
+        if (indice < primeiraVista) return;
         if (item.herdaDe !== undefined && vistas.has(item.herdaDe)) return;
         if (QUEM_CHEGA.has(item.kind)) aoVivo.set(item.chave, agoraMs);
       });

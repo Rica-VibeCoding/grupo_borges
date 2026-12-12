@@ -2955,6 +2955,12 @@ class _MarcaDoCockpit:
     def __init__(self) -> None:
         self.no_turno = False
 
+    def preparar(self, canonical: dict[str, Any], max_result_chars: int, enxuto: bool) -> None:
+        self.marcar(canonical)
+        _corta_resultados_grandes(canonical, max_result_chars)
+        if enxuto:
+            enxuga_para_feed(canonical)
+
     def marcar(self, canonical: dict[str, Any]) -> None:
         kind = canonical.get("kind")
         if kind == "user" and not canonical.get("is_sidechain"):
@@ -2995,6 +3001,39 @@ def _ask_user_sse(data: dict[str, Any]) -> ServerSentEvent:
 
 def _public_subagent_status(event: dict[str, Any]) -> dict[str, Any]:
     return {key: value for key, value in event.items() if key != "seq"}
+
+
+@router.get("/{slug}/messages")
+async def messages_before(
+    slug: str,
+    request: Request,
+    session_id: Annotated[str, Query(alias="sessionId", min_length=1)],
+    before_id: Annotated[int, Query(gt=0)],
+    limit: Annotated[int, Query(ge=1, le=_MESSAGES_STREAM_LIMIT_MAX)] = _MESSAGES_STREAM_LIMIT_DEFAULT,
+    max_result_chars: Annotated[int, Query(ge=0, alias="maxResultChars")] = 0,
+    enxuto: bool = False,
+) -> dict[str, Any]:
+    """Página anterior à borda do replay, na mesma ordem e sem mover o SSE."""
+    await _get_agent_or_404(request, slug)
+    db: GrupoBorgesDB = request.app.state.db
+    messages: list[dict[str, Any]] = []
+    # Contar uma mensagem canônica a mais distingue uma última página cheia.
+    # Resíduos de /clear e /rename podem sumir na canonização.
+    while len(messages) <= limit:
+        eventos = await db.list_jsonl_message_events(
+            slug, session_id=session_id, since_id=0, newest_first=True,
+            before_id=before_id, limit=limit + 1,
+        )
+        messages[:0] = [m for e in eventos if (m := _canonical_jsonl_message_event(e)) is not None]
+        if len(eventos) <= limit:
+            break
+        before_id = eventos[0]["id"]
+
+    pagina = messages[-limit:]
+    marca = _MarcaDoCockpit()
+    for mensagem in pagina:
+        marca.preparar(mensagem, max_result_chars, enxuto)
+    return {"messages": pagina, "has_more": len(messages) > limit}
 
 
 @router.get("/{slug}/messages/stream")
@@ -3056,10 +3095,7 @@ async def stream_agent_messages(
     def _para_o_feed(event: dict[str, Any]) -> dict[str, Any] | None:
         canonical = _canonical_jsonl_message_event(event)
         if canonical is not None:
-            marca.marcar(canonical)
-            _corta_resultados_grandes(canonical, max_result_chars)
-            if enxuto:
-                enxuga_para_feed(canonical)
+            marca.preparar(canonical, max_result_chars, enxuto)
         return canonical
 
     async def _message_stream() -> AsyncGenerator[dict[str, str] | ServerSentEvent, None]:

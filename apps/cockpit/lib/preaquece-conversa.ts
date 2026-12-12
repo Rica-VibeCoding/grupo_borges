@@ -38,12 +38,11 @@ import type { EventSourceConstructor } from './spike/canario-stream-controller.t
  *  2,82 MB que o teto de 1000 custava, que foi o que motivou o corte.
  *
  *  Isto NÃO alcança o que veio antes de um `/clear`: o replay é filtrado pela
- *  sessão atual, então o arquivo morto continua sendo o JSONL da sessão.
- *
- *  MORA AQUI, e não no `feed-da-conversa.tsx` que o consome, porque o
- *  pré-aquecimento precisa do MESMO número: chave de cache diferente não
- *  reaproveita nada — abre uma segunda conexão e piora o que veio consertar. */
+ *  sessão atual, então o arquivo morto continua sendo o JSONL da sessão. */
 export const HISTORICO_PADRAO = 300;
+// O toque e todos os assinantes compartilham só a cauda no SSE.
+// Depois de pintar, o feed completa a janela por HTTP.
+export const JANELA_INICIAL = 40;
 
 /** Abre (ou reaproveita) o stream da conversa de `slug` sem ninguém para ouvir.
  *
@@ -59,7 +58,7 @@ export function preaqueceConversa(
   if (!eventSourceConstructor) return;
   const stream = canarioStreamCache.get({
     slug,
-    limit: HISTORICO_PADRAO,
+    limit: JANELA_INICIAL,
     recentes: true,
     eventSourceConstructor,
   });

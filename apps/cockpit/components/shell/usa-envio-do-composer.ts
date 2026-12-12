@@ -3,7 +3,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore, type RefObject } from 'react';
 import { voaParaBolha } from '../../lib/voo-do-envio';
 import { safeUUID } from '@grupo_borges/cockpit-core/ids';
-import { HISTORICO_PADRAO } from '../../lib/preaquece-conversa';
+import { JANELA_INICIAL } from '../../lib/preaquece-conversa';
 import { useCanarioStream } from '../../lib/spike/use-canario-stream';
 import { textosDoUsuario } from '../../lib/textos-do-usuario';
 import { criaPendencias, SEM_PENDENCIAS } from './pendencias-de-envio';
@@ -60,7 +60,7 @@ export function usaEnvioDoComposer({
   const [, setTextoPrincipal, origemPrincipal, setOrigemPrincipal] = principal;
   const retidoAnexo = arquivoRetido(anexo.estado);
   // Mesma chave do feed, inclusive limite e recorte, para reaproveitar o SSE.
-  const { sessaoResolvida, messages } = useCanarioStream({ slug: agentSlug, limit: HISTORICO_PADRAO, recentes: true });
+  const { sessaoResolvida, messages } = useCanarioStream({ slug: agentSlug, limit: JANELA_INICIAL, recentes: true });
   const pendencias = useMemo(() => criaPendencias(agentSlug, sessaoResolvida), [agentSlug, sessaoResolvida]);
   const atuais = useRef<typeof pendencias | undefined>(undefined);
   useLayoutEffect(() => {

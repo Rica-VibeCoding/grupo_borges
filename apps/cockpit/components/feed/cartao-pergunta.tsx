@@ -11,7 +11,7 @@
 
 import { useState } from 'react';
 
-import { HISTORICO_PADRAO } from '../../lib/preaquece-conversa';
+import { JANELA_INICIAL } from '../../lib/preaquece-conversa';
 import { useCanarioStream } from '../../lib/spike/use-canario-stream';
 import {
   montaResposta,
@@ -129,7 +129,7 @@ function Cartao({ pendente }: { pendente: PerguntaPendente }) {
 /** Uma por vez: a mais antiga primeiro. O `key` pelo request zera o cartão
  *  quando a próxima pergunta entra. */
 export function PerguntasDoAgente({ agentSlug }: { agentSlug: string }) {
-  const { perguntas } = useCanarioStream({ slug: agentSlug, limit: HISTORICO_PADRAO, recentes: true });
+  const { perguntas } = useCanarioStream({ slug: agentSlug, limit: JANELA_INICIAL, recentes: true });
   const primeira = perguntas[0];
   if (!primeira) return null;
   return <Cartao key={primeira.requestId} pendente={primeira} />;

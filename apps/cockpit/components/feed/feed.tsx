@@ -24,7 +24,7 @@ import { indiceDaFalaComCursor } from '@/lib/escrita-viva';
 
 import { capturaAncora, estaColado, longeDoFim, scrollTopParaAncora, type Ancora, type Faixa } from './ancora';
 import { BotaoVoltaAoFim } from './botao-volta-ao-fim';
-import { chaveDe } from './chave';
+import { janelaDoFeed } from './chave';
 import { CorpoDoItem } from './corpo-do-item';
 import { soPassoEmVoo } from './execucao-do-item';
 import { indiceDoGrupoEmCurso, type ItemDoFeed } from './grupo-ferramentas.ts';
@@ -45,7 +45,8 @@ export type FeedProps = {
 };
 
 function Feed({ itens, lookup, agentSlug, estaRodando = false, rodape }: FeedProps) {
-  const chaves = useMemo(() => itens.map(chaveDe), [itens]);
+  const anteriores = useRef<readonly string[]>([]);
+  const { chaves, antepostas, opcoes } = useMemo(() => janelaDoFeed(itens, anteriores.current), [itens]);
   // O cursor de escrita vai só na fala que ainda está chegando (`escrita-viva.ts`).
   const falaComCursor = useMemo(() => indiceDaFalaComCursor(itens), [itens]);
 
@@ -58,7 +59,6 @@ function Feed({ itens, lookup, agentSlug, estaRodando = false, rodape }: FeedPro
   const scrollerRef = useRef<HTMLDivElement | null>(null);
   const coladoRef = useRef(true);
   const ancoraRef = useRef<Ancora | null>(null);
-  const contagemRef = useRef(0);
   const [temNovas, setTemNovas] = useState(false);
   // Facelift do texto, 17/08: o "voltar ao fim" não depende mais de mensagem
   // nova — longe do fim (além de 1 viewport, `longeDoFim`) a setinha aparece
@@ -68,25 +68,14 @@ function Feed({ itens, lookup, agentSlug, estaRodando = false, rodape }: FeedPro
   // Colado no fim, o que chega sobe numa mola em vez de saltar (`use-seguir-o-fim.ts`).
   const { seguidor, seguirOFim, maos } = useSeguirOFim(scrollerRef, coladoRef);
 
-  // A doc pede `getItemKey` memoizado ("to avoid unnecessary recalculations"),
-  // e o motivo está em virtual-core 3.17.7: ele é dependência do memo de
-  // `getMeasurementOptions`, e uma arrow nova a cada render força a varredura
-  // completa das medições. Ler as chaves por ref mantém a identidade fixa para
-  // sempre, sem prender a função à lista.
-  //
-  // Ressalva honesta: durante streaming isso NÃO economiza nada, porque `count`
-  // também é dependência e cresce a cada flush. O ganho é quando o Rica só rola
-  // e nada chega — que é a maior parte do tempo dele olhando a tela.
-  const chavesRef = useRef(chaves);
-  chavesRef.current = chaves;
-  const chaveDoItem = useCallback((indice: number) => chavesRef.current[indice] ?? indice, []);
-
+  // A janela memoizada pode reaparecer em renders de rolagem sem nova inserção.
+  const anchorTo = anteriores.current === chaves ? 'start' : opcoes.anchorTo;
   const virtualizer = useVirtualizer({
-    count: itens.length,
+    ...opcoes,
+    anchorTo,
     getScrollElement: () => scrollerRef.current,
     estimateSize: () => ALTURA_ITEM,
     overscan: SOBRA,
-    getItemKey: chaveDoItem,
     // O ajuste de scroll de quem chega colado no fim mede dentro do commit; com flushSync o React 19 acusa erro.
     useFlushSync: false,
   });
@@ -142,19 +131,26 @@ function Feed({ itens, lookup, agentSlug, estaRodando = false, rodape }: FeedPro
   // essa mudança e o feed descola sozinho.
   useLayoutEffect(() => {
     const elemento = scrollerRef.current;
+    // A janela já nasceu na posição certa. Devolve os resizes à mola mesmo
+    // se nenhum outro render acontecer antes do próximo ResizeObserver.
+    if (anchorTo === 'end') virtualizer.setOptions({ ...virtualizer.options, anchorTo: 'start' });
+    const cresceuNoFim = itens.length > anteriores.current.length + antepostas;
+    anteriores.current = chaves;
     if (!elemento || itens.length === 0) return;
 
-    if (itens.length > contagemRef.current && !coladoRef.current) setTemNovas(true);
-    contagemRef.current = itens.length;
+    if (cresceuNoFim && !coladoRef.current) setTemNovas(true);
 
     if (coladoRef.current) {
-      seguirOFim();
+      if (anchorTo === 'end') irAoFim();
+      else seguirOFim();
       return;
     }
     const ancora = ancoraRef.current;
     if (!ancora) return;
     const alvo = scrollTopParaAncora(ancora, faixas(), elemento.scrollTop);
-    if (alvo !== null) elemento.scrollTop = alvo;
+    // O ajuste absoluto também cancela a compensação que o virtualizador
+    // adia durante o toque no iOS. Escrever direto repetiria o salto ao soltar.
+    if (alvo !== null) virtualizer.scrollToOffset(alvo);
   });
 
   return (

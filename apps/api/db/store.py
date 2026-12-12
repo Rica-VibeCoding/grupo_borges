@@ -2249,6 +2249,7 @@ class GrupoBorgesDB:
         since_id: int,
         limit: int,
         newest_first: bool = False,
+        before_id: int | None = None,
     ) -> list[dict[str, Any]]:
         return await asyncio.to_thread(
             self._list_jsonl_message_events,
@@ -2257,6 +2258,7 @@ class GrupoBorgesDB:
             since_id,
             limit,
             newest_first,
+            before_id,
         )
 
     def _list_jsonl_message_events(
@@ -2266,6 +2268,7 @@ class GrupoBorgesDB:
         since_id: int,
         limit: int,
         newest_first: bool = False,
+        before_id: int | None = None,
     ) -> list[dict[str, Any]]:
         kind_placeholders = ", ".join("?" for _ in _JSONL_MESSAGE_KINDS)
         clauses = [
@@ -2315,13 +2318,20 @@ class GrupoBorgesDB:
         cursor = ""
         ordering = f"id {'DESC' if newest_first else 'ASC'}"
         if newest_first and since_id == 0:
-            # Um id alto pode cair fora do LIMIT por ser antigo. O live deve
-            # partir do topo do mesmo snapshot, inclusive nesse caso.
-            cursor = f", (SELECT MAX(id) FROM task_events WHERE {where}) AS replay_cursor"
-            params = params + params
-            ordering = ("COALESCE(CASE WHEN json_valid(payload) THEN "
-                        "julianday(json_extract(payload, '$.timestamp')) END, "
-                        "2440587.5 + created_at / 86400.0) DESC, id DESC")
+            hora = ("COALESCE(CASE WHEN json_valid(payload) THEN "
+                    "julianday(json_extract(payload, '$.timestamp')) END, "
+                    "2440587.5 + created_at / 86400.0)")
+            ordering = f"{hora} DESC, id DESC"
+            if before_id is None:
+                # Mesmo um id alto fora da cauda entra no cursor do live.
+                cursor = f", (SELECT MAX(id) FROM task_events WHERE {where}) AS replay_cursor"
+                params = params + params
+            else:
+                # O watcher pode recuperar mensagens antigas com ids altos.
+                # O id identifica a borda na sessão, o par (hora, id) a ordena.
+                borda = f"SELECT {hora}, id FROM task_events WHERE id = ? AND {where}"
+                where += f" AND ({hora}, id) < ({borda})"
+                params = [*params, before_id, *params]
         params.append(limit)
 
         with self._connect() as conn:
