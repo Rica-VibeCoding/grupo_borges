@@ -141,6 +141,9 @@ export function leErroDoEnvio(erro: unknown, jaTentadas: number): LeituraDoErro 
     const fronteira = typeof id === 'number' && Number.isSafeInteger(id) && id >= 0 ? fronteiraDo(id) : undefined;
     return { tipo: 'incerto', deliveryId, fronteira };
   }
+  // Sem detail, agentInputError do core preenche o campo com esta mensagem.
+  if (status >= 500 && status < 600 && 'detail' in erro && erro.detail &&
+      erro.detail !== `postAgentInput failed: ${status}`) return { tipo: 'incerto' };
   return status >= 400 && status < 500 && status !== 408
     ? { tipo: 'falhou' } : { tipo: 'sem-resposta' };
 }

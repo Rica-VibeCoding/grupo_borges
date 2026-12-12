@@ -4,6 +4,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore } fro
 
 import { createControleEnvio, type ControleEnvio } from './controle-envio.ts';
 import { assinaEntrega } from './eco-pendente.ts';
+import type { EsperaRede } from './aguarda-rede.ts';
 import type { EstadoEnvio } from './envio.ts';
 import type { OrigemEnvio } from './leitura-do-envio.ts';
 
@@ -18,9 +19,10 @@ export type {
   FonteEventosEnvio,
 } from './observacao-do-eco.ts';
 
-export function usaEnvio(agentSlug: string, aoMudar?: (fase: EstadoEnvio['fase']) => void): {
+export function usaEnvio(agentSlug: string, aoMudar?: (fase: EstadoEnvio['fase'], rede?: EsperaRede) => void): {
   estado: EstadoEnvio;
   enviar: ControleEnvio['enviar'];
+  restaurar: ControleEnvio['restaurar'];
   reenviar: (aoFalhar?: () => void) => Promise<void>;
 } {
   const controle = useMemo(() => createControleEnvio(agentSlug), [agentSlug]);
@@ -34,7 +36,10 @@ export function usaEnvio(agentSlug: string, aoMudar?: (fase: EstadoEnvio['fase']
 
   useEffect(() => {
     // A recusa precisa ficar salva mesmo se outro envio vier antes do próximo render.
-    const parar = controle.subscribe(() => callback.current?.(controle.getEstado().fase));
+    const parar = controle.subscribe(() => {
+      const atual = controle.getEstado();
+      callback.current?.(atual.fase, atual.fase === 'nao-confirmado' ? atual.rede : undefined);
+    });
     return () => { parar(); controle.dispose(); };
   }, [controle]);
 
@@ -49,6 +54,7 @@ export function usaEnvio(agentSlug: string, aoMudar?: (fase: EstadoEnvio['fase']
   return {
     estado,
     enviar: controle.enviar,
+    restaurar: controle.restaurar,
     reenviar: controle.reenviar,
   };
 }

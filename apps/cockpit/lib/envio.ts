@@ -10,6 +10,8 @@
  * 12 s dá 8,3× de margem sobre o pior caso medido sem deixar a decisão humana
  * presa por tempo demais. Estourar o prazo significa apenas "não confirmado".
  */
+import type { EsperaRede } from './aguarda-rede.ts';
+
 export const PRAZO_ECO_MS = 12_000;
 
 export type FaseEnvio =
@@ -69,6 +71,7 @@ export type EstadoEnvio =
       fase: 'nao-confirmado' | 'entrega-incerta';
       fronteira?: FronteiraEnvio;
       aceitoEmMs?: number;
+      rede?: EsperaRede;
       erro?: unknown;
     } & BaseEnvio)
   | ({
@@ -104,7 +107,8 @@ export type EventoEnvio =
    */
   | { tipo: 'enfileirar'; fronteira?: FronteiraEnvio }
   | { tipo: 'nao-confirmar'; erro: unknown; deliveryId?: string; fronteira?: FronteiraEnvio }
-  | { tipo: 'sem-resposta'; erro: unknown }
+  | { tipo: 'sem-resposta'; erro: unknown; rede?: EsperaRede }
+  | { tipo: 'espera-venceu' }
   | { tipo: 'entrega-incerta'; erro: unknown }
   | { tipo: 'entrega-confirmada'; deliveryId: string; id: number }
   | { tipo: 'falhar'; erro: unknown }
@@ -188,12 +192,16 @@ export function reduzEnvio(
     return { ...base, fase: 'confirmado', fronteira, ecoId: null, fila: true };
   }
 
+  if (evento.tipo === 'espera-venceu') {
+    return estado.fase === 'nao-confirmado' ? { ...estado, rede: undefined } : estado;
+  }
   if (evento.tipo === 'sem-resposta' || evento.tipo === 'entrega-incerta') {
     if (estado.fase !== 'enviando') return estado;
     const { ecoCandidatoId, ...base } = estado;
     if (ecoCandidatoId !== undefined) return { ...base, fase: 'confirmado', ecoId: ecoCandidatoId };
-    const fase = evento.tipo === 'sem-resposta' ? 'nao-confirmado' : 'entrega-incerta';
-    return { ...base, fase, erro: evento.erro };
+    return evento.tipo === 'sem-resposta'
+      ? { ...base, fase: 'nao-confirmado', erro: evento.erro, rede: evento.rede }
+      : { ...base, fase: 'entrega-incerta', erro: evento.erro };
   }
 
   if (evento.tipo === 'nao-confirmar') {

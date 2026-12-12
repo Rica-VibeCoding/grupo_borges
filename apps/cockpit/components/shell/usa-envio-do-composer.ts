@@ -70,14 +70,19 @@ export function usaEnvioDoComposer({
     pendencias.assinar, pendencias.ler, () => SEM_PENDENCIAS,
   );
   const envio = usaEnvio(agentSlug, pendencias.reagir);
+  const { restaurar } = envio;
   useEffect(() => {
-    if (messages?.length && copias.some(c => c.estado === 'incerta')) {
+    if (messages?.length && copias.some(c => c.estado !== 'recusada')) {
       pendencias.conciliar(textosDoUsuario(messages));
     }
-  }, [messages, copias, pendencias]);
-  // A faixa não pode oferecer ações sobre uma cópia já conciliada, descartada ou de outra conversa.
-  const faseLocal = !ativa && ['falhou', 'entrega-incerta', 'nao-confirmado'].includes(envio.estado.fase)
-    ? 'ocioso' : envio.estado.fase;
+    restaurar(pendencias.espera());
+  }, [messages, copias, pendencias, restaurar]);
+  // Enquanto o relógio aparece no feed, a porta enfileira o próximo texto
+  // e a faixa não oferece o reenvio manual de uma tentativa automática.
+  const aguardandoRede = copias.some(c => c.id === ativa && c.estado === 'sem-resposta');
+  const faseLocal = aguardandoRede ? 'enviando'
+    : !ativa && ['falhou', 'entrega-incerta', 'nao-confirmado'].includes(envio.estado.fase)
+      ? 'ocioso' : envio.estado.fase;
   const ultimoEnviado = envio.estado.fase === 'ocioso' ? '' : envio.estado.texto;
   const { estado: estadoCompact, iniciar: iniciarCompact, cancelar: cancelarCompact } =
     usaCompact(agentSlug);

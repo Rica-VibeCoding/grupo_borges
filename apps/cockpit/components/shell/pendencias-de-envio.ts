@@ -1,3 +1,4 @@
+import { dentroDoPrazo, type EnvioGuardado, type EsperaRede } from '../../lib/aguarda-rede.ts';
 import { normalizaTextoDoEco, type FaseEnvio } from '../../lib/envio.ts';
 import type { MensagemReal } from '../../lib/eco-pendente.ts';
 import { MARCA_VOZ } from '../../lib/leitura-do-envio.ts';
@@ -5,7 +6,10 @@ import { semEnvelopeDeColagem } from '../feed/anexo-imagem.ts';
 import { enfileira, FILA_VAZIA, retira, type EstadoDaFila, type ItemDaFila } from './fila-de-envio.ts';
 
 type Guarda = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
-export type Copia = ItemDaFila & { estado: 'recusada' | 'incerta'; emMs?: number };
+export type Copia = ItemDaFila & { emMs?: number } & (
+  | { estado: 'recusada' | 'incerta' }
+  | { estado: 'sem-resposta'; rede: EsperaRede }
+);
 type Lista = {
   fila: EstadoDaFila;
   copias: Copia[];
@@ -28,10 +32,25 @@ function restaurar(chave: string, guarda?: Guarda): Lista {
     const { itens, copias } = JSON.parse(salvo);
     if (!Array.isArray(itens) || !Array.isArray(copias)) return SEM_PENDENCIAS;
     const fila = itens.filter(itemValido);
+    const recuperadas: Copia[] = [];
+    let ativa: string | null = null;
+    for (const copia of copias) {
+      if (!itemValido(copia)) continue;
+      if (copia.estado === 'sem-resposta') {
+        const { rede, ...item } = copia;
+        if (ativa || typeof rede?.chave !== 'string' || !rede.chave ||
+            !Number.isFinite(rede.desde) || !dentroDoPrazo(rede, Date.now())) {
+          recuperadas.push({ ...item, estado: 'incerta' });
+          continue;
+        }
+        ativa = copia.id;
+      } else if (copia.estado !== 'recusada' && copia.estado !== 'incerta') continue;
+      recuperadas.push(copia);
+    }
     return {
-      ...SEM_PENDENCIAS,
+      ...SEM_PENDENCIAS, ativa,
       fila: { itens: fila, pausa: fila.length ? 'restaurada' : null },
-      copias: copias.filter(c => itemValido(c) && (c.estado === 'recusada' || c.estado === 'incerta')),
+      copias: recuperadas,
     };
   } catch {
     return SEM_PENDENCIAS;
@@ -130,11 +149,24 @@ export function criaPendencias(slug: string, sessao: string | null, guarda?: Gua
         salvar(fila, restantes, restantes.some(c => c.id === ativa) ? ativa : null);
       }
     },
-    reagir(fase: FaseEnvio) {
+    espera(): EnvioGuardado | undefined {
+      const copia = lista.copias.find(c => c.id === lista.ativa);
+      return copia?.estado === 'sem-resposta' ? copia : undefined;
+    },
+    reagir(fase: FaseEnvio, rede?: EsperaRede) {
       const { ativa, fila, copias } = lista;
       if (!ativa) return;
       if (fase === 'confirmado') retirar(ativa);
-      if (fase === 'falhou') {
+      if (rede) {
+        salvar(fila, copias.map(c => c.id === ativa ? { ...c, estado: 'sem-resposta', rede } : c));
+      } else if (fase === 'enviando' || fase === 'nao-confirmado') {
+        // Antes do próximo POST a cópia volta a ser incerta. Se a página cair
+        // durante a entrega, não há autorização para outra tentativa automática.
+        const copia = copias.find(c => c.id === ativa);
+        if (copia?.estado !== 'sem-resposta') return;
+        const { rede: _, ...item } = copia;
+        salvar(fila, copias.map(c => c === copia ? { ...item, estado: 'incerta' } : c));
+      } else if (fase === 'falhou') {
         salvar(fila, copias.map(c => c.id === ativa ? { ...c, estado: 'recusada' } : c));
       }
     },

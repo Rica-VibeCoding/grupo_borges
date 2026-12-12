@@ -137,6 +137,16 @@ function CorpoDoItem({ item, lookup, agentSlug, estaRodando = false }: Props) {
           // bolha otimista se marca, porque só ela nasce do toque no campo.
           data-eco={item.payload.uuid?.startsWith('cc-otimista-') ? item.payload.uuid : undefined}
         >
+          {uuid?.startsWith('cc-rede-') ? (
+            <div role="status" style={{ color: 'var(--ck-text-secondary)', fontSize: 'var(--ck-text-xs)' }}>
+              <svg aria-hidden="true" className="inline-block" width="1em" height="1em" viewBox="0 0 16 16"
+                fill="none" stroke="var(--ck-text-secondary)" strokeWidth="1.4">
+                <circle cx="8" cy="8" r="6.5" />
+                <path d="M8 4v4l3 2" />
+              </svg>{' '}
+              sem rede · envia quando voltar
+            </div>
+          ) : null}
           {uuid?.startsWith('cc-incerta-') ? (
             <div style={{ color: 'var(--ck-state-attention)', fontSize: 'var(--ck-text-xs)' }}>
               entrega incerta

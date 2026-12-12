@@ -3,38 +3,21 @@
  *  quer dizer mora em `leitura-do-envio.ts`; o stream, em `observacao-do-eco.ts`. */
 
 import { safeUUID } from '@grupo_borges/cockpit-core/ids';
+import { aguardaRede, dentroDoPrazo, semRede, type EnvioGuardado, type EsperaRede } from './aguarda-rede.ts';
+import { estadoInicialEnvio, PRAZO_ECO_MS, reduzEnvio, type EstadoEnvio, type EventoEnvio } from './envio.ts';
 import {
-  estadoInicialEnvio,
-  PRAZO_ECO_MS,
-  reduzEnvio,
-  type EstadoEnvio,
-  type EventoEnvio,
-} from './envio.ts';
-import { aoVencerEco, descartaEcoPendente, lePendentes, lePrevias, marcaEcoIncerto, type EcoPendente } from './eco-pendente.ts';
+  aoVencerEco, descartaEcoPendente, esperaRedeNoEco, lePendentes, lePrevias, marcaEcoIncerto, type EcoPendente,
+} from './eco-pendente.ts';
 import {
-  leErroDoEnvio,
-  leRespostaDoEnvio,
-  MARCA_VOZ,
-  PREFIXO_VOZ,
-  respostaTemFronteira,
-  type OrigemEnvio,
-  type RespostaComFronteira,
+  leErroDoEnvio, leRespostaDoEnvio, MARCA_VOZ, PREFIXO_VOZ, type OrigemEnvio,
 } from './leitura-do-envio.ts';
-import {
-  criaObservacaoDoEco,
-  observaRecibosTardios,
-  type ConstrutorFonteEventosEnvio,
-} from './observacao-do-eco.ts';
+import { criaObservacaoDoEco, observaRecibosTardios, type ConstrutorFonteEventosEnvio } from './observacao-do-eco.ts';
+import { postarTexto } from './postar-texto.ts';
 
 type Timer = ReturnType<typeof setTimeout>;
 
 export type DependenciasEnvio = {
-  postar?: (
-    agentSlug: string,
-    texto: string,
-    origem: OrigemEnvio,
-    chave: string,
-  ) => Promise<RespostaComFronteira>;
+  postar?: typeof postarTexto;
   FonteEventos?: ConstrutorFonteEventosEnvio;
   agora?: () => number;
   agendar?: (callback: () => void, atrasoMs: number) => Timer;
@@ -45,10 +28,8 @@ export type DependenciasEnvio = {
 export type ControleEnvio = {
   getEstado(): EstadoEnvio;
   subscribe(ouvinte: () => void): () => void;
-  /** `aoFalhar` roda só quando o POST rejeita com erro HTTP real (fase
-   *  `falhou`) — é o gancho para quem registrou uma pendência otimista ANTES
-   *  do envio (`registraEcoPendente`) desfazê-la, já que a máquina
-   *  acabou de provar que o texto não saiu daqui. */
+  restaurar(copia?: EnvioGuardado): void;
+  /** `aoFalhar` desfaz a prévia somente na recusa comprovada. */
   enviar(texto: string, aoFalhar?: () => void, origem?: OrigemEnvio, aoConcluirPost?: (aceito: boolean) => void): Promise<void>;
   reenviar(aoFalhar?: () => void): Promise<void>;
   /** O feed reconcilia a prévia pelo texto e pelo instante do envio. */
@@ -60,16 +41,7 @@ export function createControleEnvio(
   agentSlug: string,
   dependencias: DependenciasEnvio = {},
 ): ControleEnvio {
-  const postar =
-    dependencias.postar ??
-    (async (slug, texto, origem, idempotencyKey) => {
-      const { postAgentInput } = await import('./acoes-no-agente.ts');
-      const resposta = await postAgentInput(slug, texto, { origin: origem, idempotencyKey });
-      if (!respostaTemFronteira(resposta)) {
-        throw new Error('Resposta de envio sem event_boundary_id válido');
-      }
-      return resposta;
-    });
+  const postar = dependencias.postar ?? postarTexto;
   const FonteEventos = dependencias.FonteEventos ??
     (globalThis.EventSource as unknown as ConstrutorFonteEventosEnvio | undefined);
   const agora = dependencias.agora ?? Date.now;
@@ -78,7 +50,8 @@ export function createControleEnvio(
   const atrasoReconexaoMs = dependencias.atrasoReconexaoMs ?? 1_000;
 
   let estado = estadoInicialEnvio;
-  let chave: string;
+  let tentativa: EsperaRede;
+  let pararEspera: (() => void) | undefined;
   let semResposta = false;
   let descartado = false;
   let previa: EcoPendente | undefined;
@@ -94,6 +67,10 @@ export function createControleEnvio(
     if (descartado) return;
     const proximo = reduzEnvio(estado, evento);
     if (proximo === estado) return;
+    if (proximo.fase !== 'nao-confirmado' || !proximo.rede) {
+      pararEspera?.();
+      pararEspera = undefined;
+    }
     estado = proximo;
     if (estado.fase === 'confirmado') {
       limparTimerPrazo();
@@ -176,24 +153,24 @@ export function createControleEnvio(
   }
 
   async function executar(
-    texto: string,
-    aoFalhar?: () => void,
-    origem: OrigemEnvio = 'text',
-    aoConcluirPost?: (aceito: boolean) => void,
-    reenvio = false,
+    texto: string, aoFalhar?: () => void, origem: OrigemEnvio = 'text',
+    aoConcluirPost?: (aceito: boolean) => void, reenvio = false, salva?: EsperaRede,
   ): Promise<void> {
-    if (descartado || !texto.trim() || estado.fase === 'enviando' || estado.fase === 'aceito') return;
+    if (descartado || !texto.trim() || estado.fase === 'enviando' || estado.fase === 'aceito' || (pararEspera && !reenvio)) return;
     origemEmVoo = origem;
     limparTimerPrazo();
     limparTimerRetentativa();
     eco.encerrar();
-    const mesmaIntencao = reenvio && semResposta;
+    const mesmaIntencao = !!salva || (reenvio && semResposta);
     semResposta = false;
-    if (!mesmaIntencao) chave = safeUUID();
-    if (!reenvio) {
-      const corpo = origem === 'stt' ? MARCA_VOZ + texto : texto;
-      previa = lePendentes(agentSlug).findLast(p => p.texto === corpo.trim());
-    }
+    if (!mesmaIntencao) tentativa = { chave: safeUUID(), desde: agora() };
+    const corpo = (origem === 'stt' ? MARCA_VOZ + texto : texto).trim();
+    if (salva) {
+      tentativa = salva;
+      previa = { id: 'eco-' + salva.chave, texto: corpo, emMs: salva.desde, prazoMs: 0 };
+      aoFalhar = () => descartaEcoPendente(agentSlug, 'eco-' + salva.chave);
+    } else if (!reenvio) previa = lePendentes(agentSlug).findLast(p => p.texto === corpo);
+    if (previa && (salva || previa.aguardandoRede)) previa = esperaRedeNoEco(agentSlug, previa, false);
     // Se a rede só falhar depois dos 45 s, a prévia ainda precisa receber o eco.
     if (previa) desassinaPrazo = aoVencerEco(previa.id, prazoVencido);
     publicar({ tipo: 'enviar', texto, mesmaIntencao });
@@ -202,15 +179,13 @@ export function createControleEnvio(
 
   /** A retentativa mantém a chave e a fase `enviando` até a última resposta. */
   async function entregar(
-    texto: string,
-    aoFalhar: (() => void) | undefined,
-    jaTentadas: number,
-    origem: OrigemEnvio,
-    aoConcluirPost?: (aceito: boolean) => void,
+    texto: string, aoFalhar: (() => void) | undefined, jaTentadas: number,
+    origem: OrigemEnvio, aoConcluirPost?: (aceito: boolean) => void,
   ): Promise<void> {
     let aceito: boolean | undefined;
     try {
-      const resposta = await postar(agentSlug, texto, origem, chave);
+      if (semRede()) throw new TypeError('Sem rede');
+      const resposta = await postar(agentSlug, texto, origem, tentativa.chave);
       if (descartado) return;
       const leitura = leRespostaDoEnvio(resposta);
       aceito = true;
@@ -255,7 +230,18 @@ export function createControleEnvio(
         semResposta = leitura.tipo === 'sem-resposta';
         limparTimerPrazo();
         if (previa && leitura.tipo === 'entrega-incerta') marcaEcoIncerto(agentSlug, previa.id);
-        publicar({ tipo: leitura.tipo, erro });
+        // Com a rede no ar, um 502 pode nunca gerar um evento online. O reenvio é manual.
+        const rede = semResposta && semRede() && dentroDoPrazo(tentativa, agora()) ? tentativa : undefined;
+        publicar({ tipo: leitura.tipo, erro, rede });
+        if (rede && estado.fase === 'nao-confirmado') {
+          if (previa) previa = esperaRedeNoEco(agentSlug, previa, true);
+          pararEspera = aguardaRede(rede, agora,
+            () => { void executar(texto, aoFalhar, origem, undefined, true); },
+            () => {
+              if (previa) descartaEcoPendente(agentSlug, previa.id);
+              publicar({ tipo: 'espera-venceu' });
+            });
+        }
         return;
       }
       // Só `falhou` prova que não saiu; `nao-confirmado` mantém a pendência.
@@ -280,7 +266,17 @@ export function createControleEnvio(
       return () => ouvintes.delete(ouvinte);
     },
     enviar: executar,
-    async reenviar(aoFalhar?: () => void) {
+    restaurar(copia): void {
+      if (estado.fase === 'nao-confirmado' && estado.rede) {
+        if (estado.rede.chave === copia?.rede.chave) return;
+        if (previa) descartaEcoPendente(agentSlug, previa.id);
+        publicar({ tipo: 'espera-venceu' });
+      }
+      if (copia && dentroDoPrazo(copia.rede, agora())) {
+        void executar(copia.texto, undefined, copia.origem, undefined, true, copia.rede);
+      }
+    },
+    async reenviar(aoFalhar?: () => void): Promise<void> {
       if (estado.fase !== 'nao-confirmado') return;
       await executar(estado.texto, aoFalhar, origemEmVoo, undefined, true);
     },
@@ -290,6 +286,8 @@ export function createControleEnvio(
     dispose() {
       if (descartado) return;
       descartado = true;
+      pararEspera?.();
+      if (previa?.aguardandoRede) descartaEcoPendente(agentSlug, previa.id);
       limparTimerPrazo();
       limparTimerRetentativa();
       eco.encerrar();

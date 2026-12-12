@@ -83,7 +83,8 @@ function criaBolhaOtimista(pendente: EcoPendente, ordinal: number): MessagePaylo
   return {
     id: ordinal,
     kind: 'user',
-    uuid: pendente.incerta ? `cc-incerta-${pendente.id}` : `cc-otimista-${pendente.id}`,
+    uuid: pendente.aguardandoRede ? `cc-rede-${pendente.id}`
+      : pendente.incerta ? `cc-incerta-${pendente.id}` : `cc-otimista-${pendente.id}`,
     parent_uuid: null,
     session_id: null,
     is_sidechain: false,

@@ -26,9 +26,10 @@ for (const falha of ['fetch rejeitado', 500, 502, 503, 504, 408]) {
     assinaEntrega('tara', controle.confirmarPorEco);
     registraEcoPendente('tara', 'ok');
     await controle.enviar('ok');
-    const { fase } = controle.getEstado();
-    assert.equal(fase, 'nao-confirmado');
-    assert.deepEqual(aparenciaDe(fase, 'Tara').acoes, ['reenviar', 'copiar']);
+    const estado = controle.getEstado();
+    assert.equal(estado.fase, 'nao-confirmado');
+    assert.equal(estado.rede, undefined);
+    assert.deepEqual(aparenciaDe(estado.fase, 'Tara').acoes, ['reenviar', 'copiar']);
     assert.equal(lePrevias('tara')[0]?.incerta, undefined);
     await controle.reenviar();
     assert.equal(chaves.length, 2);
@@ -74,7 +75,7 @@ for (const caso of ['409 uncertain', '200 tmux_delivered=false']) {
   });
 }
 
-test('sem rede, a prévia vence mas o reenvio preserva a chave', async (t) => {
+test('sem resposta, a prévia vence mas o reenvio preserva a chave', async (t) => {
   t.mock.timers.enable({ apis: ['Date', 'setTimeout'] });
   const chaves: string[] = [];
   const controle = createControleEnvio('tara', {

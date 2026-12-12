@@ -31,6 +31,7 @@ export type EcoPendente = {
   /** Quanto esta pendência pode viver — ver `PRAZO_CC_MS`. */
   prazoMs: number;
   incerta?: true;
+  aguardandoRede?: boolean;
 };
 
 export type MensagemReal = {
@@ -152,6 +153,19 @@ export function descartaEcoPendente(slug: string, id: string): void {
   grava(slug, sobrando);
 }
 
+/** Pausa o prazo do eco até haver rede. A data do gesto continua sendo a
+ *  fronteira para um eco tardio, mesmo depois de recarregar. */
+export function esperaRedeNoEco(slug: string, previa: EcoPendente, espera: boolean): EcoPendente {
+  cancelaPrazo(previa.id);
+  const prazoMs = Date.now() - previa.emMs + PRAZO_CC_MS;
+  const nova = { ...previa, aguardandoRede: espera, incerta: undefined, prazoMs };
+  if (!espera) agendaPrazo(slug, previa.id, previa.emMs + prazoMs);
+  const lista = lePrevias(slug);
+  grava(slug, lista.some(p => p.id === previa.id)
+    ? lista.map(p => p.id === previa.id ? nova : p) : [...lista, nova]);
+  return nova;
+}
+
 export function marcaEcoIncerto(slug: string, id: string): void {
   const lista = porAgente.get(slug);
   if (!lista?.some(p => p.id === id && !p.incerta)) return;
@@ -222,7 +236,7 @@ export function reconciliaPendentes(slug: string, mensagensReais: readonly Mensa
       cursores.set(p.texto, cursor + 1);
       entregues.push(p);
       cancelaPrazo(p.id);
-    } else if (agora - p.emMs < p.prazoMs) {
+    } else if (p.aguardandoRede || agora - p.emMs < p.prazoMs) {
       sobrando.push(p);
     } else {
       const venceu = prazos.get(p.id)?.aoVencer;
