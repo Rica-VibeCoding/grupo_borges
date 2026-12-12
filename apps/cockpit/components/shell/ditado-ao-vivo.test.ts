@@ -29,6 +29,26 @@ const composer = compila('./usa-voz-do-composer.ts');
 async function dita(blocos = 0, resposta: string | null = inteiro) {
   const arquivos: Blob[] = [];
   let texto = base;
+  const refs: unknown[] = [];
+  let indice = 0;
+  const documento = { activeElement: null as unknown };
+  const campo = {
+    ownerDocument: documento, get value() { return texto; },
+    selectionStart: 0, selectionEnd: 0, selectionDirection: 'none',
+    focos: 0, selecoes: 0,
+    focus() { this.focos++; documento.activeElement = this; },
+    setSelectionRange(inicio: number, fim: number) {
+      this.selecoes++;
+      this.selectionStart = inicio;
+      this.selectionEnd = fim;
+    },
+  };
+  function edita(s: string) {
+    if (s === texto) return;
+    texto = s;
+    // Atribuir outro valor ao textarea controlado leva o cursor ao fim.
+    campo.selectionStart = campo.selectionEnd = s.length;
+  }
   let aviso: voz.Impedimento | null = null;
   let fase: voz.FaseVoz = 'ociosa';
   let impedimento: voz.Impedimento | null = null;
@@ -56,9 +76,10 @@ async function dita(blocos = 0, resposta: string | null = inteiro) {
   const modulos: Record<string, unknown> = {
     './fala-ao-vivo': fala, './voz': voz, './modo-da-fala': modo,
     react: {
-      useRef: (current: unknown) => ({ current }),
+      useRef: (current: unknown) => refs[indice++] ??= { current },
       useCallback: (fn: unknown) => fn,
       useEffect() {},
+      useLayoutEffect: (fn: () => void) => fn(),
       useState: () => [aviso, (valor: voz.Impedimento | null) => { aviso = valor; }],
     },
     './usa-gravador': {
@@ -84,13 +105,17 @@ async function dita(blocos = 0, resposta: string | null = inteiro) {
   }
   modulos['./usa-fala-ao-vivo'] = canal(importa, {}, Socket, No, (fn: () => void) => { prazo = fn; });
   const { despachaGravacao } = ciclo(importa, {});
-  const { usaVozDoComposer } = composer(importa, {}, null, null, null, () => {});
-  const render = () => usaVozDoComposer({
-    texto, setRecusa() {}, setOrigemDoRascunho() {},
-    setTexto(valor: string | ((atual: string) => string)) {
-      texto = typeof valor === 'string' ? valor : valor(texto);
-    },
-  });
+  let quadro = () => {};
+  const { usaVozDoComposer } = composer(importa, {}, null, null, null, (fn: () => void) => { quadro = fn; });
+  function render() {
+    indice = 0;
+    return usaVozDoComposer({
+      texto, textareaRef: { current: campo }, setRecusa() {}, setOrigemDoRascunho() {},
+      setTexto(valor: string | ((atual: string) => string)) {
+        edita(typeof valor === 'string' ? valor : valor(texto));
+      },
+    });
+  }
   render();
   await aoVivo.liga({} as MediaStream, {
     sampleRate: 48_000, audioWorklet: { async addModule() {} },
@@ -113,7 +138,7 @@ async function dita(blocos = 0, resposta: string | null = inteiro) {
     await new Promise<void>((resolve) => setImmediate(resolve));
     return { arquivos, get texto() { return texto; }, aviso: render().avisoDaVoz };
   }
-  return { ws, termina, expira: () => prazo(), edita: (s: string) => { texto = s; } };
+  return { ws, termina, expira: () => prazo(), edita, campo, documento, pinta: () => quadro() };
 }
 
 it('socket fecha após parcial sem final → transcreve o arquivo inteiro', async () => {
@@ -186,4 +211,88 @@ it('fechou durante a espera → substitui só o parcial mesmo se a base mudou', 
     ws.close();
   });
   assert.equal(texto, 'outra introdução\n' + inteiro);
+});
+
+it('edição durante a espera sobrevive ao final ao vivo', async () => {
+  const { ws, termina, edita } = await dita();
+  const { texto } = await termina(() => {
+    edita('pedido 42\n' + parcial);
+    ws.final(inteiro);
+  });
+  assert.equal(texto, 'pedido 42\n' + inteiro);
+});
+
+for (const canal of ['ao vivo', 'arquivo']) {
+  it(`correção dentro do parcial preserva a edição e o final (${canal})`, async () => {
+    const { ws, termina, edita } = await dita();
+    const corrigido = base + '\nprepare o pedido 42';
+    const { texto } = await termina(() => {
+      edita(corrigido);
+      ws.evento({ type: 'conversation.item.input_audio_transcription.delta', delta: ' agora' });
+      if (canal === 'arquivo') ws.close();
+      else ws.final(inteiro);
+    });
+    assert.equal(texto, corrigido + '\n' + inteiro);
+  });
+}
+
+it('arquivo com parcial repetido conserva as duas ocorrências e o final', async () => {
+  const { ws, termina, edita } = await dita();
+  const repetido = base + '\n' + parcial + '\n' + parcial;
+  const { texto } = await termina(() => { edita(repetido); ws.close(); });
+  assert.equal(texto, repetido + '\n' + inteiro);
+});
+
+it('retorno do arquivo mantém o cursor no meio do texto', async () => {
+  const { ws, termina, campo, documento, pinta } = await dita();
+  const { texto } = await termina(() => {
+    documento.activeElement = campo;
+    campo.selectionStart = campo.selectionEnd = 3;
+    ws.close();
+  });
+  pinta();
+  assert.equal(texto, base + '\n' + inteiro);
+  assert.equal(campo.selectionStart, 3);
+  assert.equal(campo.selectionEnd, 3);
+  assert.equal(campo.focos, 0);
+});
+
+it('retorno do arquivo sem foco não chama focus nem setSelectionRange', async () => {
+  const { ws, termina, campo, documento, pinta } = await dita();
+  documento.activeElement = {};
+  await termina(() => ws.close());
+  pinta();
+  assert.equal(campo.focos, 0);
+  assert.equal(campo.selecoes, 0);
+});
+
+it('envio antes da pintura não recebe foco nem seleção atrasados do arquivo', async () => {
+  const { ws, termina, campo, documento, edita, pinta } = await dita();
+  documento.activeElement = campo;
+  await termina(() => ws.close());
+  edita('');
+  pinta();
+  assert.equal(campo.focos, 0);
+  assert.equal(campo.selecoes, 0);
+});
+
+it('número corrigido no fim do parcial não vira sufixo do final', async () => {
+  const { ws, termina, edita } = await dita();
+  ws.evento({ type: 'conversation.item.input_audio_transcription.delta', delta: ' 4' });
+  const corrigido = base + '\n' + parcial + ' 42';
+  const final = parcial + ' 4 amanhã';
+  const { texto } = await termina(() => { edita(corrigido); ws.final(final); });
+  assert.equal(texto, corrigido + '\n' + final);
+});
+
+it('delta que coincide com a correção do Rica não transforma edição em prévia', async () => {
+  const { ws, termina, edita } = await dita();
+  ws.evento({ type: 'conversation.item.input_audio_transcription.delta', delta: ' 4' });
+  const corrigido = base + '\n' + parcial + ' 42';
+  const { texto } = await termina(() => {
+    edita(corrigido);
+    ws.evento({ type: 'conversation.item.input_audio_transcription.delta', delta: '2' });
+    ws.final(inteiro);
+  });
+  assert.equal(texto, corrigido + '\n' + inteiro);
 });

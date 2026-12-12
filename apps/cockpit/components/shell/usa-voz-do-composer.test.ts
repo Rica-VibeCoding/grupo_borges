@@ -19,6 +19,7 @@ function monta(negado = false) {
     react: {
       useCallback: (fn: unknown) => fn,
       useEffect() {},
+      useLayoutEffect() {},
       useRef: (current: unknown) => valores[indice++] ??= { current },
       useState(inicial: unknown) {
         const i = indice++;

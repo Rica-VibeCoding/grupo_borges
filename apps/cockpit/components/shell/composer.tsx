@@ -168,7 +168,8 @@ export function Composer({
 
   const { setFalhaDaFala, gravador, faseVoz, vozAparencia, niveisVoz, avisoDaVoz, modo,
     avisoDoTetoDoStt } = voz;
-  const despachoEmCena = temConteudo && modo !== 'travada';
+  const ditadoPendente = faseVoz === 'transcrevendo';
+  const despachoEmCena = temConteudo && modo !== 'travada' && !ditadoPendente;
   // O que muda a FORMA da caixa: é só nisso que a Motion mede o layout. Sem a
   // dependência ela mediria a cada render, e a onda da voz renderiza o
   // composer a 60 quadros por segundo. O despacho entra porque tirar o botão
@@ -188,8 +189,10 @@ export function Composer({
     void perguntar(agentSlug, corpo);
     return true;
   }
-  const enviarDoCampo = lateral.aberta ? perguntarAoLado : enviar;
-
+  async function enviarDoCampo(corpo: string): Promise<boolean> {
+    if (ditadoPendente) return false;
+    return lateral.aberta ? perguntarAoLado(corpo) : enviar(corpo);
+  }
   function aoSubmeter(e: FormEvent) {
     e.preventDefault();
     enviarDoCampo(texto);

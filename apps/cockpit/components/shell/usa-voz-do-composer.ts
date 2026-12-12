@@ -7,7 +7,7 @@
  */
 import {
   useCallback,
-  useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type Dispatch,
@@ -25,6 +25,21 @@ import {
   mesclaTranscricao,
   type Impedimento,
 } from './voz';
+
+function finalAposEdicao(atual: string, base: string, parcial: string, final: string): string {
+  if (!final) return atual;
+  // A introdução ou o sufixo mudou. Não confundir "4" com o início de "42".
+  const inicio = atual.indexOf(parcial);
+  const fim = inicio + parcial.length;
+  if (
+    parcial && inicio >= 0 && inicio === atual.lastIndexOf(parcial) && !base.includes(parcial) &&
+    (inicio === 0 || atual[inicio - 1] === '\n') && (fim === atual.length || /\s/.test(atual[fim]))
+  ) {
+    return atual.slice(0, inicio) + final + atual.slice(fim);
+  }
+  // Prévia editada ou ambígua: deixa ambos para revisão.
+  return atual ? atual + '\n' + final : final;
+}
 
 export function usaVozDoComposer({
   agentSlug,
@@ -47,68 +62,78 @@ export function usaVozDoComposer({
   const [falhaDaFala, setFalhaDaFala] = useState<Impedimento | null>(null);
 
   // ---- fala ao vivo (F3) ---------------------------------------------------
-  // O texto chega palavra por palavra e é REMONTADO a cada pedaço a partir do
-  // que já estava escrito. Remontar da base em vez de ir acrescentando é o que
-  // deixa o final (que vem revisado, com pontuação) simplesmente substituir o
-  // provisório, sem sobra na tela e sem diff de texto.
   const baseDaFalaRef = useRef('');
+  const parcialRef = useRef('');
+  const restaurarSelecao = useRef<(() => void) | null>(null);
   const textoRef = useRef(texto);
-  useEffect(() => {
+  useLayoutEffect(() => {
     textoRef.current = texto;
+    restaurarSelecao.current?.();
+    restaurarSelecao.current = null;
   }, [texto]);
 
   const aoComecarFala = useCallback(() => {
     baseDaFalaRef.current = textoRef.current;
+    parcialRef.current = '';
   }, []);
 
-  const aoTextoAoVivo = useCallback(
-    (falado: string) => {
+  const aoTexto = useCallback(
+    (falado: string, firme: boolean) => {
+      const novo = falado.trim();
+      if (!firme && !novo) return;
+      const base = baseDaFalaRef.current;
+      const parcial = parcialRef.current;
+      const anterior = parcial ? mesclaTranscricao(base, parcial) : base;
+      const campo = textareaRef.current;
+      // Depois de uma edição, um delta atrasado não pode tomar a correção
+      // por prévia, mesmo se o texto dele coincidir com o que foi digitado.
+      if (!firme && campo && !campo.readOnly && campo.value !== anterior) return;
       setRecusa(null);
       setFalhaDaFala(null);
-      setTexto(mesclaTranscricao(baseDaFalaRef.current, falado));
+      parcialRef.current = novo;
+      const atualizar = (atual: string) => {
+        if (atual === anterior) return mesclaTranscricao(base, novo);
+        return firme ? finalAposEdicao(atual, base, parcial, novo) : atual;
+      };
+      // A troca do value controlado pode levar o cursor ao fim. Só restaura
+      // a seleção na mesma caixa focada e se o resultado ainda estiver lá.
+      restaurarSelecao.current = null;
+      if (campo && campo.ownerDocument.activeElement === campo && campo.selectionStart < campo.value.length) {
+        const { selectionStart, selectionEnd, selectionDirection } = campo;
+        const esperado = atualizar(campo.value);
+        restaurarSelecao.current = () => {
+          if (campo === textareaRef.current && campo.ownerDocument.activeElement === campo && campo.value === esperado) {
+            campo.setSelectionRange(selectionStart, selectionEnd, selectionDirection);
+          }
+        };
+      }
+      setTexto(atualizar);
       setOrigemDoRascunho('stt');
     },
-    [setOrigemDoRascunho, setTexto],
+    [setOrigemDoRascunho, setTexto, textareaRef],
   );
 
   const falaAoVivo = usaFalaAoVivo({
     agentSlug,
     aoComecar: aoComecarFala,
-    aoTexto: aoTextoAoVivo,
+    aoTexto,
   });
 
   const subirAudio = useCallback(
     async (audio: Blob) => {
       const parcial = falaAoVivo.parcial;
-      const base = baseDaFalaRef.current.trimEnd();
       setRecusa(null);
       setFalhaDaFala(null);
       try {
         const { postAgentTranscription } = await import('@grupo_borges/cockpit-core/api');
         const { text: falado } = await postAgentTranscription(agentSlug, audio);
         if (!falado.trim()) throw new Error('stt_empty');
-        setTexto((atual) => {
-          if (!parcial) return mesclaTranscricao(atual, falado);
-          const provisorio = mesclaTranscricao(base, parcial);
-          if (atual.startsWith(provisorio)) {
-            return mesclaTranscricao(base, falado) + atual.slice(provisorio.length);
-          }
-          // A base mudou durante a espera. Só troca se o trecho ainda for inequívoco.
-          if (base.includes(parcial) || atual.indexOf(parcial) !== atual.lastIndexOf(parcial)) return atual;
-          return atual.replace(parcial, () => falado.trim());
-        });
-        setOrigemDoRascunho('stt');
-        requestAnimationFrame(() => {
-          const campo = textareaRef.current;
-          if (!campo) return;
-          campo.focus();
-          campo.setSelectionRange(campo.value.length, campo.value.length);
-        });
+        aoTexto(falado, true);
       } catch (erro) {
         setFalhaDaFala(parcial ? DITADO_INCOMPLETO : diagnosticaTranscricao(erro));
       }
     },
-    [agentSlug, falaAoVivo, setOrigemDoRascunho, setTexto],
+    [agentSlug, falaAoVivo, aoTexto],
   );
 
   const gravador = usaGravador({
