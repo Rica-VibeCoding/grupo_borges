@@ -2607,3 +2607,153 @@ html[data-troca-agente] .ck-palco {
 .ck-linha-do-agora-texto[data-estado='atencao'] {
   color: var(--ck-state-attention);
 }
+
+/* O CARTÃO DA PERGUNTA do agente (`components/feed/cartao-pergunta.tsx`, MCP `ask_user`).
+ * Preso no pé do chat, acima do composer. Âmbar porque é o único estado que chama o Rica
+ * (estética §1.5): filete à esquerda e o rótulo; o resto é acromático. Opção é contorno sobre
+ * `composer`, não superfície `raised`, para o véu de toque poder pousar nela (§9.11). */
+.ck-pergunta {
+  width: calc(100% - 2 * var(--ck-space-3));
+  max-width: var(--ck-w-composer);
+  margin: 0 auto var(--ck-space-2);
+  padding: var(--ck-space-3) var(--ck-space-4);
+  max-height: 55dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: var(--ck-surface-composer);
+  border: 1px solid var(--ck-edge-hairline);
+  border-left: 2px solid var(--ck-state-attention);
+  border-radius: var(--ck-radius-chip);
+  box-shadow: inset 0 1px 0 var(--ck-edge-light);
+}
+.ck-pergunta-topo {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--ck-space-2);
+}
+.ck-pergunta-rotulo {
+  font-size: var(--ck-text-sm);
+  color: var(--ck-state-attention);
+}
+.ck-pergunta-conta {
+  font-size: var(--ck-text-sm);
+  color: var(--ck-text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+.ck-pergunta-texto {
+  margin: var(--ck-space-1) 0 var(--ck-space-3);
+  font-size: var(--ck-text-base);
+  line-height: var(--ck-leading-body);
+  color: var(--ck-text-primary);
+}
+.ck-pergunta-opcoes {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ck-space-2);
+  margin: 0 0 var(--ck-space-3);
+  padding: 0;
+  list-style: none;
+}
+.ck-pergunta-opcao {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--ck-space-3);
+  width: 100%;
+  min-height: var(--ck-touch-min);
+  padding: var(--ck-space-2) var(--ck-space-3);
+  text-align: left;
+  background: transparent;
+  border: 1px solid var(--ck-edge-functional);
+  border-radius: var(--ck-radius-chip);
+  color: var(--ck-text-primary);
+  cursor: pointer;
+  transition: background var(--ck-dur-fast) var(--ck-ease), border-color var(--ck-dur-fast) var(--ck-ease);
+}
+.ck-pergunta-opcao:hover,
+.ck-pergunta-opcao:focus-visible {
+  background: var(--ck-overlay-hover);
+  border-color: var(--ck-text-secondary);
+}
+.ck-pergunta-opcao:active {
+  background: var(--ck-overlay-pressed);
+}
+.ck-pergunta-opcao[aria-pressed='true'] {
+  border-color: var(--ck-state-attention);
+}
+.ck-pergunta-opcao:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+.ck-pergunta-marca {
+  flex: none;
+  width: 1rem;
+  height: 1rem;
+  margin-top: 0.2rem;
+  border: 1.5px solid var(--ck-edge-functional);
+  border-radius: 4px;
+}
+.ck-pergunta-opcao[aria-pressed='true'] .ck-pergunta-marca {
+  background: var(--ck-state-attention);
+  border-color: var(--ck-state-attention);
+}
+.ck-pergunta-opcao-corpo {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.ck-pergunta-opcao-rotulo {
+  font-size: var(--ck-text-base);
+  line-height: var(--ck-leading-body);
+}
+.ck-pergunta-opcao-desc {
+  font-size: var(--ck-text-sm);
+  line-height: var(--ck-leading-body);
+  color: var(--ck-text-secondary);
+}
+.ck-pergunta-livre {
+  display: flex;
+  gap: var(--ck-space-2);
+}
+.ck-pergunta-campo {
+  flex: 1;
+  min-width: 0;
+  min-height: var(--ck-touch-min);
+  padding: 0 var(--ck-space-3);
+  font-size: var(--ck-text-md);
+  color: var(--ck-text-primary);
+  background: var(--ck-surface-canvas);
+  border: 1px solid var(--ck-edge-hairline);
+  border-radius: var(--ck-radius-chip);
+}
+.ck-pergunta-campo:focus-visible {
+  border-color: var(--ck-edge-functional);
+}
+.ck-pergunta-campo::placeholder {
+  color: var(--ck-text-secondary);
+}
+.ck-pergunta-enviar {
+  flex: none;
+  min-height: var(--ck-touch-min);
+  padding: 0 var(--ck-space-4);
+  font-size: var(--ck-text-base);
+  color: var(--ck-text-primary);
+  background: transparent;
+  border: 1px solid var(--ck-state-attention);
+  border-radius: var(--ck-radius-chip);
+  cursor: pointer;
+}
+.ck-pergunta-enviar:active {
+  background: var(--ck-overlay-pressed);
+}
+.ck-pergunta-enviar:disabled {
+  cursor: default;
+  border-color: var(--ck-edge-hairline);
+  color: var(--ck-text-secondary);
+}
+.ck-pergunta-aviso {
+  margin: var(--ck-space-2) 0 0;
+  font-size: var(--ck-text-sm);
+  color: var(--ck-state-fail);
+}

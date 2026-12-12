@@ -1,5 +1,6 @@
 // Os tipos do stream do canário: estado, opções, o controlador e a porta do
 // EventSource. Saíram de `canario-stream-controller.ts` (02/10), que os reexporta.
+import type { PerguntaPendente } from '../perguntas-do-agente.ts';
 
 import type { MessagePayload } from '@grupo_borges/cockpit-core/messages-types';
 
@@ -22,6 +23,8 @@ export type CanarioStreamState = {
    * Diferente de zero num teste de paridade é sinal, não ruído.
    */
   descartados: number;
+  /** Perguntas do agente (MCP `ask_user`) que ainda esperam o Rica. */
+  perguntas: readonly PerguntaPendente[];
 };
 
 type StreamEvent = { data: string };

@@ -1,6 +1,7 @@
 import type { MessagePayload } from '@grupo_borges/cockpit-core/messages-types';
 import { createStreamCoalescer } from '@grupo_borges/cockpit-core/stream-coalescer';
 
+import { aplicaEventoDePergunta } from '../perguntas-do-agente.ts';
 import { corridaEmVoo } from './corrida-em-voo.ts';
 import { criaPrazoDePublicacao } from './prazo-de-publicacao.ts';
 import type {
@@ -35,6 +36,7 @@ export const INITIAL_CANARIO_STREAM_STATE: CanarioStreamState = {
   isLoading: false,
   status: 'connecting',
   descartados: 0,
+  perguntas: [],
 };
 
 function buildStreamUrl(
@@ -184,7 +186,9 @@ export function createCanarioStream(
         const dado = JSON.parse(event.data);
         if (typeof dado.session_id === 'string') sessaoResolvida = dado.session_id;
       } catch { /* Replay sem sessão não prova a chegada ao destino. */ }
-      publish({ ...state, sessaoResolvida, isLoading: true, status: 'replaying' });
+      // Perguntas zeram: o servidor reenvia logo depois o que segue pendente, e
+      // a que morreu num restart da API não volta (o long-poll dela morreu junto).
+      publish({ ...state, sessaoResolvida, isLoading: true, status: 'replaying', perguntas: [] });
       armWatchdog();
     });
 
@@ -231,6 +235,16 @@ export function createCanarioStream(
         // Aviso ilegível ainda é aviso: a conversa mudou, o stream recomeça sem marco.
       }
       options.onConversaTrocada?.(dado);
+    });
+
+    nextSource.addEventListener('ask_user', (event) => {
+      if (!isCurrent()) return;
+      let dado: unknown = null;
+      try {
+        dado = JSON.parse(event.data);
+      } catch { /* Evento ilegível não muda a lista. */ }
+      const perguntas = aplicaEventoDePergunta(state.perguntas, dado);
+      if (perguntas !== state.perguntas) publish({ ...state, perguntas });
     });
 
     nextSource.addEventListener('heartbeat', () => {
