@@ -109,6 +109,12 @@ export function registraEcoPendente(
   const id = `eco-${contador}`;
   const atual = porAgente.get(slug) ?? [];
   const emMs = Date.now();
+  agendaPrazo(slug, id, emMs + prazoMs);
+  grava(slug, [...atual, { id, texto: corpo, emMs, prazoMs, ...(conteudo ? { conteudo } : {}) }]);
+  return id;
+}
+
+function agendaPrazo(slug: string, id: string, limite: number): void {
   if (!prazos.size && typeof document !== 'undefined') {
     document.addEventListener('visibilitychange', conferePrazos);
     globalThis.addEventListener?.('pageshow', conferePrazos);
@@ -116,16 +122,14 @@ export function registraEcoPendente(
   function conferir() {
     const prazo = prazos.get(id);
     if (!prazo) return;
-    const restante = emMs + prazoMs - Date.now();
+    const restante = limite - Date.now();
     if (restante <= 0) return reconciliaPendentes(slug, []);
     prazo.timer = setTimeout(conferir, restante);
     prazo.timer.unref?.();
   }
-  const timer = setTimeout(conferir, prazoMs);
+  const timer = setTimeout(conferir, limite - Date.now());
   timer.unref?.();
   prazos.set(id, { timer });
-  grava(slug, [...atual, { id, texto: corpo, emMs, prazoMs, ...(conteudo ? { conteudo } : {}) }]);
-  return id;
 }
 
 /**
@@ -148,7 +152,13 @@ export function descartaEcoPendente(slug: string, id: string): void {
   grava(slug, sobrando);
 }
 
-/** Inclui os avisos de entrega incerta até o recibo ou eco tardio. */
+export function marcaEcoIncerto(slug: string, id: string): void {
+  const lista = porAgente.get(slug);
+  if (!lista?.some(p => p.id === id && !p.incerta)) return;
+  grava(slug, lista.map(p => p.id === id ? { ...p, incerta: true } : p));
+}
+
+/** Inclui os avisos de entrega incerta até o recibo, eco tardio ou expiração. */
 export function lePrevias(slug: string): readonly EcoPendente[] {
   return porAgente.get(slug) ?? VAZIO;
 }
@@ -200,7 +210,7 @@ export function reconciliaPendentes(slug: string, mensagensReais: readonly Mensa
   for (const tempos of disponiveis.values()) tempos.sort((a, b) => a - b);
 
   const agora = Date.now();
-  const entregues: string[] = [];
+  const entregues: EcoPendente[] = [];
   const cursores = new Map<string, number>();
   const expirados: Array<() => void> = [];
   const sobrando: EcoPendente[] = [];
@@ -210,15 +220,20 @@ export function reconciliaPendentes(slug: string, mensagensReais: readonly Mensa
     while (cursor < tempos.length && tempos[cursor]! < p.emMs) cursor += 1;
     if (cursor < tempos.length) {
       cursores.set(p.texto, cursor + 1);
-      entregues.push(p.texto);
+      entregues.push(p);
       cancelaPrazo(p.id);
-    } else if (p.incerta || agora - p.emMs < p.prazoMs) {
+    } else if (agora - p.emMs < p.prazoMs) {
       sobrando.push(p);
     } else {
       const venceu = prazos.get(p.id)?.aoVencer;
       cancelaPrazo(p.id);
-      if (venceu) {
-        sobrando.push({ ...p, incerta: true });
+      if (venceu && !p.incerta) {
+        // Mais uma janela para o recibo tardio, sem mudar a data do gesto.
+        const prazoMs = p.prazoMs + PRAZO_CC_MS;
+        if (agora < p.emMs + prazoMs) {
+          sobrando.push({ ...p, prazoMs, incerta: true });
+          agendaPrazo(slug, p.id, p.emMs + prazoMs);
+        }
         expirados.push(venceu);
       }
     }
@@ -229,22 +244,16 @@ export function reconciliaPendentes(slug: string, mensagensReais: readonly Mensa
   if (!expirados.length && sobrando.length === atual.length) return;
   grava(slug, sobrando);
   for (const venceu of expirados) venceu();
-  for (const texto of entregues) {
-    for (const fn of entregas.get(slug) ?? []) fn(texto);
+  for (const { texto, id } of entregues) {
+    for (const fn of entregas.get(slug) ?? []) fn(texto, id);
   }
 }
 
-/**
- * O RECIBO DE ENTREGA, para a máquina de seis fases do composer.
- *
- * Existe para quem prova a entrega FORA do `GET /messages/stream`: sem recibo,
- * o prazo expira e a mensagem termina em âmbar dizendo *"não consegui confirmar
- * se entrou — confira no chat antes de mandar de novo. Pode duplicar."*, que é
- * falso e do tipo que convida a duplicar de verdade.
- */
-const entregas = new Map<string, Set<(texto: string) => void>>();
+/** Recibo do feed para confirmar a prévia mesmo sem resposta do POST. */
+type Recibo = (texto: string, id: string) => void;
+const entregas = new Map<string, Set<Recibo>>();
 
-export function assinaEntrega(slug: string, fn: (texto: string) => void): () => void {
+export function assinaEntrega(slug: string, fn: Recibo): () => void {
   let conjunto = entregas.get(slug);
   if (!conjunto) {
     conjunto = new Set();

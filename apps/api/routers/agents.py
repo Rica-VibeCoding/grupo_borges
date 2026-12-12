@@ -3347,6 +3347,15 @@ async def _rename_apos_clear(
     )
 
 
+_INPUT_TTL_S = 3600
+_INPUT_LIMITE = 4096
+
+
+class _TentativaInput(NamedTuple):
+    inicio: float
+    tarefa: asyncio.Task[InputResponse | HTTPException]
+
+
 @router.post("/{slug}/input", response_model=InputResponse)
 async def send_agent_input(
     slug: str, payload: InputRequest, request: Request
@@ -3365,6 +3374,45 @@ async def send_agent_input(
     - `/clear [nome]` arma `_rename_apos_clear` em background: a resposta não
       espera a sessão nova nascer, e a nova recebe sempre o nome do agente.
     """
+    state = request.app.state
+    if not hasattr(state, "tentativas_input"):
+        state.tentativas_input = {}
+    tentativas: dict[tuple[str, str], _TentativaInput] = state.tentativas_input
+    chave = (slug, payload.idempotency_key)
+
+    async def executar() -> InputResponse | HTTPException:
+        try:
+            return await _entregar_input(slug, payload, request)
+        except HTTPException as exc:
+            # Só a recusa comprovada libera a retentativa automática do composer.
+            if isinstance(exc.detail, dict) and exc.detail.get("safe_to_resend") is True:
+                del tentativas[chave]
+            return HTTPException(exc.status_code, exc.detail, exc.headers)
+        except Exception:
+            log.exception("Erro durante a entrega de /input para %s", slug)
+            return HTTPException(500, "entrega_incerta")
+
+    # No loop da API, reservar antes do primeiro await inclui POSTs simultâneos.
+    agora = time.monotonic()
+    for k, (inicio, tarefa) in list(tentativas.items()):
+        if agora - inicio >= _INPUT_TTL_S and tarefa.done():
+            del tentativas[k]
+    if chave not in tentativas:
+        if len(tentativas) >= _INPUT_LIMITE:
+            antiga = next((k for k, t in tentativas.items() if t.tarefa.done()), None)
+            if antiga is None:
+                raise HTTPException(503, "limite_de_envios_em_curso")
+            del tentativas[antiga]
+        tentativas[chave] = _TentativaInput(agora, asyncio.create_task(executar()))
+
+    # Perder a conexão não cancela a entrega compartilhada. Não guardar traceback.
+    resultado = await asyncio.shield(tentativas[chave].tarefa)
+    if isinstance(resultado, HTTPException):
+        raise HTTPException(resultado.status_code, resultado.detail, resultado.headers)
+    return resultado
+
+
+async def _entregar_input(slug: str, payload: InputRequest, request: Request) -> InputResponse:
     agent = await _get_agent_or_404(request, slug)
     db: GrupoBorgesDB = request.app.state.db
     event_boundary_id = await db.max_event_id()

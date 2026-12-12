@@ -486,11 +486,12 @@ export async function postAgentInput(
   options?: {
     fresh?: boolean;
     origin?: 'text' | 'stt' | 'voz';
+    idempotencyKey?: string;
     clientRequestId?: string;
     limpar_campo?: boolean;
   },
 ): Promise<AgentInputResponse> {
-  const idempotency_key = safeUUID();
+  const idempotency_key = options?.idempotencyKey ?? safeUUID();
   const res = await fetch(`/api/agents/${encodeURIComponent(slug)}/input`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },

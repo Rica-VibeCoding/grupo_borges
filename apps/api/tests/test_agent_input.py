@@ -143,6 +143,67 @@ def test_input_requires_idempotency_key(tmp_path: Path) -> None:
         assert response.status_code == 422
 
 
+@pytest.mark.parametrize("resultado,status", [(tmux_driver.DELIVERED, 200), (_INCERTO, 409), (RuntimeError(), 500)])
+def test_input_mesma_chave_entrega_uma_vez(tmp_path: Path, resultado, status: int) -> None:
+    app = _build_app(tmp_path)
+    pedido = {"text": "oi", "idempotency_key": "mesma"}
+    with patch.object(tmux_driver, "send_message", side_effect=[resultado] * 3) as enviar, TestClient(app) as client:
+        primeira = client.post("/api/agents/daniel/input", json=pedido)
+        segunda = client.post("/api/agents/daniel/input", json=pedido)
+        assert primeira.status_code == segunda.status_code == status
+        assert enviar.await_count == 1
+        assert segunda.json() == primeira.json()
+        client.post("/api/agents/tara/input", json=pedido)
+        client.post("/api/agents/daniel/input", json={**pedido, "idempotency_key": "nova"})
+        assert enviar.await_count == 3
+
+
+def test_input_recusa_segura_permite_retentativa(tmp_path: Path) -> None:
+    app = _build_app(tmp_path)
+    pedido = {"text": "oi", "idempotency_key": "recusa"}
+    with patch.object(tmux_driver, "send_message", side_effect=[_RECUSADO, tmux_driver.DELIVERED]) as enviar:
+        with TestClient(app) as client:
+            assert client.post("/api/agents/daniel/input", json=pedido).json()["detail"]["safe_to_resend"]
+            assert client.post("/api/agents/daniel/input", json=pedido).status_code == 200
+            assert client.post("/api/agents/daniel/input", json=pedido).status_code == 200
+            assert enviar.await_count == 2
+
+
+@pytest.mark.parametrize("desconectar", [False, True])
+def test_input_mesma_chave_em_curso(tmp_path: Path, desconectar: bool) -> None:
+    request = SimpleNamespace(app=_build_app(tmp_path))
+    pedido = agents_router.InputRequest(text="oi", idempotency_key="concorrente")
+
+    async def concorrer():
+        inicio = asyncio.Event()
+        liberar = asyncio.Event()
+
+        async def entregar(*args, **kwargs):
+            inicio.set()
+            await liberar.wait()
+            return tmux_driver.DELIVERED
+
+        async def postar():
+            return await agents_router.send_agent_input("daniel", pedido, request)
+
+        with patch.object(tmux_driver, "send_message", side_effect=entregar) as enviar:
+            primeira = asyncio.create_task(postar())
+            await asyncio.wait_for(inicio.wait(), 5)
+            segunda = asyncio.create_task(postar())
+            await asyncio.sleep(0)
+            if desconectar:
+                primeira.cancel()
+                with pytest.raises(asyncio.CancelledError):
+                    await primeira
+            liberar.set()
+            resposta = await segunda
+            assert enviar.await_count == 1
+            assert resposta == (await postar() if desconectar else await primeira)
+            assert enviar.await_count == 1
+
+    asyncio.run(concorrer())
+
+
 def test_input_stt_preserves_voice_origin_without_exposing_marker_in_draft(
     tmp_path: Path,
 ) -> None:

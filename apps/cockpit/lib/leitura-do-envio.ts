@@ -102,15 +102,7 @@ export function leRespostaDoEnvio(resposta: RespostaComFronteira): LeituraDaResp
   //
   // Por isso o destino é `nao-confirmado` e não `falhou`. A diferença não é
   // de palavra: `falhou` afirma que a mensagem não saiu daqui e oferece
-  // "tentar de novo" como o caminho óbvio — e reenviar um texto que ENTROU
-  // faz o agente rodar o mesmo comando duas vezes, que é pior que arquivo
-  // duplicado. `nao-confirmado` diz que não deu para confirmar, manda
-  // conferir no chat antes e avisa que pode duplicar; e o redutor já conta
-  // `ecosIguaisSemDono` quando o mesmo texto volta, então a máquina foi
-  // desenhada para exatamente este caso.
-  //
-  // `falhou` continua existindo e continua sendo o destino de erro HTTP
-  // real — rejeição, rede, 4xx/5xx. Só o `tmux_delivered` mudou de lado.
+  // "tentar de novo". Só sem resposta o reenvio reutiliza a chave.
   if (!resposta.tmux_delivered) return { tipo: 'sem-prova', ...recibo };
   return { tipo: 'aceita', ...recibo };
 }
@@ -118,19 +110,21 @@ export function leRespostaDoEnvio(resposta: RespostaComFronteira): LeituraDaResp
 export type LeituraDoErro =
   | { tipo: 'retentar'; atrasoMs: number }
   | { tipo: 'falhou' }
+  | { tipo: 'sem-resposta' }
+  | { tipo: 'entrega-incerta' }
   | { tipo: 'incerto'; deliveryId?: string; fronteira?: FronteiraEnvio };
 
 /** O POST que rejeitou: insistir sozinho, falha certa ou entrega incerta. */
 export function leErroDoEnvio(erro: unknown, jaTentadas: number): LeituraDoErro {
-  const rejeicaoHttp =
-    typeof erro === 'object' &&
-    erro !== null &&
-    'status' in erro &&
-    typeof erro.status === 'number';
-  const entregaIncerta =
-    rejeicaoHttp &&
-    'deliveryOutcome' in erro &&
-    erro.deliveryOutcome === 'uncertain';
+  if (typeof erro !== 'object' || erro === null || !('status' in erro) || typeof erro.status !== 'number') {
+    return { tipo: 'sem-resposta' };
+  }
+  const { status } = erro;
+  // Só a API sinaliza que a colagem pode ter ocorrido. O proxy não dá essa prova.
+  if (status >= 500 && status < 600 && 'detail' in erro && erro.detail === 'entrega_incerta') {
+    return { tipo: 'entrega-incerta' };
+  }
+  const entregaIncerta = 'deliveryOutcome' in erro && erro.deliveryOutcome === 'uncertain';
   // A RECUSA QUE PASSA SOZINHA. O back afirmou que não entregou, e a
   // condição costuma já não valer no instante seguinte — insistir aqui é
   // o que evita cobrar do Rica um gesto de conserto por algo que se
@@ -147,7 +141,6 @@ export function leErroDoEnvio(erro: unknown, jaTentadas: number): LeituraDoErro 
     const fronteira = typeof id === 'number' && Number.isSafeInteger(id) && id >= 0 ? fronteiraDo(id) : undefined;
     return { tipo: 'incerto', deliveryId, fronteira };
   }
-  // Só a rejeição HTTP com entrega não-incerta prova que o texto não saiu.
-  // Rede caída ou entrega incerta podem ter entrado mesmo assim.
-  return rejeicaoHttp && !entregaIncerta ? { tipo: 'falhou' } : { tipo: 'incerto' };
+  return status >= 400 && status < 500 && status !== 408
+    ? { tipo: 'falhou' } : { tipo: 'sem-resposta' };
 }

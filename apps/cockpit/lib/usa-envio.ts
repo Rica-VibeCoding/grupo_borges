@@ -38,7 +38,7 @@ export function usaEnvio(agentSlug: string): {
   // bolha otimista não podia esperar por isso. Quem não tiver pendência não
   // publica nada.
   useEffect(
-    () => assinaEntrega(agentSlug, (texto) => controle.confirmarPorEco(texto)),
+    () => assinaEntrega(agentSlug, controle.confirmarPorEco),
     [agentSlug, controle],
   );
 

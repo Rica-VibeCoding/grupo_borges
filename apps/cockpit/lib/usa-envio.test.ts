@@ -243,8 +243,8 @@ test('erro de rede sem resposta fica não confirmado e não abre o stream', asyn
 // O detalhe MUDOU em 15/08: um 409 que o back afirma não ter entregue passa
 // primeiro pela retentativa (ver os três testes abaixo). Este caso usa um erro
 // HTTP sem detalhe conhecido, que continua indo direto para o vermelho.
-test('rejeição HTTP do POST é falha real, e ali a tela afirma que não saiu', async () => {
-  const erro = Object.assign(new Error('coisa nova'), { status: 500 });
+test('rejeição 422 do POST é falha real, e ali a tela afirma que não saiu', async () => {
+  const erro = Object.assign(new Error('coisa nova'), { status: 422 });
   const resultados: boolean[] = [];
   const controle = createControleEnvio('tara', {
     postar: async () => {
@@ -399,7 +399,7 @@ test('tmux_delivered false vai para não confirmado, e a tela não afirma que n�
 
   const naTela = aparenciaDe(fase, 'Tara');
   assert.match(naTela.frase ?? '', /não consegui confirmar/i);
-  assert.match(naTela.frase ?? '', /duplica/i);
+  assert.match(naTela.frase ?? '', /confira no chat/i);
   assert.doesNotMatch(naTela.frase ?? '', /não saiu|não recebeu|não chegou|nada foi entregue/i);
 });
 
@@ -446,7 +446,7 @@ test('mandar de novo só atua em não confirmado e preserva a proteção de text
   assert.equal(controle.getEstado().fase, 'confirmado');
 });
 
-test('falha HTTP do reenvio desfaz a pendência otimista', async () => {
+test('HTTP 500 no reenvio continua permitindo outra tentativa', async () => {
   const fonte = fonteFake();
   const relogio = relogioFake();
   let chamadas = 0;
@@ -469,8 +469,8 @@ test('falha HTTP do reenvio desfaz a pendência otimista', async () => {
     pendenciasDesfeitas += 1;
   });
 
-  assert.equal(controle.getEstado().fase, 'falhou');
-  assert.equal(pendenciasDesfeitas, 1);
+  assert.equal(controle.getEstado().fase, 'nao-confirmado');
+  assert.equal(pendenciasDesfeitas, 0);
 });
 
 test('dispose fecha fonte, mata timers e ignora POST que termina depois', async () => {

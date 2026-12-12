@@ -66,10 +66,10 @@ describe('aceito × confirmado — o defeito de hoje é os dois parecerem a mesm
 });
 
 describe('não confirmado — diagnóstico, não erro', () => {
-  it('avisa que mandar de novo duplica: é a informação que impede o dano', () => {
+  it('o aviso de reenvio não anuncia duplicação', () => {
     const p = aparenciaDe('nao-confirmado', 'Daniel');
-    assert.match(p.frase ?? '', /duplica/i);
-    assert.match(p.anuncio, /duplicar/i);
+    assert.doesNotMatch(p.frase ?? '', /duplica/i);
+    assert.doesNotMatch(p.anuncio, /duplica/i);
   });
 
   it('não afirma entrega nem falha e manda conferir o chat', () => {

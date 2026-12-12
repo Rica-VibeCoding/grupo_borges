@@ -17,7 +17,7 @@ export type FaseEnvio =
   | 'enviando'
   | 'aceito'
   | 'confirmado'
-  | 'entrega-incerta' // Prévia vencida após aceite. A fila pode continuar.
+  | 'entrega-incerta' // Sinal explícito da API ou prévia vencida. A fila pode continuar.
   | 'nao-confirmado'
   | 'falhou';
 
@@ -47,7 +47,7 @@ export type EstadoEnvio =
     } & BaseEnvio)
   | ({
       fase: 'confirmado';
-      fronteira: FronteiraEnvio;
+      fronteira?: FronteiraEnvio;
       /**
        * `null` quando a confirmação veio de um recibo da fila ou do watcher,
        * sem um item do feed a apontar. Na fila, o eco posterior o preenche.
@@ -90,7 +90,7 @@ export type FronteiraEnvio = {
 };
 
 export type EventoEnvio =
-  | { tipo: 'enviar'; texto: string; fronteira?: FronteiraEnvio }
+  | { tipo: 'enviar'; texto: string; fronteira?: FronteiraEnvio; mesmaIntencao?: boolean }
   | {
       tipo: 'aceitar';
       agoraMs: number;
@@ -104,10 +104,13 @@ export type EventoEnvio =
    */
   | { tipo: 'enfileirar'; fronteira?: FronteiraEnvio }
   | { tipo: 'nao-confirmar'; erro: unknown; deliveryId?: string; fronteira?: FronteiraEnvio }
+  | { tipo: 'sem-resposta'; erro: unknown }
+  | { tipo: 'entrega-incerta'; erro: unknown }
   | { tipo: 'entrega-confirmada'; deliveryId: string; id: number }
   | { tipo: 'falhar'; erro: unknown }
   | {
       tipo: 'item-do-stream';
+      previaReconciliada?: boolean;
       item: { id: number; papel: string; texto: string };
     }
   | { tipo: 'previa-venceu' }
@@ -145,7 +148,8 @@ export function reduzEnvio(
       estado.fase !== 'ocioso' &&
       normalizaTextoDoEco(estado.texto) === normalizaTextoDoEco(evento.texto);
     const tentativaAnteriorIncerta =
-      (estado.fase === 'nao-confirmado' || estado.fase === 'entrega-incerta') && mesmoTextoAnterior;
+      !evento.mesmaIntencao && mesmoTextoAnterior &&
+      (estado.fase === 'nao-confirmado' || estado.fase === 'entrega-incerta');
     return {
       fase: 'enviando',
       texto: evento.texto,
@@ -182,6 +186,14 @@ export function reduzEnvio(
     // sobre uma entrega que está garantida.
     const { ecoCandidatoId: _, ...base } = estado;
     return { ...base, fase: 'confirmado', fronteira, ecoId: null, fila: true };
+  }
+
+  if (evento.tipo === 'sem-resposta' || evento.tipo === 'entrega-incerta') {
+    if (estado.fase !== 'enviando') return estado;
+    const { ecoCandidatoId, ...base } = estado;
+    if (ecoCandidatoId !== undefined) return { ...base, fase: 'confirmado', ecoId: ecoCandidatoId };
+    const fase = evento.tipo === 'sem-resposta' ? 'nao-confirmado' : 'entrega-incerta';
+    return { ...base, fase, erro: evento.erro };
   }
 
   if (evento.tipo === 'nao-confirmar') {
@@ -239,6 +251,7 @@ export function reduzEnvio(
   if (estado.fase === 'confirmado') {
     if (
       estado.fila !== true ||
+      !estado.fronteira ||
       papel !== 'user' ||
       evento.item.id <= estado.fronteira.id ||
       normalizaTextoDoEco(evento.item.texto) !== normalizaTextoDoEco(estado.texto)
@@ -254,8 +267,7 @@ export function reduzEnvio(
       estado.fase !== 'aceito' &&
       estado.fase !== 'entrega-incerta' &&
       estado.fase !== 'nao-confirmado') ||
-    estado.fronteira === undefined ||
-    evento.item.id <= estado.fronteira.id ||
+    (estado.fronteira ? evento.item.id <= estado.fronteira.id : !evento.previaReconciliada) ||
     normalizaTextoDoEco(evento.item.texto) !==
       normalizaTextoDoEco(estado.texto)
   ) {

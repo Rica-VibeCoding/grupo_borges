@@ -84,13 +84,7 @@ export type AparenciaEnvio = {
   urgencia: 'polite' | 'assertive';
 };
 
-/**
- * A frase de `nao-confirmado` é a mais importante da tela e por isso está escrita
- * aqui e não em JSX: ela é a única coisa que separa um diagnóstico útil de um
- * erro genérico. Diz (1) o que se sabe, (2) o que provavelmente aconteceu e
- * (3) qual é o custo de agir — nesta ordem, porque é a ordem em que a pessoa
- * decide. "Mandar de novo pode duplicar" é a informação que impede o dano.
- */
+/** Em `nao-confirmado`, o usuário decide se quer reenviar. */
 export function aparenciaDe(
   fase: FaseEnvio,
   nomeDoAgente: string,
@@ -183,6 +177,16 @@ export function aparenciaDe(
       };
 
     case 'entrega-incerta':
+      return {
+        filete: 'var(--ck-state-attention)',
+        assentada: false,
+        fio: 'travado',
+        frase: 'entrega incerta — confira no chat',
+        acoes: ['copiar'],
+        anuncio: `Entrega incerta. Confira no chat de ${nomeDoAgente}.`,
+        urgencia: 'assertive',
+      };
+
     case 'nao-confirmado':
       return {
         // Âmbar é o token de ESPERA HUMANO, e é literalmente o que isto é: a
@@ -194,11 +198,11 @@ export function aparenciaDe(
         // entrega foi recusada, então repetir o gesto não entrega — só ensina
         // que o botão não funciona. Fica o que resolve (destravar) e o que
         // resguarda (copiar).
-        frase: fraseDoCanal ?? 'não consegui confirmar se entrou — confira no chat antes de mandar de novo. Pode duplicar.',
+        frase: fraseDoCanal ?? 'não consegui confirmar se entrou — confira no chat antes de mandar de novo.',
         acoes: destravaMudo ? ['copiar'] : canal ? ['destravar', 'copiar'] : ['reenviar', 'copiar'],
         anuncio: canal
           ? anuncioPara(canal, nomeDoAgente)
-          : `Envio não confirmado. Confira no chat de ${nomeDoAgente} antes de mandar de novo, pois a mensagem pode duplicar.`,
+          : `Envio não confirmado. Confira no chat de ${nomeDoAgente} antes de mandar de novo.`,
         urgencia: 'assertive',
       };
 

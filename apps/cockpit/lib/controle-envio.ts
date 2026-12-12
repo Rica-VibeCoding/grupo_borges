@@ -2,6 +2,7 @@
  *  sozinha, o prazo do eco e a máquina (`envio.ts`) que a tela lê. O que a resposta
  *  quer dizer mora em `leitura-do-envio.ts`; o stream, em `observacao-do-eco.ts`. */
 
+import { safeUUID } from '@grupo_borges/cockpit-core/ids';
 import {
   estadoInicialEnvio,
   PRAZO_ECO_MS,
@@ -9,7 +10,7 @@ import {
   type EstadoEnvio,
   type EventoEnvio,
 } from './envio.ts';
-import { aoVencerEco, descartaEcoPendente, lePendentes, lePrevias, type EcoPendente } from './eco-pendente.ts';
+import { aoVencerEco, descartaEcoPendente, lePendentes, lePrevias, marcaEcoIncerto, type EcoPendente } from './eco-pendente.ts';
 import {
   leErroDoEnvio,
   leRespostaDoEnvio,
@@ -32,6 +33,7 @@ export type DependenciasEnvio = {
     agentSlug: string,
     texto: string,
     origem: OrigemEnvio,
+    chave: string,
   ) => Promise<RespostaComFronteira>;
   FonteEventos?: ConstrutorFonteEventosEnvio;
   agora?: () => number;
@@ -49,10 +51,8 @@ export type ControleEnvio = {
    *  acabou de provar que o texto não saiu daqui. */
   enviar(texto: string, aoFalhar?: () => void, origem?: OrigemEnvio, aoConcluirPost?: (aceito: boolean) => void): Promise<void>;
   reenviar(aoFalhar?: () => void): Promise<void>;
-  /** Recibo vindo de FORA do stream SSE, para quem prova a entrega por outro
-   *  caminho (`lib/eco-pendente.ts`). Sem isto a mensagem expira o prazo e
-   *  termina em âmbar, dizendo que podia não ter entrado. */
-  confirmarPorEco(texto: string): void;
+  /** O feed reconcilia a prévia pelo texto e pelo instante do envio. */
+  confirmarPorEco(texto: string, idPrevia?: string): void;
   dispose(): void;
 };
 
@@ -62,25 +62,24 @@ export function createControleEnvio(
 ): ControleEnvio {
   const postar =
     dependencias.postar ??
-    (async (slug, texto, origem) => {
+    (async (slug, texto, origem, idempotencyKey) => {
       const { postAgentInput } = await import('./acoes-no-agente.ts');
-      const resposta = await postAgentInput(slug, texto, { origin: origem });
+      const resposta = await postAgentInput(slug, texto, { origin: origem, idempotencyKey });
       if (!respostaTemFronteira(resposta)) {
         throw new Error('Resposta de envio sem event_boundary_id válido');
       }
       return resposta;
     });
-  const FonteEventos =
-    dependencias.FonteEventos ??
-    (globalThis.EventSource as unknown as
-      | ConstrutorFonteEventosEnvio
-      | undefined);
+  const FonteEventos = dependencias.FonteEventos ??
+    (globalThis.EventSource as unknown as ConstrutorFonteEventosEnvio | undefined);
   const agora = dependencias.agora ?? Date.now;
   const agendar = dependencias.agendar ?? setTimeout;
   const cancelar = dependencias.cancelar ?? clearTimeout;
   const atrasoReconexaoMs = dependencias.atrasoReconexaoMs ?? 1_000;
 
   let estado = estadoInicialEnvio;
+  let chave: string;
+  let semResposta = false;
   let descartado = false;
   let previa: EcoPendente | undefined;
   let desassinaPrazo: (() => void) | undefined;
@@ -89,16 +88,16 @@ export function createControleEnvio(
   /** A tentativa corrente preserva a origem STT até o eco voltar. */
   let origemEmVoo: OrigemEnvio = 'text';
   const ouvintes = new Set<() => void>();
+  const previaAtual = () => previa && lePrevias(agentSlug).find(p => p.id === previa?.id);
 
   function publicar(evento: EventoEnvio): void {
     if (descartado) return;
     const proximo = reduzEnvio(estado, evento);
     if (proximo === estado) return;
-    const vencida = estado.fase === 'entrega-incerta';
     estado = proximo;
     if (estado.fase === 'confirmado') {
       limparTimerPrazo();
-      if (vencida && previa) descartaEcoPendente(agentSlug, previa.id);
+      if (previa && previaAtual()?.incerta) descartaEcoPendente(agentSlug, previa.id);
       if (!estado.fila) eco.encerrar();
     }
     for (const ouvinte of ouvintes) ouvinte();
@@ -119,9 +118,9 @@ export function createControleEnvio(
   }
 
   /** Um texto do Rica voltou — pelo stream ou por recibo de fora. */
-  function publicarTexto(item: { id: number; papel: 'user' | 'fila'; texto: string }): void {
+  function publicarTexto(item: { id: number; papel: 'user' | 'fila'; texto: string }, previaReconciliada = false): void {
     const texto = origemEmVoo === 'stt' ? item.texto.replace(PREFIXO_VOZ, '') : item.texto;
-    publicar({ tipo: 'item-do-stream', item: { ...item, texto } });
+    publicar({ tipo: 'item-do-stream', item: { ...item, texto }, previaReconciliada });
   }
 
   const opcoes = { agentSlug, FonteEventos, agendar, cancelar, atrasoReconexaoMs, descartado: () => descartado };
@@ -152,11 +151,12 @@ export function createControleEnvio(
   });
 
   function prazoVencido(): void {
+    desassinaPrazo = undefined;
     if (estado.fase !== 'aceito') return;
     const { deliveryId, fronteira } = estado;
     publicar(previa ? { tipo: 'previa-venceu' } : { tipo: 'tempo-passou', agoraMs: agora() });
     if (!deliveryId) return;
-    if (previa) tardios.acompanhar(previa.id, deliveryId, fronteira);
+    if (previa && previaAtual()) tardios.acompanhar(previa.id, deliveryId, fronteira);
     else eco.observar(fronteira, deliveryId);
   }
 
@@ -165,9 +165,10 @@ export function createControleEnvio(
     if (estado.fase !== 'aceito') return;
     const agoraMs = agora();
     let limite = estado.aceitoEmMs + PRAZO_ECO_MS;
-    if (previa && lePrevias(agentSlug).includes(previa)) {
-      desassinaPrazo ??= aoVencerEco(previa.id, prazoVencido);
-      if (agoraMs >= limite) limite = previa.emMs + previa.prazoMs;
+    const atual = previaAtual();
+    if (atual?.incerta) return prazoVencido();
+    if (atual) {
+      if (agoraMs >= limite) limite = atual.emMs + atual.prazoMs;
     } else if (previa && !desassinaPrazo && agoraMs >= previa.emMs + previa.prazoMs) return prazoVencido();
     else previa = undefined;
     if (agoraMs >= limite) return prazoVencido();
@@ -179,36 +180,27 @@ export function createControleEnvio(
     aoFalhar?: () => void,
     origem: OrigemEnvio = 'text',
     aoConcluirPost?: (aceito: boolean) => void,
+    reenvio = false,
   ): Promise<void> {
-    if (
-      descartado ||
-      !texto.trim() ||
-      estado.fase === 'enviando' ||
-      estado.fase === 'aceito'
-    ) {
-      return;
-    }
+    if (descartado || !texto.trim() || estado.fase === 'enviando' || estado.fase === 'aceito') return;
     origemEmVoo = origem;
     limparTimerPrazo();
     limparTimerRetentativa();
     eco.encerrar();
-    const corpo = origem === 'stt' ? MARCA_VOZ + texto : texto;
-    previa = lePendentes(agentSlug).findLast(p => p.texto === corpo.trim());
-    publicar({ tipo: 'enviar', texto });
+    const mesmaIntencao = reenvio && semResposta;
+    semResposta = false;
+    if (!mesmaIntencao) chave = safeUUID();
+    if (!reenvio) {
+      const corpo = origem === 'stt' ? MARCA_VOZ + texto : texto;
+      previa = lePendentes(agentSlug).findLast(p => p.texto === corpo.trim());
+    }
+    // Se a rede só falhar depois dos 45 s, a prévia ainda precisa receber o eco.
+    if (previa) desassinaPrazo = aoVencerEco(previa.id, prazoVencido);
+    publicar({ tipo: 'enviar', texto, mesmaIntencao });
     await entregar(texto, aoFalhar, 0, origem, aoConcluirPost);
   }
 
-  /**
-   * O POST em si, separado de `executar` para que a retentativa não precise
-   * atravessar a guarda de entrada — que recusa `enviando`, exatamente a fase
-   * em que a espera acontece.
-   *
-   * Ficar em `enviando` durante a espera é o ponto: a porta continua recusando
-   * `envio-em-voo`, e o que o Rica escrever nesses segundos vai para a FILA, à
-   * vista, em vez de bater num vermelho que já não vale. Era esse o defeito.
-   *
-   * `aoConcluirPost` recebe o resultado depois da última tentativa.
-   */
+  /** A retentativa mantém a chave e a fase `enviando` até a última resposta. */
   async function entregar(
     texto: string,
     aoFalhar: (() => void) | undefined,
@@ -218,7 +210,7 @@ export function createControleEnvio(
   ): Promise<void> {
     let aceito: boolean | undefined;
     try {
-      const resposta = await postar(agentSlug, texto, origem);
+      const resposta = await postar(agentSlug, texto, origem, chave);
       if (descartado) return;
       const leitura = leRespostaDoEnvio(resposta);
       aceito = true;
@@ -242,6 +234,7 @@ export function createControleEnvio(
         return;
       }
       publicar({ ...leitura, tipo: 'aceitar', agoraMs: agora() });
+      if (estado.fase === 'confirmado') return;
       eco.observar(leitura.fronteira);
       armarPrazo();
     } catch (erro) {
@@ -258,6 +251,13 @@ export function createControleEnvio(
         return;
       }
       aceito = false;
+      if (leitura.tipo === 'sem-resposta' || leitura.tipo === 'entrega-incerta') {
+        semResposta = leitura.tipo === 'sem-resposta';
+        limparTimerPrazo();
+        if (previa && leitura.tipo === 'entrega-incerta') marcaEcoIncerto(agentSlug, previa.id);
+        publicar({ tipo: leitura.tipo, erro });
+        return;
+      }
       // Só `falhou` prova que não saiu; `nao-confirmado` mantém a pendência.
       if (leitura.tipo === 'falhou') aoFalhar?.();
       publicar(
@@ -281,11 +281,11 @@ export function createControleEnvio(
     },
     enviar: executar,
     async reenviar(aoFalhar?: () => void) {
-      if (estado.fase !== 'nao-confirmado' && estado.fase !== 'entrega-incerta') return;
-      await executar(estado.texto, aoFalhar, origemEmVoo);
+      if (estado.fase !== 'nao-confirmado') return;
+      await executar(estado.texto, aoFalhar, origemEmVoo, undefined, true);
     },
-    confirmarPorEco(texto) {
-      publicarTexto({ id: Date.now(), papel: 'user', texto });
+    confirmarPorEco(texto, idPrevia) {
+      publicarTexto({ id: Date.now(), papel: 'user', texto }, !!idPrevia && idPrevia === previa?.id);
     },
     dispose() {
       if (descartado) return;
