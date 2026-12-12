@@ -18,10 +18,8 @@
  * 2. **O diálogo de permissão não come a gravação.** Na primeira vez o
  *    `getUserMedia` abre um diálogo do sistema; o dedo solta pra tocar em
  *    "Permitir" e o `pointerup` chega ANTES do stream. O v1 não tem esse
- *    problema porque não usa gesto contínuo — nós usamos, então tratamos: se o
- *    dedo já soltou quando o stream chega, encerramos o stream na hora (nunca
- *    deixa o microfone aberto) e a tela pede pra segurar de novo. Sem isso, a
- *    primeira tentativa gravaria zero segundo e pareceria um botão morto.
+ *    problema porque não usa gesto contínuo. Aqui o toque curto pede a trava,
+ *    que só aparece depois que o gravador inicia.
  *
  * 3. **Piso de duração.** Áudio de milissegundos vira `stt_empty` (502) no
  *    back e a tela mostraria falha de sistema para o que foi um dedo
@@ -44,6 +42,7 @@ import { usaGestoDeVoz } from './usa-gesto-de-voz';
 export const BARRAS = 24;
 
 type Opcoes = {
+  aoIniciar: () => void;
   /** Recebe o áudio pronto. Quem chama decide o que fazer com ele (subir,
    *  descartar, guardar) — o gravador não conhece rede. */
   aoGravar: (audio: Blob) => void | Promise<void>;
@@ -76,7 +75,7 @@ export type Gravador = {
   limparImpedimento: () => void;
 };
 
-export function usaGravador({ aoGravar, aoVivo }: Opcoes): Gravador {
+export function usaGravador({ aoIniciar, aoGravar, aoVivo }: Opcoes): Gravador {
   const [fase, setFase] = useState<FaseVoz>('ociosa');
   const [segundos, setSegundos] = useState(0);
   const [niveis, setNiveis] = useState<number[]>(() => Array(BARRAS).fill(0));
@@ -161,10 +160,12 @@ export function usaGravador({ aoGravar, aoVivo }: Opcoes): Gravador {
   );
 
   const comeca = useCallback(async () => {
+    aoIniciar();
     // `mediaDevices` não existe fora de contexto seguro. No nosso caso isso
     // acontece de verdade: abrir o cockpit pelo IP 100.x em vez do nome
     // .ts.net serve a mesma tela em HTTP puro, e o microfone some sem aviso.
     if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+      solta();
       setImpedimento(impedimentoDeContexto());
       setFase('impedida');
       return;
@@ -175,6 +176,7 @@ export function usaGravador({ aoGravar, aoVivo }: Opcoes): Gravador {
     try {
       stream = await navigator.mediaDevices.getUserMedia({ audio: true });
     } catch (erro) {
+      solta();
       const diagnostico = diagnosticaMicrofone(erro);
       // MÁQUINA SEM MICROFONE não escreve nada. É o único dos diagnósticos
       // que não descreve um contratempo com saída — descreve uma máquina que
@@ -211,6 +213,7 @@ export function usaGravador({ aoGravar, aoVivo }: Opcoes): Gravador {
       montado = montaGravador(stream);
     } catch (erro) {
       stream.getTracks().forEach((t) => t.stop());
+      solta();
       setImpedimento(diagnosticaMicrofone(erro));
       setFase('impedida');
       return;
@@ -267,7 +270,7 @@ export function usaGravador({ aoGravar, aoVivo }: Opcoes): Gravador {
       segundosRef.current = contados;
       setSegundos(contados);
     }, 1000);
-  }, [aoGravar, aoVivo, desenhaOnda, solta]);
+  }, [aoIniciar, aoGravar, aoVivo, desenhaOnda, solta]);
 
   const gestoDeVoz = usaGestoDeVoz({
     fase, comeca, encerra, setFase, setGesto, setProgresso, setImpedimento,
@@ -282,9 +285,6 @@ export function usaGravador({ aoGravar, aoVivo }: Opcoes): Gravador {
     progresso,
     impedimento,
     ...gestoDeVoz,
-    limparImpedimento: () => {
-      setImpedimento(null);
-      setFase('ociosa');
-    },
+    limparImpedimento: () => setImpedimento(null),
   };
 }

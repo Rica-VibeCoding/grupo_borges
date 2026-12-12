@@ -98,7 +98,11 @@ export function usaVozDoComposer({
     aoTexto: aoTextoAoVivo,
   });
 
-  const gravador = usaGravador({ aoGravar: subirAudio, aoVivo: falaAoVivo });
+  const gravador = usaGravador({
+    aoIniciar: () => setFalhaDaFala(null),
+    aoGravar: subirAudio,
+    aoVivo: falaAoVivo,
+  });
   const faseVoz = gravador.fase;
   const segundosVoz = gravador.segundos;
   const vozAparencia = aparenciaDaVoz(faseVoz, {

@@ -47,10 +47,10 @@ describe('os modos de hoje, um a um', () => {
 });
 
 describe('precedência dentro do eixo da fala', () => {
-  it('impedido vence qualquer outra fase de voz', () => {
-    // É o único modo que pede decisão dele. Os outros passam sozinhos.
-    assert.equal(em({ faseVoz: 'impedida' }), 'impedido');
-    assert.equal(em({ faseVoz: 'gravando', falaFalhou: true }), 'impedido');
+  it('captura ativa mantém os controles mesmo com aviso de falha', () => {
+    assert.equal(em({ faseVoz: 'travada', falaFalhou: true }), 'travada');
+    assert.equal(em({ faseVoz: 'gravando', falaFalhou: true }), 'ouvindo');
+    assert.equal(em({ faseVoz: 'cancelando', falaFalhou: true }), 'ouvindo');
   });
 
   it('travada vence ouvindo — o gesto acabou, a gravação não', () => {

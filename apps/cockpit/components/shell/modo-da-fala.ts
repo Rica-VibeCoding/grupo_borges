@@ -46,19 +46,15 @@ export type ModoDaFala =
 
 export type EntradaDaFala = {
   faseVoz: FaseVoz;
-  /** `true` quando o microfone não abriu OU a transcrição falhou — os dois são
-   *  o mesmo momento do mesmo gesto e nunca coexistem (`composer.tsx:434`). */
+  /** Há aviso de falha do microfone ou da transcrição. */
   falaFalhou: boolean;
 };
 
-/**
- * A ordem dos ramos É a precedência. `impedido` encabeça porque é o único que
- * pede uma decisão do Rica; os outros passam sozinhos.
- */
+/** Um aviso nunca pode esconder os controles de uma captura em curso. */
 export function modoDaFala({ faseVoz, falaFalhou }: EntradaDaFala): ModoDaFala {
-  if (faseVoz === 'impedida' || falaFalhou) return 'impedido';
   if (faseVoz === 'travada') return 'travada';
   if (faseVoz === 'gravando' || faseVoz === 'cancelando') return 'ouvindo';
+  if (faseVoz === 'impedida' || falaFalhou) return 'impedido';
   if (faseVoz === 'pedindo' || faseVoz === 'transcrevendo') return 'transcrevendo';
   return 'repouso';
 }

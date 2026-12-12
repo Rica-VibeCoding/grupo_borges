@@ -57,8 +57,6 @@ export function usaGestoDeVoz({
       // botão — e sair do botão É o gesto de cancelar.
       e.currentTarget.setPointerCapture?.(e.pointerId);
       pressionadoRef.current = true;
-      // Um gesto anterior pode ter morrido sem passar pelo `solta` — o
-      // microfone recusado sai por `setFase('impedida')` e nada mais.
       travadaRef.current = false;
       origemRef.current = { x: e.clientX, y: e.clientY };
       gestoRef.current = 'segurando';
@@ -107,7 +105,10 @@ export function usaGestoDeVoz({
 
       if (desfecho === 'continuar') {
         travadaRef.current = true;
-        setFase('travada');
+        // Se ainda pede permissão, só o start do gravador confirma a trava.
+        setFase((anterior) =>
+          anterior === 'gravando' || anterior === 'cancelando' ? 'travada' : anterior,
+        );
         setGesto('segurando');
         setProgresso(0);
         return;
