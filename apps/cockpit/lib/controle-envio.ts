@@ -9,10 +9,11 @@ import {
   type EstadoEnvio,
   type EventoEnvio,
 } from './envio.ts';
-import { temPendencia } from './eco-pendente.ts';
+import { aoVencerEco, descartaEcoPendente, lePendentes, lePrevias, type EcoPendente } from './eco-pendente.ts';
 import {
   leErroDoEnvio,
   leRespostaDoEnvio,
+  MARCA_VOZ,
   PREFIXO_VOZ,
   respostaTemFronteira,
   type OrigemEnvio,
@@ -20,12 +21,9 @@ import {
 } from './leitura-do-envio.ts';
 import {
   criaObservacaoDoEco,
+  observaRecibosTardios,
   type ConstrutorFonteEventosEnvio,
 } from './observacao-do-eco.ts';
-
-/** Com que frequência reperguntar se o rollout já entregou. Um pouco acima do
- *  tique do poll do feed (3 s), que é quem descobre. */
-const REEXAME_ROLLOUT_MS = 3_500;
 
 type Timer = ReturnType<typeof setTimeout>;
 
@@ -84,6 +82,8 @@ export function createControleEnvio(
 
   let estado = estadoInicialEnvio;
   let descartado = false;
+  let previa: EcoPendente | undefined;
+  let desassinaPrazo: (() => void) | undefined;
   let timerPrazo: Timer | undefined;
   let timerRetentativa: Timer | undefined;
   /** A tentativa corrente preserva a origem STT até o eco voltar. */
@@ -94,11 +94,19 @@ export function createControleEnvio(
     if (descartado) return;
     const proximo = reduzEnvio(estado, evento);
     if (proximo === estado) return;
+    const vencida = estado.fase === 'entrega-incerta';
     estado = proximo;
+    if (estado.fase === 'confirmado') {
+      limparTimerPrazo();
+      if (vencida && previa) descartaEcoPendente(agentSlug, previa.id);
+      if (!estado.fila) eco.encerrar();
+    }
     for (const ouvinte of ouvintes) ouvinte();
   }
 
   function limparTimerPrazo(): void {
+    desassinaPrazo?.();
+    desassinaPrazo = undefined;
     if (timerPrazo === undefined) return;
     cancelar(timerPrazo);
     timerPrazo = undefined;
@@ -116,65 +124,54 @@ export function createControleEnvio(
     publicar({ tipo: 'item-do-stream', item: { ...item, texto } });
   }
 
+  const opcoes = { agentSlug, FonteEventos, agendar, cancelar, atrasoReconexaoMs, descartado: () => descartado };
+  const tardios = observaRecibosTardios(opcoes, (deliveryId, id) => {
+    publicar({ tipo: 'entrega-confirmada', deliveryId, id });
+  });
   const eco = criaObservacaoDoEco({
-    agentSlug,
-    FonteEventos,
-    agendar,
-    cancelar,
-    atrasoReconexaoMs,
-    descartado: () => descartado,
+    ...opcoes,
     aoTexto: (item) => {
       publicarTexto(item);
       // Confirmado pela fila NÃO encerra a observação: o eco `user` da
       // drenagem ainda precisa chegar para apagar a marca `fila` — senão o
       // composer fica preso no "entrou na fila" para sempre.
-      const cumpriu = estado.fase === 'confirmado' && estado.fila !== true;
-      if (cumpriu) limparTimerPrazo();
-      return cumpriu;
+      return estado.fase === 'confirmado' && estado.fila !== true;
     },
     aoEntrega: (deliveryId, id) => {
       publicar({ tipo: 'entrega-confirmada', deliveryId, id });
-      const cumpriu = estado.fase === 'confirmado';
-      if (cumpriu) limparTimerPrazo();
-      return cumpriu;
+      return estado.fase === 'confirmado';
     },
     retomarDe: () => {
       const aguardandoEco =
         estado.fase === 'aceito' ||
         estado.fase === 'nao-confirmado' ||
+        estado.fase === 'entrega-incerta' ||
         (estado.fase === 'confirmado' && estado.fila === true);
       return aguardandoEco && 'fronteira' in estado ? estado.fronteira : undefined;
     },
   });
 
-  /** `reexame`: o prazo já venceu com o rollout ainda entregando, e pergunta de
-   *  novo a cada `REEXAME_ROLLOUT_MS` — não é um prazo novo. */
-  function armarPrazo(reexame = false): void {
-    limparTimerPrazo();
+  function prazoVencido(): void {
     if (estado.fase !== 'aceito') return;
-    const atrasoMs = reexame
-      ? REEXAME_ROLLOUT_MS
-      : Math.max(0, estado.aceitoEmMs + PRAZO_ECO_MS - agora());
-    timerPrazo = agendar(() => {
-      timerPrazo = undefined;
-      // ENTREGA AINDA EM CURSO: os 12 s foram calibrados sobre uma amostra
-      // local de 30/07 cujo pior caso era 1,434 s, e o eco real não cabe nisso
-      // — medido em 15/08, são **18,9 s**. O alarme disparava sempre, e o texto
-      // dele manda o Rica reenviar: é assim que se produz a duplicata que ele
-      // existe para avisar.
-      //
-      // Daqui em diante os 12 s são só a CADÊNCIA do reexame; quem decide o
-      // alarme é o teto da pendência (`PRAZO_CC_MS`, com o porquê escrito lá).
-      // Expirou a pendência, o alarme volta a ser verdadeiro.
-      if (temPendencia(agentSlug)) {
-        armarPrazo(true);
-        return;
-      }
-      publicar({ tipo: 'tempo-passou', agoraMs: agora() });
-      if (estado.fase === 'nao-confirmado' && estado.deliveryId && estado.fronteira) {
-        eco.observar(estado.fronteira, estado.deliveryId);
-      }
-    }, atrasoMs);
+    const { deliveryId, fronteira } = estado;
+    publicar(previa ? { tipo: 'previa-venceu' } : { tipo: 'tempo-passou', agoraMs: agora() });
+    if (!deliveryId) return;
+    if (previa) tardios.acompanhar(previa.id, deliveryId, fronteira);
+    else eco.observar(fronteira, deliveryId);
+  }
+
+  // O feed pode consumir a prévia sem confirmar o reenvio. O controle mantém seu próprio prazo.
+  function armarPrazo(): void {
+    if (estado.fase !== 'aceito') return;
+    const agoraMs = agora();
+    let limite = estado.aceitoEmMs + PRAZO_ECO_MS;
+    if (previa && lePrevias(agentSlug).includes(previa)) {
+      desassinaPrazo ??= aoVencerEco(previa.id, prazoVencido);
+      if (agoraMs >= limite) limite = previa.emMs + previa.prazoMs;
+    } else if (previa && !desassinaPrazo && agoraMs >= previa.emMs + previa.prazoMs) return prazoVencido();
+    else previa = undefined;
+    if (agoraMs >= limite) return prazoVencido();
+    timerPrazo = agendar(armarPrazo, limite - agoraMs);
   }
 
   async function executar(
@@ -195,6 +192,8 @@ export function createControleEnvio(
     limparTimerPrazo();
     limparTimerRetentativa();
     eco.encerrar();
+    const corpo = origem === 'stt' ? MARCA_VOZ + texto : texto;
+    previa = lePendentes(agentSlug).findLast(p => p.texto === corpo.trim());
     publicar({ tipo: 'enviar', texto });
     await entregar(texto, aoFalhar, 0, origem, aoConcluirPost);
   }
@@ -282,19 +281,10 @@ export function createControleEnvio(
     },
     enviar: executar,
     async reenviar(aoFalhar?: () => void) {
-      if (estado.fase !== 'nao-confirmado') return;
+      if (estado.fase !== 'nao-confirmado' && estado.fase !== 'entrega-incerta') return;
       await executar(estado.texto, aoFalhar, origemEmVoo);
     },
     confirmarPorEco(texto) {
-      // Mesmo evento que o SSE publicaria — o redutor faz o resto, inclusive
-      // aceitar recibo TARDIO: `nao-confirmado` está na lista de fases que o
-      // eco ainda confirma. Por isso o âmbar da Tara se desfaz sozinho quando
-      // o rollout entrega, em vez de exigir que o Rica reenvie.
-      //
-      // `Date.now()` como id: o redutor exige `item.id > fronteira.id`, e a
-      // fronteira é o `event_boundary_id` do back (contador de eventos, ordens
-      // de grandeza menor que um instante em ms). Não vem do stream, então não
-      // pode colidir com o `cursor`.
       publicarTexto({ id: Date.now(), papel: 'user', texto });
     },
     dispose() {
@@ -303,6 +293,7 @@ export function createControleEnvio(
       limparTimerPrazo();
       limparTimerRetentativa();
       eco.encerrar();
+      tardios.encerrar();
       ouvintes.clear();
     },
   };

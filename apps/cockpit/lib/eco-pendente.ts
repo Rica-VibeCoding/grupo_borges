@@ -30,6 +30,7 @@ export type EcoPendente = {
   emMs: number;
   /** Quanto esta pendência pode viver — ver `PRAZO_CC_MS`. */
   prazoMs: number;
+  incerta?: true;
 };
 
 export type MensagemReal = {
@@ -40,10 +41,7 @@ export type MensagemReal = {
 /**
  * Teto de vida da bolha otimista.
  *
- * A pendência segura o prazo do alarme (`usa-envio.ts:297`), então o teto dela é
- * na prática o tempo que o Rica fica com a mensagem na tela sem ninguém dizer
- * se ela entrou. Passou disso, o envio não chegou, e manter a bolha diria que
- * chegou; quem avisa da falha é o composer, com a máquina de seis fases.
+ * Sem eco, a entrega fica incerta e a prévia deixa de segurar a fila.
  *
  * 45 s são 2,4× o eco real medido em 15/08 (18,9 s), com a mesma folga
  * proporcional que os 12 s originais tinham sobre a amostra em que foram
@@ -51,7 +49,8 @@ export type MensagemReal = {
  */
 export const PRAZO_CC_MS = 45_000;
 
-const porAgente = new Map<string, EcoPendente[]>();
+const porAgente = new Map<string, readonly EcoPendente[]>();
+const prazos = new Map<string, { timer: ReturnType<typeof setTimeout>; aoVencer?: () => void }>();
 const ouvintes = new Map<string, Set<() => void>>();
 
 /** Uma instância só para todo agente sem pendência: `[]` novo a cada leitura
@@ -60,13 +59,37 @@ const VAZIO: readonly EcoPendente[] = Object.freeze([]);
 
 let contador = 0;
 
+function conferePrazos(): void {
+  if (document.visibilityState !== 'visible') return;
+  for (const slug of porAgente.keys()) reconciliaPendentes(slug, []);
+}
+
+function cancelaPrazo(id: string): void {
+  const prazo = prazos.get(id);
+  if (!prazo) return;
+  clearTimeout(prazo.timer);
+  prazos.delete(id);
+  if (!prazos.size && typeof document !== 'undefined') {
+    document.removeEventListener('visibilitychange', conferePrazos);
+    globalThis.removeEventListener?.('pageshow', conferePrazos);
+  }
+}
+
+/** O controle acompanha só a prévia desta tentativa. */
+export function aoVencerEco(id: string, fn: () => void): () => void {
+  const prazo = prazos.get(id);
+  if (!prazo) return () => {};
+  prazo.aoVencer = fn;
+  return () => { delete prazo.aoVencer; };
+}
+
 function avisa(slug: string): void {
   for (const fn of ouvintes.get(slug) ?? []) fn();
 }
 
 function grava(slug: string, lista: readonly EcoPendente[]): void {
   if (lista.length === 0) porAgente.delete(slug);
-  else porAgente.set(slug, lista as EcoPendente[]);
+  else porAgente.set(slug, lista);
   avisa(slug);
 }
 
@@ -85,7 +108,23 @@ export function registraEcoPendente(
   contador += 1;
   const id = `eco-${contador}`;
   const atual = porAgente.get(slug) ?? [];
-  grava(slug, [...atual, { id, texto: corpo, emMs: Date.now(), prazoMs, ...(conteudo ? { conteudo } : {}) }]);
+  const emMs = Date.now();
+  if (!prazos.size && typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', conferePrazos);
+    globalThis.addEventListener?.('pageshow', conferePrazos);
+  }
+  function conferir() {
+    const prazo = prazos.get(id);
+    if (!prazo) return;
+    const restante = emMs + prazoMs - Date.now();
+    if (restante <= 0) return reconciliaPendentes(slug, []);
+    prazo.timer = setTimeout(conferir, restante);
+    prazo.timer.unref?.();
+  }
+  const timer = setTimeout(conferir, prazoMs);
+  timer.unref?.();
+  prazos.set(id, { timer });
+  grava(slug, [...atual, { id, texto: corpo, emMs, prazoMs, ...(conteudo ? { conteudo } : {}) }]);
   return id;
 }
 
@@ -105,16 +144,22 @@ export function descartaEcoPendente(slug: string, id: string): void {
   if (!atual) return;
   const sobrando = atual.filter((p) => p.id !== id);
   if (sobrando.length === atual.length) return;
+  cancelaPrazo(id);
   grava(slug, sobrando);
 }
 
-export function lePendentes(slug: string): readonly EcoPendente[] {
+/** Inclui os avisos de entrega incerta até o recibo ou eco tardio. */
+export function lePrevias(slug: string): readonly EcoPendente[] {
   return porAgente.get(slug) ?? VAZIO;
 }
 
-/** Há entrega por rollout em curso? Quem pergunta é o prazo do composer. */
+export function lePendentes(slug: string): readonly EcoPendente[] {
+  const lista = lePrevias(slug);
+  return lista.some(p => p.incerta) ? lista.filter(p => !p.incerta) : lista;
+}
+
 export function temPendencia(slug: string): boolean {
-  return (porAgente.get(slug)?.length ?? 0) > 0;
+  return lePrevias(slug).some(p => !p.incerta);
 }
 
 export function assinaPendentes(slug: string, fn: () => void): () => void {
@@ -157,22 +202,33 @@ export function reconciliaPendentes(slug: string, mensagensReais: readonly Mensa
   const agora = Date.now();
   const entregues: string[] = [];
   const cursores = new Map<string, number>();
-  const sobrando = atual.filter((p) => {
+  const expirados: Array<() => void> = [];
+  const sobrando: EcoPendente[] = [];
+  for (const p of atual) {
     const tempos = disponiveis.get(p.texto) ?? [];
     let cursor = cursores.get(p.texto) ?? 0;
     while (cursor < tempos.length && tempos[cursor]! < p.emMs) cursor += 1;
     if (cursor < tempos.length) {
       cursores.set(p.texto, cursor + 1);
       entregues.push(p.texto);
-      return false;
+      cancelaPrazo(p.id);
+    } else if (p.incerta || agora - p.emMs < p.prazoMs) {
+      sobrando.push(p);
+    } else {
+      const venceu = prazos.get(p.id)?.aoVencer;
+      cancelaPrazo(p.id);
+      if (venceu) {
+        sobrando.push({ ...p, incerta: true });
+        expirados.push(venceu);
+      }
     }
-    return agora - p.emMs < p.prazoMs;
-  });
+  }
 
   // Mesmo array quando nada saiu: sem isto, toda reconciliação notificaria os
   // assinantes e o feed remontaria à toa.
-  if (sobrando.length === atual.length) return;
+  if (!expirados.length && sobrando.length === atual.length) return;
   grava(slug, sobrando);
+  for (const venceu of expirados) venceu();
   for (const texto of entregues) {
     for (const fn of entregas.get(slug) ?? []) fn(texto);
   }
@@ -203,6 +259,7 @@ export function assinaEntrega(slug: string, fn: (texto: string) => void): () => 
 
 /** Só para teste. */
 export function limpaEcoPendente(): void {
+  for (const id of prazos.keys()) cancelaPrazo(id);
   porAgente.clear();
   ouvintes.clear();
   entregas.clear();

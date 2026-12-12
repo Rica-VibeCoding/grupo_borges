@@ -9,7 +9,7 @@ import { useEffect, useMemo, useSyncExternalStore } from 'react';
 import type { MessagePayload } from '@grupo_borges/cockpit-core/messages-types';
 import {
   assinaPendentes,
-  lePendentes,
+  lePrevias,
   reconciliaPendentes,
   type EcoPendente,
 } from '@/lib/eco-pendente.ts';
@@ -33,19 +33,9 @@ export function usaEcoOtimista(agentSlug: string, messages: MessagePayload[]) {
   // mensagem"*. A régua da NN/g põe o limite de atenção em 10 s
   // (nngroup.com/articles/response-times-3-important-limits): entregávamos
   // quase o dobro disso de nada.
-  //
-  // A pendência também segura o alarme de entrega, e isso é conserto, não
-  // efeito colateral: `PRAZO_ECO_MS` são 12 s, calibrados em 30/07 sobre uma
-  // amostra cujo pior caso era 1,434 s. Com o eco real em 18,9 s o prazo
-  // estourava ANTES da confirmação chegar, e toda mensagem para agente ocioso
-  // terminava em âmbar dizendo "não consegui confirmar se entrou — pode
-  // duplicar". Falso, e é o que pausa a fila e pendura a mensagem seguinte
-  // pedindo "enviar mesmo assim". Enquanto a pendência existe o prazo
-  // reexamina (`usa-envio.ts:297`); quando ela reconcilia, a máquina recebe o
-  // recibo por `assinaEntrega`. O teto de 3 min continua valendo para o caso
-  // em que a mensagem realmente não entrou.
+  // Quando vence, a prévia continua identificada até chegar o recibo tardio.
   const assina = useMemo(() => (fn: () => void) => assinaPendentes(agentSlug, fn), [agentSlug]);
-  const le = useMemo(() => () => lePendentes(agentSlug), [agentSlug]);
+  const le = useMemo(() => () => lePrevias(agentSlug), [agentSlug]);
   const pendentes = useSyncExternalStore(assina, le, () => SEM_PENDENCIA);
   // O ANEXO tem store próprio (`anexo-pendente.ts`): ele não segura o alarme
   // do texto, e casa pelo nome do arquivo no servidor, não pelo texto.
@@ -93,7 +83,7 @@ function criaBolhaOtimista(pendente: EcoPendente, ordinal: number): MessagePaylo
   return {
     id: ordinal,
     kind: 'user',
-    uuid: `cc-otimista-${pendente.id}`,
+    uuid: pendente.incerta ? `cc-incerta-${pendente.id}` : `cc-otimista-${pendente.id}`,
     parent_uuid: null,
     session_id: null,
     is_sidechain: false,

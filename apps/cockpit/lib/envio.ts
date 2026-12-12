@@ -17,6 +17,7 @@ export type FaseEnvio =
   | 'enviando'
   | 'aceito'
   | 'confirmado'
+  | 'entrega-incerta' // Prévia vencida após aceite. A fila pode continuar.
   | 'nao-confirmado'
   | 'falhou';
 
@@ -65,7 +66,7 @@ export type EstadoEnvio =
       fila?: true;
     } & BaseEnvio)
   | ({
-      fase: 'nao-confirmado';
+      fase: 'nao-confirmado' | 'entrega-incerta';
       fronteira?: FronteiraEnvio;
       aceitoEmMs?: number;
       erro?: unknown;
@@ -109,6 +110,7 @@ export type EventoEnvio =
       tipo: 'item-do-stream';
       item: { id: number; papel: string; texto: string };
     }
+  | { tipo: 'previa-venceu' }
   | { tipo: 'tempo-passou'; agoraMs: number };
 
 export const estadoInicialEnvio: EstadoEnvio = { fase: 'ocioso' };
@@ -127,6 +129,7 @@ function podeComecarNovoEnvio(estado: EstadoEnvio): boolean {
   return (
     estado.fase === 'ocioso' ||
     estado.fase === 'confirmado' ||
+    estado.fase === 'entrega-incerta' ||
     estado.fase === 'nao-confirmado' ||
     estado.fase === 'falhou'
   );
@@ -142,7 +145,7 @@ export function reduzEnvio(
       estado.fase !== 'ocioso' &&
       normalizaTextoDoEco(estado.texto) === normalizaTextoDoEco(evento.texto);
     const tentativaAnteriorIncerta =
-      estado.fase === 'nao-confirmado' && mesmoTextoAnterior;
+      (estado.fase === 'nao-confirmado' || estado.fase === 'entrega-incerta') && mesmoTextoAnterior;
     return {
       fase: 'enviando',
       texto: evento.texto,
@@ -192,7 +195,7 @@ export function reduzEnvio(
 
   if (evento.tipo === 'entrega-confirmada') {
     if (
-      (estado.fase !== 'aceito' && estado.fase !== 'nao-confirmado') ||
+      (estado.fase !== 'aceito' && estado.fase !== 'entrega-incerta' && estado.fase !== 'nao-confirmado') ||
       estado.deliveryId !== evento.deliveryId || estado.fronteira === undefined ||
       evento.id <= estado.fronteira.id
     ) return estado;
@@ -207,6 +210,10 @@ export function reduzEnvio(
       fase: 'falhou',
       erro: evento.erro,
     };
+  }
+
+  if (evento.tipo === 'previa-venceu') {
+    return estado.fase === 'aceito' ? { ...estado, fase: 'entrega-incerta' } : estado;
   }
 
   if (evento.tipo === 'tempo-passou') {
@@ -245,6 +252,7 @@ export function reduzEnvio(
   if (
     (estado.fase !== 'enviando' &&
       estado.fase !== 'aceito' &&
+      estado.fase !== 'entrega-incerta' &&
       estado.fase !== 'nao-confirmado') ||
     estado.fronteira === undefined ||
     evento.item.id <= estado.fronteira.id ||

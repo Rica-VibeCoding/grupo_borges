@@ -156,16 +156,34 @@ describe('temPendencia — o prazo do composer pergunta por aqui', () => {
   });
 });
 
-describe('pendência que ninguém reconcilia fica presa — e é ela que trava a porta', () => {
-  it('sem uma nova chamada de reconciliaPendentes o prazo não é checado', () => {
-    // Achado [1] da auditoria (09/08): a expiração não roda sozinha. Enquanto
-    // ninguém reconcilia, a pendência sobrevive ao próprio prazo — e é ela quem
-    // trava `porta-de-envio.ts:112`.
-    registraEcoPendente('tara', 'nunca chega');
-    const p = lePendentes('tara')[0] as { emMs: number };
-    p.emMs = Date.now() - 200_000;
+describe('prazo independente do feed', () => {
+  it('sem eco, cada prévia vence no próprio prazo e avisa o feed', (t) => {
+    t.mock.timers.enable({ apis: ['Date', 'setTimeout'] });
+    registraEcoPendente('tara', 'primeira');
+    const segunda = registraEcoPendente('tara', 'segunda', PRAZO_CC_MS + 100);
+    let avisos = 0;
+    assinaPendentes('tara', () => avisos++);
+    t.mock.timers.tick(PRAZO_CC_MS - 1);
+    assert.equal(avisos, 0);
+    t.mock.timers.tick(1);
+    assert.equal(avisos, 1);
+    assert.deepEqual(lePendentes('tara').map(p => p.id), [segunda]);
+    t.mock.timers.tick(100);
+    assert.equal(temPendencia('tara'), false);
+  });
 
-    assert.equal(temPendencia('tara'), true);
+  it('ao voltar ao primeiro plano confere o prazo mesmo com timers suspensos', (t) => {
+    t.mock.timers.enable({ apis: ['Date', 'setTimeout'] });
+    const aba = Object.assign(new EventTarget(), { visibilityState: 'visible' });
+    Object.defineProperty(globalThis, 'document', { configurable: true, value: aba });
+    t.after(() => {
+      limpaEcoPendente();
+      Reflect.deleteProperty(globalThis, 'document');
+    });
+    registraEcoPendente('tara', 'sem eco');
+    t.mock.timers.setTime(PRAZO_CC_MS + 1);
+    aba.dispatchEvent(new Event('visibilitychange'));
+    assert.equal(temPendencia('tara'), false);
   });
 
   it('reconciliar mesmo sem mensagem nova é o que expira', () => {

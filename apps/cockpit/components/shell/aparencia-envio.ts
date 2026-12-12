@@ -60,6 +60,7 @@ export type FaseEnvio =
   | 'enviando'
   | 'aceito'
   | 'confirmado'
+  | 'entrega-incerta'
   | 'nao-confirmado'
   | 'falhou';
 
@@ -181,6 +182,7 @@ export function aparenciaDe(
         urgencia: 'polite',
       };
 
+    case 'entrega-incerta':
     case 'nao-confirmado':
       return {
         // Âmbar é o token de ESPERA HUMANO, e é literalmente o que isto é: a

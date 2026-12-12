@@ -137,6 +137,11 @@ function CorpoDoItem({ item, lookup, agentSlug, estaRodando = false }: Props) {
           // bolha otimista se marca, porque só ela nasce do toque no campo.
           data-eco={item.payload.uuid?.startsWith('cc-otimista-') ? item.payload.uuid : undefined}
         >
+          {uuid?.startsWith('cc-incerta-') ? (
+            <div style={{ color: 'var(--ck-state-attention)', fontSize: 'var(--ck-text-xs)' }}>
+              entrega incerta
+            </div>
+          ) : null}
           {item.enfileirada ? (
             // O composer já avisa "entrou na fila" (usa-envio.ts:113); esta é
             // a metade do feed concordando com ele. Cai sozinha quando o eco

@@ -128,7 +128,9 @@ export function proximoDaFila(
 ): ItemDaFila | null {
   if (estado.pausa !== null) return null;
   if (fases.compact !== 'ocioso') return null;
-  if (fases.envio !== 'ocioso' && fases.envio !== 'confirmado') return null;
+  // A prévia vencida guarda o aviso no feed. Pode sair o próximo item,
+  // sem levantar uma pausa se a porta já recusou esse despacho.
+  if (fases.envio !== 'ocioso' && fases.envio !== 'confirmado' && fases.envio !== 'entrega-incerta') return null;
   return estado.itens[0] ?? null;
 }
 
