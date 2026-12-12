@@ -25,6 +25,7 @@ import { LinhaDoAgora } from '@/components/feed/linha-do-agora.tsx';
 import { desdeDaLinhaViva } from '@/components/feed/linha-viva.ts';
 import { usaLinhaVivaVencida } from '@/components/feed/linha-viva.tsx';
 import { encerraOrfas } from '@/components/feed/orfas-do-turno.ts';
+import { topoDoFeed } from '@/components/feed/topo-do-feed';
 import { decideVazio } from '@/lib/decide-vazio.ts';
 import { usaCompact } from '@/lib/compact';
 import { usaPaneDoCompact } from '@/lib/usa-pane-do-compact';
@@ -76,12 +77,16 @@ const FeedClaudeCode = memo(function FeedClaudeCode({
   // Ela vira `key` lá embaixo (padrão react.dev de reset): Feed, virtualizador
   // e classificador incremental remontam no MESMO commit em que a lista zera —
   // sem frame com conteúdo velho, sem frame vazio no meio.
-  const { messages, isRunning, status, geracao, troca, sessaoResolvida } = useCanarioStream({
+  const { messages, isRunning, status, geracao, troca, sessaoResolvida, historico, completarHistorico } = useCanarioStream({
     slug: agentSlug,
     limit: JANELA_INICIAL,
     completarAte: HISTORICO_PADRAO,
     recentes: true,
   });
+  const topo = useMemo(
+    () => topoDoFeed(historico, geracao, completarHistorico),
+    [historico, geracao, completarHistorico],
+  );
   // O FIM do `/compact` é daqui: o composer sabe quando o compact sai, mas só
   // o stream sabe quando o resumo CHEGA. A mensagem-resumo com timestamp
   // posterior ao início conclui a espera — e o `concluir` da máquina mede a
@@ -279,6 +284,7 @@ const FeedClaudeCode = memo(function FeedClaudeCode({
         data-saindo={emCurso?.fase === 'trocando' || emCurso?.fase === 'pronta' ? '' : undefined}
       >
         <Feed
+          topo={topo}
           itens={itens}
           lookup={lookupDoFeed}
           agentSlug={agentSlug}

@@ -29,11 +29,13 @@ import { CorpoDoItem } from './corpo-do-item';
 import { soPassoEmVoo } from './execucao-do-item';
 import { indiceDoGrupoEmCurso, type ItemDoFeed } from './grupo-ferramentas.ts';
 import { ALTURA_ITEM, SOBRA } from './medidas-do-feed';
+import { ALTURA_TOPO, type topoDoFeed } from './topo-do-feed';
 import { useChegadas } from './use-chegadas';
 import { useSeguirOFim } from './use-seguir-o-fim';
 
 export type FeedProps = {
   itens: readonly ItemDoFeed[];
+  topo?: ReturnType<typeof topoDoFeed>;
   lookup?: ToolResultLookup;
   /** O cartão do `/compact` lê a duração medida na máquina do agente — sem
    *  slug ele nasce estático (teste). */
@@ -44,7 +46,7 @@ export type FeedProps = {
   rodape?: ReactNode;
 };
 
-function Feed({ itens, lookup, agentSlug, estaRodando = false, rodape }: FeedProps) {
+function Feed({ itens, topo, lookup, agentSlug, estaRodando = false, rodape }: FeedProps) {
   const anteriores = useRef<readonly string[]>([]);
   const { chaves, antepostas, opcoes } = useMemo(() => janelaDoFeed(itens, anteriores.current), [itens]);
   // O cursor de escrita vai só na fala que ainda está chegando (`escrita-viva.ts`).
@@ -75,6 +77,7 @@ function Feed({ itens, lookup, agentSlug, estaRodando = false, rodape }: FeedPro
     anchorTo,
     getScrollElement: () => scrollerRef.current,
     estimateSize: () => ALTURA_ITEM,
+    paddingStart: topo ? ALTURA_TOPO : 0,
     overscan: SOBRA,
     // O ajuste de scroll de quem chega colado no fim mede dentro do commit; com flushSync o React 19 acusa erro.
     useFlushSync: false,
@@ -112,7 +115,9 @@ function Feed({ itens, lookup, agentSlug, estaRodando = false, rodape }: FeedPro
     // Re-capturar a cada rolagem é de propósito: a âncora tem de ser o item que
     // o olho está usando AGORA, não o de quando ele saiu do fim.
     ancoraRef.current = capturaAncora(faixas(), elemento.scrollTop);
-  }, [faixas, seguidor]);
+    const primeiro = virtualizer.getVirtualItemForOffset(elemento.scrollTop);
+    if (primeiro) void topo?.aoRolar(primeiro.index);
+  }, [faixas, seguidor, topo, virtualizer]);
 
   const irAoFim = useCallback(() => {
     const elemento = scrollerRef.current;
@@ -213,6 +218,13 @@ function Feed({ itens, lookup, agentSlug, estaRodando = false, rodape }: FeedPro
             boxSizing: 'border-box',
           }}
         >
+          {topo && (
+            <div className="flex items-center px-4 text-sm" style={{ height: ALTURA_TOPO, color: 'var(--ck-text-secondary)' }}>
+              {topo.carregar
+                ? <button type="button" className="h-full" onClick={topo.carregar}>Carregar anteriores</button>
+                : topo.texto}
+            </div>
+          )}
           {virtuais.map((virtual) => {
             const item = itens[virtual.index];
             const chave = String(virtual.key);

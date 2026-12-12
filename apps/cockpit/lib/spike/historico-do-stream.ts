@@ -25,7 +25,8 @@ export function criaHistorico(
       try {
         pagina = await buscaAnteriores(slug, sessao, inicio.id, limite, signal);
       } catch {
-        // Falha no histórico não interrompe o live. Tenta de novo na revisita.
+        // A próxima rolagem pode tentar de novo. Nunca publicar na geração nova.
+        if (!signal.aborted && borda === inicio) publish({ ...snapshot(), historico: { quantidade: inicio.quantidade } });
         return;
       }
       const state = snapshot();
@@ -33,6 +34,7 @@ export function criaHistorico(
       const { mensagens, temMais } = pagina;
       borda = temMais && mensagens.length
         ? { ...inicio, id: mensagens[0].id, quantidade: inicio.quantidade + mensagens.length } : null;
+      const historico = !borda ? 'inicio' : alvo > borda.quantidade ? 'carregando' : { quantidade: borda.quantidade };
 
       // Um id acima do cursor inicial chegou ao banco depois do replay.
       // Mesmo com timestamp antigo, é o live que o entrega (ou já entregou).
@@ -41,24 +43,30 @@ export function criaHistorico(
         if (inicio.cursor && m.id > inicio.cursor) continue;
         if (!porId.has(m.id)) porId.set(m.id, m);
       }
-      if (porId.size === state.messages.length) continue;
+      if (porId.size === state.messages.length) {
+        publish({ ...state, historico });
+        continue;
+      }
       const messages = [...porId.values()].sort((a, b) => hora(a) - hora(b) || a.id - b.id);
-      publish({ ...state, messages, isRunning: corridaEmVoo(false, messages) });
+      publish({ ...state, historico, messages, isRunning: corridaEmVoo(false, messages) });
     }
   }
 
   return {
     inicia(id: number, quantidade: number, cursor: number) {
       borda = { id, quantidade, cursor };
+      return { quantidade };
     },
     // Se a voz pedir mais durante a página do chat, só falta buscar a diferença.
     completar(ate: number) {
-      if (!borda || ate <= borda.quantidade) return Promise.resolve();
+      if (!borda || ate <= borda.quantidade || !snapshot().sessaoResolvida) return Promise.resolve();
       alvo = Math.max(alvo, ate);
-      emVoo ??= completa().finally(() => {
+      if (emVoo) return emVoo;
+      emVoo = completa().finally(() => {
         emVoo = undefined;
         alvo = 0;
       });
+      publish({ ...snapshot(), historico: 'carregando' });
       return emVoo;
     },
     dispose: () => aborta.abort(),

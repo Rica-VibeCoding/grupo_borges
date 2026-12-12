@@ -205,7 +205,8 @@ export function createCanarioStream(
         } catch { /* Sem cursor do servidor, vale o maior id recebido. */ }
         // Congela a borda antes do live, inclusive se ele intercalar um evento antigo.
         const primeira = cauda.values().next().value;
-        if (primeira && (total ?? cauda.size) >= limit) historico.inicia(primeira.id, cauda.size, cursorDaCauda);
+        state = { ...state, historico: primeira && (total ?? cauda.size) >= limit
+          ? historico.inicia(primeira.id, cauda.size, cursorDaCauda) : 'inicio' };
         for (const payload of cauda.values()) coalescer.push(payload);
         cauda = undefined;
       }

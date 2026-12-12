@@ -13,6 +13,8 @@ export type CanarioStreamStatus =
 
 export type CanarioStreamState = {
   messages: MessagePayload[];
+  /** Profundidade desde o replay, sem contar o que chegou pelo live. */
+  historico?: 'inicio' | 'carregando' | { quantidade: number };
   sessaoResolvida: string | null;
   isRunning: boolean;
   isLoading: boolean;
