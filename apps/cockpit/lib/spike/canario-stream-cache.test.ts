@@ -246,3 +246,50 @@ test('6: reconexão resolve a sessão nova mesmo com replay vazio e sem conversa
     cache.disposeAll();
   }
 });
+
+for (const [cenario, destino] of [
+  ['retomada de B antiga', { session_id: 'B' }],
+  ['rewind de A com o celular desconectado', { session_id: 'A', rewind_id: 902 }],
+] as const) {
+  test(`reconexão após ${cenario} descarta A e busca a cauda sem cursor`, () => {
+    const clock = timers();
+    const fake = eventSources();
+    const cache = createCanarioStreamCache();
+    const stream = cache.get({
+      slug: 'pavan', recentes: true, eventSourceConstructor: fake.EventSource,
+      setTimeoutFn: clock.setTimeout, clearTimeoutFn: clock.clearTimeout,
+      scheduleFrameFn: (cb) => clock.setTimeout(cb, 2_000), cancelFrameFn: clock.clearTimeout,
+    });
+    stream.subscribe(() => {});
+    try {
+      const a = fake.instances[0];
+      a.emit('replay-start', { session_id: 'A' });
+      a.emit('message', { ...MESSAGE, session_id: 'A', id: 900 });
+      a.emit('replay-end', { last_id: 900 });
+      a.emit('message', { ...MESSAGE, session_id: 'A', id: 901 }); // frame pendente
+      assert.deepEqual(stream.getSnapshot().messages.map(m => m.id), [900]);
+      a.onerror?.();
+      clock.advanceBy(1_000);
+
+      const tentativa = fake.instances[1];
+      assert.match(tentativa.url, /since_id=901/);
+      assert.doesNotMatch(tentativa.url, /sessionId=/);
+      tentativa.emit('replay-start', { ...destino, total: 0 });
+      tentativa.emit('replay-end', { last_id: 901 });
+      assert.deepEqual(stream.getSnapshot().messages.map(m => m.id), []);
+      assert.equal(stream.getSnapshot().geracao, 1);
+
+      const nova = fake.instances[2];
+      assert.doesNotMatch(nova.url, /since_id/);
+      assert.match(nova.url, /recentes=1/);
+      nova.emit('replay-start', destino);
+      nova.emit('message', { ...MESSAGE, session_id: destino.session_id, id: 12 });
+      nova.emit('replay-end', { last_id: 12 });
+      clock.advanceBy(2_000);
+      assert.deepEqual(stream.getSnapshot().messages.map(m => m.id), [12]);
+      assert.equal(stream.getSnapshot().sessaoResolvida, destino.session_id);
+    } finally {
+      cache.disposeAll();
+    }
+  });
+}

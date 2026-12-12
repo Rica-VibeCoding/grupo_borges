@@ -2203,6 +2203,18 @@ class GrupoBorgesDB:
             ).fetchall()
             return [row["session_id"] for row in rows]
 
+    async def latest_rewind_id(self, agent_slug: str, session_id: str | None) -> int | None:
+        """Revisão durável do feed. Busca só nos rewinds, inclusive se a cauda ficou vazia."""
+        def read():
+            with self._connect() as conn:
+                return conn.execute("""
+                    SELECT MAX(id) FROM task_events INDEXED BY idx_events_kind
+                    WHERE kind = 'cockpit:rewind' AND agent_slug = ?
+                      AND (? IS NULL OR json_extract(payload, '$.sessionId') = ?)
+                      AND json_extract(payload, '$.acao') IS NOT 'codigo'
+                """, (agent_slug, session_id, session_id)).fetchone()[0]
+        return await asyncio.to_thread(read)
+
     async def rewind_hidden_uuids(self, agent_slug: str, session_id: str | None) -> set[str]:
         return await asyncio.to_thread(self._rewind_hidden_uuids, agent_slug, session_id)
 

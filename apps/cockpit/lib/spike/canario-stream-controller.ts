@@ -6,22 +6,13 @@ import { corridaEmVoo } from './corrida-em-voo.ts';
 import { buildStreamUrl, ouveAVoltaDaPagina } from './url-e-volta-do-stream.ts';
 import { criaPrazoDePublicacao } from './prazo-de-publicacao.ts';
 import type {
-  CanarioStreamController,
-  CanarioStreamOptions,
-  CanarioStreamState,
-  ClearTimer,
-  EventSourceLike,
-  SetTimer,
-  TimerHandle,
+  CanarioStreamController, CanarioStreamOptions, CanarioStreamState,
+  ClearTimer, EventSourceLike, SetTimer, TimerHandle,
 } from './tipos-do-stream.ts';
 
 export type {
-  CanarioStreamController,
-  CanarioStreamOptions,
-  CanarioStreamState,
-  CanarioStreamStatus,
-  EventSourceConstructor,
-  EventSourceLike,
+  CanarioStreamController, CanarioStreamOptions, CanarioStreamState,
+  CanarioStreamStatus, EventSourceConstructor, EventSourceLike,
 } from './tipos-do-stream.ts';
 
 export const INITIAL_CANARIO_STREAM_STATE: CanarioStreamState = {
@@ -39,13 +30,9 @@ export function createCanarioStream(
 ): CanarioStreamController {
   const reconnectDelayMs = options.reconnectDelayMs ?? 1_000;
   const heartbeatTimeoutMs = options.heartbeatTimeoutMs ?? 35_000;
-  const schedule: SetTimer =
-    options.setTimeoutFn ??
-    ((callback, delayMs) =>
-      setTimeout(callback, delayMs) as unknown as TimerHandle);
-  const cancel: ClearTimer =
-    options.clearTimeoutFn ??
-    ((handle) => clearTimeout(handle));
+  const schedule: SetTimer = options.setTimeoutFn ??
+    ((callback, delayMs) => setTimeout(callback, delayMs) as unknown as TimerHandle);
+  const cancel: ClearTimer = options.clearTimeoutFn ?? ((handle) => clearTimeout(handle));
 
   let state = INITIAL_CANARIO_STREAM_STATE;
   let source: EventSourceLike | null = null;
@@ -54,6 +41,7 @@ export function createCanarioStream(
   let disposed = false;
   let generation = 0;
   let cursorDaCauda = 0;
+  let rewindId = 0;
   const listeners = new Set<() => void>();
 
   function publish(next: CanarioStreamState): void {
@@ -64,7 +52,7 @@ export function createCanarioStream(
 
   // Janela coberta no Chrome pausa rAF; texto para voz não pode esperar o próximo desenho.
   const prazo = criaPrazoDePublicacao(() => coalescer.flushNow(), schedule, cancel);
-  const coalescer = createStreamCoalescer<MessagePayload>({
+  const criaCoalescer = () => createStreamCoalescer<MessagePayload>({
     schedule: options.scheduleFrameFn,
     cancel: options.cancelFrameFn,
     idOf: (message) => message.id,
@@ -82,6 +70,7 @@ export function createCanarioStream(
       publish({ ...state, messages, isRunning });
     },
   });
+  let coalescer = criaCoalescer();
   const ultimoId = () => Math.max(cursorDaCauda, coalescer.lastId() ?? 0) || undefined;
 
   function clearWatchdog(): void {
@@ -100,10 +89,8 @@ export function createCanarioStream(
   }
 
   function closeSource(): void {
-    if (source !== null) {
-      source.close();
-      source = null;
-    }
+    source?.close();
+    source = null;
   }
 
   function reconnect(): void {
@@ -126,11 +113,12 @@ export function createCanarioStream(
     // conexão EventSource aberta, inclusive durante troca de rede/retry.
     closeSource();
     const connectionGeneration = ++generation;
+    const sinceId = ultimoId();
     const streamUrl = buildStreamUrl(
       options.slug,
       options.sessionId,
       options.limit ?? 500,
-      ultimoId(),
+      sinceId,
       options.recentes ?? false,
     );
     const nextSource = new options.eventSourceConstructor(streamUrl);
@@ -144,14 +132,27 @@ export function createCanarioStream(
 
     nextSource.addEventListener('replay-start', (event) => {
       if (!isCurrent()) return;
-      coalescer.beginReplay();
-      if (options.recentes && ultimoId() === undefined) cauda = new Map();
       prazo.cancela();
       let sessaoResolvida: string | null = null;
+      let revisao = 0;
       try {
         const dado = JSON.parse(event.data);
         if (typeof dado.session_id === 'string') sessaoResolvida = dado.session_id;
+        if (Number.isSafeInteger(dado.rewind_id)) revisao = dado.rewind_id;
       } catch { /* Replay sem sessão não prova a chegada ao destino. */ }
+      // A API já filtrou pelo cursor antigo. O cache descarta também o lote
+      // pendente e pede outra cauda, sem fixar a sessão que o desktop deixou.
+      if (sinceId !== undefined && (sessaoResolvida !== state.sessaoResolvida || revisao !== rewindId)) {
+        if (options.onSessionReset) return options.onSessionReset();
+        coalescer.dispose();
+        coalescer = criaCoalescer();
+        cursorDaCauda = 0;
+        publish({ ...state, messages: [], sessaoResolvida: null, isRunning: false, status: 'connecting' });
+        return connect();
+      }
+      rewindId = revisao;
+      coalescer.beginReplay();
+      if (options.recentes && ultimoId() === undefined) cauda = new Map();
       // Perguntas zeram: o servidor reenvia logo depois o que segue pendente, e
       // a que morreu num restart da API não volta (o long-poll dela morreu junto).
       publish({ ...state, sessaoResolvida, isLoading: true, status: 'replaying', perguntas: [] });

@@ -3074,7 +3074,11 @@ async def stream_agent_messages(
         last_session_scan = time.monotonic()
 
         try:
+            rewind_id = None
             try:
+                # Depois de assinar os resets e antes de ler a cauda, para não
+                # atribuir a um replay antigo a revisão de um rewind concorrente.
+                rewind_id = await db.latest_rewind_id(slug, resolved_session_id)
                 replay_events = await db.list_jsonl_message_events(
                     slug,
                     session_id=resolved_session_id,
@@ -3090,10 +3094,10 @@ async def stream_agent_messages(
                     {"code": "sqlite_operational_error", "detail": str(e)},
                 )
 
-            yield _sse_json(
-                "replay-start",
-                {"session_id": resolved_session_id, "total": len(replay_events)},
-            )
+            inicio = {"session_id": resolved_session_id, "total": len(replay_events)}
+            if rewind_id is not None:
+                inicio["rewind_id"] = rewind_id
+            yield _sse_json("replay-start", inicio)
             for index, event in enumerate(replay_events, start=1):
                 if await request.is_disconnected():
                     return

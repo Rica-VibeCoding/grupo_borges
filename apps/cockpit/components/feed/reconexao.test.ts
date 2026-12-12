@@ -96,6 +96,33 @@ function streamDeTeste() {
 }
 
 describe('reconexão — o feed não duplica nem desordena', () => {
+  it('sem cache, refaz a cauda só quando muda a revisão da mesma sessão', () => {
+    const { controlador, corre } = streamDeTeste();
+    const primeira = FonteFalsa.instancias[0];
+    primeira.emite('replay-start', { session_id: 'sessao', rewind_id: 10 });
+    primeira.emite('message', evento(11, 'depois do primeiro rewind'));
+    primeira.emite('replay-end', { last_id: 15 });
+    primeira.onerror?.();
+    corre();
+    const segunda = FonteFalsa.instancias.at(-1)!;
+    assert.match(segunda.url, /since_id=15/);
+    segunda.emite('replay-start', { session_id: 'sessao', rewind_id: 10 });
+    segunda.emite('replay-end');
+    assert.deepEqual(controlador.getSnapshot().messages.map(m => m.id), [11]);
+    segunda.onerror?.();
+    corre();
+    const terceira = FonteFalsa.instancias.at(-1)!;
+    terceira.emite('replay-start', { session_id: 'sessao', rewind_id: 16 });
+    assert.deepEqual(controlador.getSnapshot().messages.map(m => m.id), []);
+    const nova = FonteFalsa.instancias.at(-1)!;
+    assert.doesNotMatch(nova.url, /since_id/);
+    nova.emite('replay-start', { session_id: 'sessao', rewind_id: 16 });
+    nova.emite('message', evento(9, 'mantida'));
+    nova.emite('replay-end', { last_id: 9 });
+    assert.deepEqual(controlador.getSnapshot().messages.map(m => m.id), [9]);
+    controlador.dispose();
+  });
+
   it('preserva a resposta recente de id menor no replay após reinício da API', () => {
     const { controlador, corre } = streamDeTeste();
     const fonte = FonteFalsa.instancias[0];

@@ -535,6 +535,32 @@ async def test_messages_stream_since_id_returns_only_newer_events(tmp_path: Path
 
 
 @pytest.mark.asyncio
+async def test_reconexao_informa_rewind_da_sessao_mesmo_sem_mensagens(tmp_path: Path) -> None:
+    app, db = _build_app(tmp_path)
+    _insert_jsonl(db, uuid="mantida")
+    cursor = _insert_jsonl(db, uuid="removida")
+    rewind_id = db._insert_task_event("cockpit:rewind", None, "daniel", None, {
+        "sessionId": "sess-a", "acao": "conversa", "ocultos": ["removida"],
+    }, None)
+    for sessao, acao in [("sess-b", "conversa"), ("sess-a", "codigo")]:
+        db._insert_task_event("cockpit:rewind", None, "daniel", None, {
+            "sessionId": sessao, "acao": acao, "ocultos": [],
+        }, None)
+
+    # Conexão nova, sem depender do aviso de reset em memória.
+    app, _ = _build_app(tmp_path)
+    _, _, events = await _drive_stream(
+        app, session_id="sess-a", since_id=cursor, stop_after="replay-end",
+    )
+    assert events[0][1] == {"session_id": "sess-a", "total": 0, "rewind_id": rewind_id}
+    _, _, cauda = await _drive_stream(
+        app, session_id="sess-a", recentes=True, stop_after="replay-end",
+    )
+    assert cauda[0][1]["rewind_id"] == rewind_id
+    assert [m["uuid"] for name, m in cauda if name == "message"] == ["mantida"]
+
+
+@pytest.mark.asyncio
 async def test_messages_stream_since_id_greater_than_max_returns_empty_replay(
     tmp_path: Path,
 ) -> None:
