@@ -8,9 +8,11 @@
  * - Espera: `troca-em-curso.ts` conduz; este hook entrega o evento e a sessão
  *   resolvida. O leitor do `/operacao` é único, mesmo com a gaveta aberta.
  */
-import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { MessagePayload } from '@grupo_borges/cockpit-core/messages-types';
+import { leConversaEmUsoGuardada, publicaConversaEmUso, relerConversaEmUso } from '@/lib/conversa-em-uso';
 import { guardaMarco, marcoGuardado, marcoValeAqui, type ConversaTrocada } from '@/lib/conversa-trocada';
+import { pedeReleituraDaFrota } from '@/lib/frota-releitura';
 import { usaTrocaEmCurso } from '@/lib/usa-troca-em-curso';
 import { assinaTrocaNoChat, conversaTrocada, confereTroca, leTrocaNoChat, sessaoDaTroca as sessao, type TrocaNoChat } from '@/lib/troca-em-curso';
 
@@ -33,6 +35,21 @@ export function usaTrocaNoChat(
   useEffect(() => {
     confereTroca(agentSlug, { sessao: sessaoResolvida });
   }, [agentSlug, acompanhamento?.clienteId, acompanhamento?.fase, acompanhamento?.entrou, sessaoResolvida]);
+
+  // Outra aba pode trocar a conversa sem operação local. O replay confirma a
+  // sessão mesmo se o evento se perdeu. O null entre dois replays é transitório.
+  const ultima = useRef<{ slug: string; sessao: string } | null>(null);
+  useEffect(() => {
+    if (!sessaoResolvida) return;
+    const anterior = ultima.current;
+    ultima.current = { slug: agentSlug, sessao: sessaoResolvida };
+    if (anterior?.slug !== agentSlug || anterior.sessao === sessaoResolvida) return;
+    if (leConversaEmUsoGuardada(agentSlug)?.id !== sessaoResolvida) {
+      publicaConversaEmUso(agentSlug, null);
+      relerConversaEmUso(agentSlug);
+    }
+    pedeReleituraDaFrota();
+  }, [agentSlug, sessaoResolvida]);
 
   const [guardado] = useState(() => marcoGuardado(sessao(), agentSlug));
   // O guardado só vale com prova: sem mensagem ainda, a página pode estar

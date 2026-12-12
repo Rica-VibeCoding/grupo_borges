@@ -5,6 +5,9 @@ import * as acoes from './acoes-de-conversa.ts';
 import { estadoDaTroca } from './estado-da-troca.ts';
 import * as chat from '../../lib/troca-em-curso.ts';
 import * as marcos from '../../lib/conversa-trocada.ts';
+import * as emUso from '../../lib/conversa-em-uso.ts';
+import * as atividade from '../../lib/frota-activity.ts';
+import * as releitura from '../../lib/frota-releitura.ts';
 
 export const drena = () => new Promise<void>((resolve) => setImmediate(resolve));
 export function pendente<T>() {
@@ -38,6 +41,7 @@ export function monta(arquivo: string, nome: string, rede: Partial<typeof api> =
       return [valores[i], (v: any) => { valores[i] = typeof v === 'function' ? v(valores[i]) : v; }];
     },
     useMemo: memoriza,
+    useCallback: (fn: unknown, deps: unknown[]) => memoriza(() => fn, deps),
     useSyncExternalStore: (_assina: unknown, snapshot: () => unknown) => snapshot(),
     useEffect: (fn: () => (() => void) | void, deps?: unknown[]) => {
       const i = indice++;
@@ -67,6 +71,9 @@ export function monta(arquivo: string, nome: string, rede: Partial<typeof api> =
       sessaoDaTroca: () => guarda,
     };
     if (n.endsWith('conversa-trocada')) return marcos;
+    if (n.endsWith('conversa-em-uso')) return emUso;
+    if (n.endsWith('frota-activity')) return atividade;
+    if (n.endsWith('frota-releitura')) return releitura;
     throw new Error(`import inesperado: ${n}`);
   };
   new Function('require', 'exports', compilado)(requer, modulo.exports);
