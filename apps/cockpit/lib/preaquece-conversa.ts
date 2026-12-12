@@ -18,11 +18,8 @@
  * navegação. Quando o feed monta, o cache já tem o que chegou e o
  * `useSyncExternalStore` devolve mensagens no primeiro render — sem o branco.
  *
- * Nada disso cria conexão a mais: o `canarioStreamCache` é global, guarda por
- * `slug|sessionId|limit|recentes` e derruba o stream sozinho após 30s sem
- * ninguém inscrito. Toque que não vira navegação (rede fora, toque desfeito)
- * fecha sozinho nesse prazo — e é o MESMO prazo que já segurava a conversa
- * anterior durante a troca, medido em `conta-eventsources.py`.
+ * O cache compartilha o SSE por agente, sessão e recorte. Sem leitor,
+ * fecha a conexão em 4s e guarda as mensagens e o cursor por 30s.
  */
 
 import { canarioStreamCache } from './spike/canario-stream-cache.ts';

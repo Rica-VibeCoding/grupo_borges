@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 
 import type { Estado } from '@/lib/conversa/tipos';
-import type { CanarioStreamState } from '@/lib/spike/canario-stream-controller';
+import type { useCanarioStream } from '@/lib/spike/use-canario-stream';
 
 import {
   chaveDaRetomada,
@@ -56,7 +56,7 @@ export function useRetomadaDaConversa({
   ocupadoNaFrota,
 }: {
   slug: string;
-  stream: Pick<CanarioStreamState, 'messages' | 'isRunning' | 'status'>;
+  stream: ReturnType<typeof useCanarioStream>;
   estado: Estado;
   sessaoAtivaRef: RefObject<boolean>;
   /** A frota diz "trabalhando": conta como turno em voo mesmo com o dele fechado (subagente). */
@@ -64,6 +64,7 @@ export function useRetomadaDaConversa({
 }) {
   const chave = chaveDaRetomada(slug);
   const [lido, setLido] = useState<Guardado | null>(null);
+  const [conferida, setConferida] = useState<number | null>(null);
   const marcaRef = useRef<Guardado | null>(null);
   const entregueAteRef = useRef(0);
   /* O id do texto que a máquina recebe agora; `virouVoz` o consome quando ela manda falar. */
@@ -77,6 +78,20 @@ export function useRetomadaDaConversa({
     marcaRef.current = g;
     setLido(g);
   }, [chave]);
+
+  // Só a retomada após recarga precisa olhar além da cauda. O toque espera
+  // essa página para não pular a primeira parte da resposta ainda não ouvida.
+  const { completarHistorico, geracao, messages, status } = stream;
+  const buscando = estado === 'parado' && status === 'live' && lido !== null &&
+    conferida !== geracao && messages.length > 0 && messages[0].id > lido.ouvidoAte;
+  useEffect(() => {
+    if (!buscando || !completarHistorico) return;
+    let vigente = true;
+    void completarHistorico(geracao, 500).then(() => {
+      if (vigente) setConferida(geracao);
+    });
+    return () => { vigente = false; };
+  }, [buscando, completarHistorico, geracao]);
 
   const grava = useCallback(
     (ouvidoAte: number) => {
@@ -158,5 +173,5 @@ export function useRetomadaDaConversa({
     [estado, lido, ocupadoNaFrota, stream.isRunning, stream.messages, stream.status],
   );
 
-  return { retomada, comeca, retoma, ouviu, entrega, virouVoz, descartou, apaga };
+  return { retomada, buscando, comeca, retoma, ouviu, entrega, virouVoz, descartou, apaga };
 }

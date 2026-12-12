@@ -3,7 +3,8 @@ import { createStreamCoalescer } from '@grupo_borges/cockpit-core/stream-coalesc
 
 import { aplicaEventoDePergunta } from '../perguntas-do-agente.ts';
 import { corridaEmVoo } from './corrida-em-voo.ts';
-import { buildStreamUrl, buscaAnteriores, ouveAVoltaDaPagina } from './url-e-volta-do-stream.ts';
+import { criaHistorico, hora } from './historico-do-stream.ts';
+import { buildStreamUrl, ouveAVoltaDaPagina } from './url-e-volta-do-stream.ts';
 import { criaPrazoDePublicacao } from './prazo-de-publicacao.ts';
 import type {
   CanarioStreamController, CanarioStreamOptions, CanarioStreamState,
@@ -14,8 +15,6 @@ export type {
   CanarioStreamController, CanarioStreamOptions, CanarioStreamState,
   CanarioStreamStatus, EventSourceConstructor, EventSourceLike,
 } from './tipos-do-stream.ts';
-
-const hora = (m: MessagePayload) => Date.parse(m.timestamp) || m.created_at * 1000;
 
 export const INITIAL_CANARIO_STREAM_STATE: CanarioStreamState = {
   messages: [],
@@ -42,11 +41,11 @@ export function createCanarioStream(
   let reconnectTimer: TimerHandle | undefined;
   let watchdogTimer: TimerHandle | undefined;
   let disposed = false;
+  let paused = false;
   let generation = 0;
   let cursorDaCauda = 0;
   let rewindId = 0;
-  let borda: { id: number; quantidade: number } | null = null;
-  const historico = new AbortController();
+  const historico = criaHistorico(options.slug, () => state, publish);
   const listeners = new Set<() => void>();
 
   function publish(next: CanarioStreamState): void {
@@ -97,12 +96,18 @@ export function createCanarioStream(
     source = null;
   }
 
-  function reconnect(): void {
-    if (disposed || reconnectTimer !== undefined) return;
+  function disconnect(): void {
     generation += 1;
     closeSource();
     clearWatchdog();
     prazo.cancela();
+    if (reconnectTimer !== undefined) cancel(reconnectTimer);
+    reconnectTimer = undefined;
+  }
+
+  function reconnect(): void {
+    if (disposed || paused || reconnectTimer !== undefined) return;
+    disconnect();
     publish({ ...state, isLoading: false, status: 'reconnecting' });
     reconnectTimer = schedule(() => {
       reconnectTimer = undefined;
@@ -111,7 +116,7 @@ export function createCanarioStream(
   }
 
   function connect(): void {
-    if (disposed) return;
+    if (disposed || paused) return;
 
     // Fecha defensivamente antes de criar: a invariável é no máximo uma
     // conexão EventSource aberta, inclusive durante troca de rede/retry.
@@ -191,8 +196,7 @@ export function createCanarioStream(
         } catch { /* Sem cursor do servidor, vale o maior id recebido. */ }
         // Congela a borda antes do live, inclusive se ele intercalar um evento antigo.
         const primeira = cauda.values().next().value;
-        borda = primeira && (total ?? cauda.size) >= limit
-          ? { id: primeira.id, quantidade: cauda.size } : null;
+        if (primeira && (total ?? cauda.size) >= limit) historico.inicia(primeira.id, cauda.size, cursorDaCauda);
         for (const payload of cauda.values()) coalescer.push(payload);
         cauda = undefined;
       }
@@ -250,30 +254,18 @@ export function createCanarioStream(
 
   return {
     getSnapshot: () => state,
-    async completarHistorico(ate) {
-      const sessao = state.sessaoResolvida;
-      if (!borda || !sessao || ate <= borda.quantidade || disposed) return;
-      const inicio = borda;
-      borda = null;
-      let pagina: MessagePayload[];
-      try {
-        pagina = await buscaAnteriores(options.slug, sessao, inicio.id, ate - inicio.quantidade, historico.signal);
-      } catch {
-        // Falha no histórico não interrompe o live. Tenta de novo na revisita.
-        if (!disposed && state.sessaoResolvida === sessao) borda = inicio;
-        return;
-      }
-      if (disposed || state.sessaoResolvida !== sessao || !pagina.length) return;
-      // Um id acima do cursor inicial chegou ao banco depois do replay.
-      // Mesmo com timestamp antigo, é o live que o entrega (ou já entregou).
-      const porId = new Map(state.messages.map(m => [m.id, m]));
-      for (const m of pagina) {
-        if (cursorDaCauda && m.id > cursorDaCauda) continue;
-        if (!porId.has(m.id)) porId.set(m.id, m);
-      }
-      if (porId.size === state.messages.length) return;
-      const messages = [...porId.values()].sort((a, b) => hora(a) - hora(b) || a.id - b.id);
-      publish({ ...state, messages, isRunning: corridaEmVoo(false, messages) });
+    completarHistorico: historico.completar,
+    pause() {
+      if (disposed || paused) return;
+      paused = true;
+      disconnect();
+      coalescer.flushNow();
+      publish({ ...state, isLoading: false, status: 'reconnecting' });
+    },
+    resume() {
+      if (!paused || disposed) return;
+      paused = false;
+      connect();
     },
     subscribe(listener) {
       listeners.add(listener);
@@ -282,16 +274,9 @@ export function createCanarioStream(
     dispose() {
       if (disposed) return;
       disposed = true;
-      historico.abort();
-      generation += 1;
-      closeSource();
-      clearWatchdog();
-      if (reconnectTimer !== undefined) {
-        cancel(reconnectTimer);
-        reconnectTimer = undefined;
-      }
+      historico.dispose();
+      disconnect();
       coalescer.dispose();
-      prazo.cancela();
       paraDeOuvirAVolta();
       listeners.clear();
     },

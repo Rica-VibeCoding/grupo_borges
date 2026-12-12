@@ -20,6 +20,7 @@ export {
 
 export type UseCanarioStreamOptions = {
   slug: string;
+  ativo?: boolean;
   sessionId?: string | null;
   limit?: number;
   completarAte?: number;
@@ -35,6 +36,7 @@ const SERVER_STORE = {
 
 export function useCanarioStream({
   slug,
+  ativo = true,
   sessionId,
   limit = 500,
   completarAte,
@@ -45,7 +47,7 @@ export function useCanarioStream({
     (globalThis.EventSource as unknown as EventSourceConstructor | undefined);
 
   const store = useMemo(() => {
-    if (!EventSourceImpl) return SERVER_STORE;
+    if (!ativo || !EventSourceImpl) return SERVER_STORE;
     return canarioStreamCache.get({
       slug,
       sessionId,
@@ -53,7 +55,7 @@ export function useCanarioStream({
       recentes,
       eventSourceConstructor: EventSourceImpl,
     });
-  }, [EventSourceImpl, limit, recentes, sessionId, slug]);
+  }, [ativo, EventSourceImpl, limit, recentes, sessionId, slug]);
 
   const snapshot = useSyncExternalStore(
     store.subscribe,
@@ -69,5 +71,8 @@ export function useCanarioStream({
     });
     return () => cancelAnimationFrame(frame);
   }, [store, geracao, status, completarAte]);
-  return snapshot;
+  return useMemo(() => ({
+    ...snapshot,
+    completarHistorico: 'completarHistorico' in store ? store.completarHistorico : undefined,
+  }), [snapshot, store]);
 }

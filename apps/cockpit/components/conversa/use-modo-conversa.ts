@@ -5,8 +5,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { destravaNoGesto, estaTocando } from '@/components/feed/reprodutor-unico';
 import { avanca, inicial } from '@/lib/conversa/maquina';
 import { type Conversa, type Efeito, type Evento } from '@/lib/conversa/tipos';
+import { JANELA_INICIAL } from '@/lib/preaquece-conversa';
 import { useCanarioStream } from '@/lib/spike/use-canario-stream';
-
 import { freiaZe, ligaDetector } from './efeitos-assincronos';
 import { ferramentaEmCurso } from './estado-da-vez';
 import { comParcial, FALA_VAZIA, falaDepois, type FalaDaVez } from './fala-da-vez';
@@ -53,7 +53,7 @@ export function useModoConversa(slug: string, fone: boolean, mudo = false, foraD
   const despachaRef = useRef<(evento: Evento) => void>(() => {});
   const executaEfeitoRef = useRef<(efeito: Efeito) => void>(() => {});
 
-  const stream = useCanarioStream({ slug, limit: 500, recentes: true });
+  const stream = useCanarioStream({ slug, ativo: !foraDaTela, limit: JANELA_INICIAL, recentes: true });
   const isRunningRef = useRef(stream.isRunning);
   isRunningRef.current = stream.isRunning;
   const ferramenta = useMemo(() => ferramentaEmCurso(stream.messages), [stream.messages]);
@@ -271,7 +271,7 @@ export function useModoConversa(slug: string, fone: boolean, mudo = false, foraD
 
   return {
     conversa,
-    preparacao: detector.preparacao,
+    preparacao: retomada.buscando ? 'preparando' : detector.preparacao,
     erroPreparacao: detector.erroPreparacao,
     tempoCargaMs: detector.tempoCargaMs,
     falaDetectada: detector.falaDetectada,

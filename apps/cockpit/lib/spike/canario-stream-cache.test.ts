@@ -74,21 +74,12 @@ function eventSources() {
   return { EventSource: FakeEventSource, instances };
 }
 
-test('revisita dentro do TTL preserva histórico e reutiliza a conexão', () => {
+test('revisita imediata preserva histórico e reutiliza a conexão', () => {
   const clock = timers();
   const fake = eventSources();
-  const cache = createCanarioStreamCache({
-    setTimeoutFn: clock.setTimeout,
-    clearTimeoutFn: clock.clearTimeout,
-  });
-  const options = {
-    slug: 'pavan',
-    limit: 1000,
-    recentes: true,
-    eventSourceConstructor: fake.EventSource,
-    setTimeoutFn: clock.setTimeout,
-    clearTimeoutFn: clock.clearTimeout,
-  };
+  const tempo = { setTimeoutFn: clock.setTimeout, clearTimeoutFn: clock.clearTimeout };
+  const cache = createCanarioStreamCache(tempo);
+  const options = { ...tempo, slug: 'pavan', limit: 1000, recentes: true, eventSourceConstructor: fake.EventSource };
 
   const stream = cache.get(options);
   const unsubscribe = stream.subscribe(() => {});
@@ -97,7 +88,7 @@ test('revisita dentro do TTL preserva histórico e reutiliza a conexão', () => 
   fake.instances[0].emit('replay-end');
   unsubscribe();
 
-  clock.advanceBy(CANARIO_STREAM_IDLE_TTL_MS - 1);
+  clock.advanceBy(2_000);
   assert.equal(fake.instances[0].closed, false);
   const revisita = cache.get(options);
   assert.equal(revisita, stream);
@@ -118,28 +109,41 @@ test('revisita dentro do TTL preserva histórico e reutiliza a conexão', () => 
   assert.equal(clock.pending(), 0);
 });
 
-test('último unsubscribe fecha o EventSource depois do TTL ocioso', () => {
+test('sem leitor fecha em até 5s, guarda por 30s e retoma só o intervalo pelo cursor', () => {
   const clock = timers();
   const fake = eventSources();
-  const cache = createCanarioStreamCache({
-    setTimeoutFn: clock.setTimeout,
-    clearTimeoutFn: clock.clearTimeout,
-  });
-  const stream = cache.get({
-    slug: 'pavan',
-    eventSourceConstructor: fake.EventSource,
-    setTimeoutFn: clock.setTimeout,
-    clearTimeoutFn: clock.clearTimeout,
-  });
-  const unsubscribe = stream.subscribe(() => {});
-
-  unsubscribe();
-  clock.advanceBy(CANARIO_STREAM_IDLE_TTL_MS - 1);
-  assert.equal(fake.instances[0].closed, false);
-  assert.equal(cache.size(), 1);
-
-  clock.advanceBy(1);
-  assert.equal(fake.instances[0].closed, true, 'TTL chama EventSource.close()');
+  const timersDoTeste = { setTimeoutFn: clock.setTimeout, clearTimeoutFn: clock.clearTimeout };
+  const cache = createCanarioStreamCache(timersDoTeste);
+  let volta = () => {};
+  const options = {
+    ...timersDoTeste, slug: 'pavan', recentes: true, eventSourceConstructor: fake.EventSource,
+    aoVoltarDoFundo: (cb: () => void) => { volta = cb; return () => {}; },
+  };
+  const stream = cache.get(options);
+  const solta = stream.subscribe(() => {});
+  const fonte = fake.instances[0];
+  const sessao = { session_id: 'A', rewind_id: 8 };
+  fonte.emit('replay-start', sessao);
+  fonte.emit('message', { ...MESSAGE, id: 10 });
+  fonte.emit('replay-end', { last_id: 12 });
+  solta();
+  clock.advanceBy(5_000);
+  assert.equal(fonte.closed, true);
+  volta();
+  clock.advanceBy(24_999);
+  assert.equal(fake.instances.length, 1);
+  assert.equal(cache.get(options), stream);
+  const sai = stream.subscribe(() => {});
+  assert.deepEqual(stream.getSnapshot().messages.map(m => m.id), [10]);
+  const nova = fake.instances[1];
+  assert.match(nova.url, /since_id=12/);
+  assert.doesNotMatch(nova.url, /recentes/);
+  nova.emit('replay-start', sessao);
+  nova.emit('message', { ...MESSAGE, id: 13 });
+  nova.emit('replay-end');
+  assert.deepEqual(stream.getSnapshot().messages.map(m => m.id), [10, 13]);
+  sai();
+  clock.advanceBy(30_000);
   assert.equal(cache.size(), 0);
   assert.equal(clock.pending(), 0);
 });

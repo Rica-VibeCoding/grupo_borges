@@ -88,6 +88,8 @@ export type CanarioStreamOptions = {
 
 export type CanarioStreamController = {
   getSnapshot(): CanarioStreamState;
+  pause(): void;
+  resume(): void;
   completarHistorico(ate: number): Promise<void>;
   subscribe(listener: () => void): () => void;
   dispose(): void;

@@ -32,6 +32,7 @@ type CanarioStreamCacheOptions = {
 };
 
 export const CANARIO_STREAM_IDLE_TTL_MS = 30_000;
+const FECHA_SSE_MS = 4_000;
 
 export const INITIAL_CACHED_CANARIO_STREAM_STATE: CachedCanarioStreamState = {
   ...INITIAL_CANARIO_STREAM_STATE,
@@ -43,7 +44,6 @@ function streamKey(options: CachedCanarioStreamOptions): string {
   return JSON.stringify([
     options.slug,
     options.sessionId ?? null,
-    options.limit ?? 500,
     options.recentes ?? false,
   ]);
 }
@@ -58,6 +58,7 @@ function createCachedStream(
   let controller: CanarioStreamController | null = null;
   let unsubscribeController: (() => void) | null = null;
   let idleTimer: TimerHandle | undefined;
+  let closeTimer: TimerHandle | undefined;
   let snapshot = INITIAL_CACHED_CANARIO_STREAM_STATE;
   let geracao = 0;
   let troca: ConversaTrocada | null = null;
@@ -86,7 +87,8 @@ function createCachedStream(
   };
 
   const startController = () => {
-    if (disposed || controller) return;
+    if (disposed) return;
+    if (controller) return controller.resume();
     controller = createCanarioStream({
       ...options,
       onSessionReset: recomeca,
@@ -102,8 +104,9 @@ function createCachedStream(
   };
 
   const cancelIdleDispose = () => {
-    if (idleTimer === undefined) return;
-    cancel(idleTimer);
+    if (closeTimer !== undefined) cancel(closeTimer);
+    if (idleTimer !== undefined) cancel(idleTimer);
+    closeTimer = undefined;
     idleTimer = undefined;
   };
 
@@ -118,6 +121,10 @@ function createCachedStream(
 
   const scheduleIdleDispose = () => {
     cancelIdleDispose();
+    closeTimer = schedule(() => {
+      closeTimer = undefined;
+      controller?.pause();
+    }, FECHA_SSE_MS);
     idleTimer = schedule(() => {
       idleTimer = undefined;
       dispose();
@@ -139,7 +146,7 @@ function createCachedStream(
         if (!subscribed) return;
         subscribed = false;
         listeners.delete(listener);
-        if (listeners.size === 0) scheduleIdleDispose();
+        if (!disposed && listeners.size === 0) scheduleIdleDispose();
       };
     },
     dispose,

@@ -23,14 +23,14 @@ function parametros(sessionId: string | null | undefined, limit: number) {
 
 export async function buscaAnteriores(
   slug: string, sessao: string, antes: number, limite: number, signal: AbortSignal,
-): Promise<MessagePayload[]> {
+) {
   const params = parametros(sessao, limite);
   params.set('before_id', String(antes));
   const url = `/api/agents/${encodeURIComponent(slug)}/messages?${params}`;
   const resposta = await fetch(url, { signal, cache: 'no-store' });
   if (!resposta.ok) throw new Error(String(resposta.status));
-  const pagina: { messages: MessagePayload[] } = await resposta.json();
-  return pagina.messages.filter(m => m.session_id === sessao);
+  const pagina: { messages: MessagePayload[]; has_more: boolean } = await resposta.json();
+  return { mensagens: pagina.messages.filter(m => m.session_id === sessao), temMais: pagina.has_more };
 }
 
 export function buildStreamUrl(

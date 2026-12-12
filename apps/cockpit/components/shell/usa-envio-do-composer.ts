@@ -59,7 +59,7 @@ export function usaEnvioDoComposer({
   const { gerando, motorEnfileiraSozinho, setInterrompido } = turno;
   const [, setTextoPrincipal, origemPrincipal, setOrigemPrincipal] = principal;
   const retidoAnexo = arquivoRetido(anexo.estado);
-  // Mesma chave do feed, inclusive limite e recorte, para reaproveitar o SSE.
+  // Mesma janela inicial do feed, mesmo se o composer assinar primeiro.
   const { sessaoResolvida, messages } = useCanarioStream({ slug: agentSlug, limit: JANELA_INICIAL, recentes: true });
   const pendencias = useMemo(() => criaPendencias(agentSlug, sessaoResolvida), [agentSlug, sessaoResolvida]);
   const atuais = useRef<typeof pendencias | undefined>(undefined);

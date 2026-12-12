@@ -232,3 +232,31 @@ test('evento antigo recuperado depois do replay chega também pelo live e só en
   fonte.emite('message', JSON.stringify(antiga));
   assert.deepEqual(stream.getSnapshot().messages.map(m => m.id), [3, 2]);
 });
+
+for (const total of [300, 500]) {
+  test(`retomada durante a busca do chat só pede o que falta (${total} mensagens)`, async t => {
+    zera();
+    t.after(zera);
+    const stream = canarioStreamCache.get({
+      slug: 'daniel', recentes: true, limit: JANELA_INICIAL, eventSourceConstructor: CONSTRUTOR,
+    });
+    stream.subscribe(() => {});
+    const fonte = FonteFalsa.viva!;
+    fonte.emite('replay-start', JSON.stringify({ session_id: MENSAGEM.session_id, total: 40 }));
+    for (let id = total - 39; id <= total; id++) fonte.emite('message', JSON.stringify({ ...MENSAGEM, id }));
+    fonte.emite('replay-end', JSON.stringify({ last_id: total }));
+    const paginas: number[][] = [];
+    t.mock.method(globalThis, 'fetch', async (url: string) => {
+      const params = new URL(url, 'http://test').searchParams;
+      const n = Number(params.get('limit'));
+      const antes = Number(params.get('before_id'));
+      paginas.push([antes, n]);
+      const messages = Array.from({ length: n }, (_, i) => ({ ...MENSAGEM, id: antes - n + i }));
+      return Response.json({ messages, has_more: antes - n > 1 });
+    });
+    await Promise.all([stream.completarHistorico(0, 300), stream.completarHistorico(0, 500)]);
+    assert.deepEqual(paginas, total === 300 ? [[261, 260]] : [[461, 260], [201, 200]]);
+    assert.equal(stream.getSnapshot().messages.length, total);
+    assert.equal(FonteFalsa.aberturas.length, 1);
+  });
+}
