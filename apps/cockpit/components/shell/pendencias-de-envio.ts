@@ -12,6 +12,8 @@ type Lista = {
   ativa: string | null;
   erro: boolean;
 };
+// Tipo explícito: `ReturnType<typeof criaPendencias>` dentro dela mesma quebra o `next build`.
+type Origem = { slug: string; sessao: string | null; ler: () => Lista; retirar: (id: string) => unknown };
 export const SEM_PENDENCIAS: Lista = { fila: FILA_VAZIA, copias: [], ativa: null, erro: false };
 
 function itemValido(item: ItemDaFila) {
@@ -75,7 +77,7 @@ export function criaPendencias(slug: string, sessao: string | null, guarda?: Gua
     },
     // Entre conversas só acompanha o controle a tentativa ainda sem resposta.
     // Fila e recusas continuam na conversa de origem.
-    recuperarProvisorias(anterior?: ReturnType<typeof criaPendencias>): void {
+    recuperarProvisorias(anterior?: Origem): void {
       const origem = anterior?.slug === slug ? anterior : undefined;
       if (origem?.sessao === sessao) return;
       const antiga = origem?.ler();
