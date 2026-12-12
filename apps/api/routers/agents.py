@@ -3098,6 +3098,12 @@ async def stream_agent_messages(
             marca.preparar(canonical, max_result_chars, enxuto)
         return canonical
 
+    def _inicio_replay(total: int, rewind_id: int | None) -> dict[str, str]:
+        inicio = {"session_id": resolved_session_id, "total": total}
+        if rewind_id is not None:
+            inicio["rewind_id"] = rewind_id
+        return _sse_json("replay-start", inicio)
+
     async def _message_stream() -> AsyncGenerator[dict[str, str] | ServerSentEvent, None]:
         nonlocal resolved_session_id, sessao_do_banco, last_troca_seq, marca
         started_at = time.perf_counter()
@@ -3130,10 +3136,7 @@ async def stream_agent_messages(
                     {"code": "sqlite_operational_error", "detail": str(e)},
                 )
 
-            inicio = {"session_id": resolved_session_id, "total": len(replay_events)}
-            if rewind_id is not None:
-                inicio["rewind_id"] = rewind_id
-            yield _sse_json("replay-start", inicio)
+            yield _inicio_replay(len(replay_events), rewind_id)
             for index, event in enumerate(replay_events, start=1):
                 if await request.is_disconnected():
                     return
@@ -3224,6 +3227,7 @@ async def stream_agent_messages(
                     resolved_session_id = troca["session_id"]
                     marca = _MarcaDoCockpit()
                     yield _sse_json("conversa-trocada", troca)
+                    rewind_id = await db.latest_rewind_id(slug, resolved_session_id)
                     replay_da_nova = await db.list_jsonl_message_events(
                         slug,
                         session_id=resolved_session_id,
@@ -3231,10 +3235,7 @@ async def stream_agent_messages(
                         limit=min(limit, _MESSAGES_STREAM_REPLAY_LIMIT_MAX),
                         newest_first=True,
                     )
-                    yield _sse_json(
-                        "replay-start",
-                        {"session_id": resolved_session_id, "total": len(replay_da_nova)},
-                    )
+                    yield _inicio_replay(len(replay_da_nova), rewind_id)
                     # Os ids da conversa retomada são mais velhos que o cursor
                     # da que saiu: o cursor recomeça nela.
                     last_id = 0

@@ -1,5 +1,6 @@
 // Os tipos do stream do canário: estado, opções, o controlador e a porta do
 // EventSource. Saíram de `canario-stream-controller.ts` (02/10), que os reexporta.
+import type { ConversaTrocada } from '../conversa-trocada.ts';
 import type { PerguntaPendente } from '../perguntas-do-agente.ts';
 
 import type { MessagePayload } from '@grupo_borges/cockpit-core/messages-types';
@@ -77,10 +78,8 @@ export type CanarioStreamOptions = {
    * morrem com ele.
    */
   onSessionReset?: () => void;
-  /** A linha trocou de conversa pelo Retomar ou pela Nova (F13). O dado vai
-   *  cru: quem lê é `lib/conversa-trocada.ts`. Como no reset, o controller não
-   *  se remenda — os ids da conversa retomada são mais velhos que o cursor. */
-  onConversaTrocada?: (dado: unknown) => void;
+  /** Antes de publicar a conversa vazia, avisa o cache para mudar a geração e o marco. */
+  onConversaTrocada?: (troca: ConversaTrocada | null) => void;
   /** Avisa quando a página volta ao primeiro plano; devolve quem para de ouvir. Padrão: o
    *  `visibilitychange` e o `pageshow` do navegador. */
   aoVoltarDoFundo?: (retoma: () => void) => () => void;

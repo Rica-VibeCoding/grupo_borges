@@ -4,10 +4,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 
 import type { MessagePayload } from '@grupo_borges/cockpit-core/messages-types';
-import {
-  CANARIO_STREAM_IDLE_TTL_MS,
-  createCanarioStreamCache,
-} from './canario-stream-cache.ts';
+import { CANARIO_STREAM_IDLE_TTL_MS, createCanarioStreamCache } from './canario-stream-cache.ts';
 import type { EventSourceLike } from './canario-stream-controller.ts';
 
 const MESSAGE = (JSON.parse(
@@ -55,19 +52,14 @@ function eventSources() {
     onerror: (() => void) | null = null;
     closed = false;
     readonly url: string;
-    constructor(url: string) {
-      this.url = url;
-      instances.push(this);
-    }
+    constructor(url: string) { this.url = url; instances.push(this); }
     addEventListener(type: string, listener: (event: { data: string }) => void): void {
       const listeners = this.listeners.get(type) ?? [];
       listeners.push(listener);
       this.listeners.set(type, listeners);
     }
     emit(type: string, data: unknown = {}): void {
-      for (const listener of this.listeners.get(type) ?? []) {
-        listener({ data: JSON.stringify(data) });
-      }
+      for (const listener of this.listeners.get(type) ?? []) listener({ data: JSON.stringify(data) });
     }
     close(): void { this.closed = true; }
   }
@@ -181,53 +173,62 @@ test('session-reset zera e reconecta só o slug atingido', () => {
   cache.disposeAll();
 });
 
-test('conversa-trocada recomeça o stream com o cursor zerado e deixa o marco (F13)', () => {
-  const clock = timers();
-  const fake = eventSources();
-  const cache = createCanarioStreamCache();
-  const stream = cache.get({
-    slug: 'canarinho',
-    limit: 1000,
-    recentes: true,
-    eventSourceConstructor: fake.EventSource,
-    setTimeoutFn: clock.setTimeout,
-    clearTimeoutFn: clock.clearTimeout,
+for (const caso of ['replay no mesmo canal', 'prazo vencido', 'queda']) {
+  test(`conversa-trocada após reconexão — ${caso}`, (t) => {
+    const clock = timers();
+    const fake = eventSources();
+    const cache = createCanarioStreamCache();
+    t.after(() => cache.disposeAll());
+    const stream = cache.get({
+      slug: 'canarinho', recentes: true, eventSourceConstructor: fake.EventSource,
+      setTimeoutFn: clock.setTimeout, clearTimeoutFn: clock.clearTimeout,
+      scheduleFrameFn: cb => clock.setTimeout(cb, 50), cancelFrameFn: clock.clearTimeout,
+    });
+    stream.subscribe(() => {});
+    const sessao = { session_id: 'A', rewind_id: 8 };
+    const primeira = fake.instances[0];
+    primeira.emit('replay-start', sessao);
+    primeira.emit('message', { ...MESSAGE, session_id: 'A', id: 900 });
+    primeira.emit('replay-end', { last_id: 900 });
+    primeira.onerror?.();
+    clock.advanceBy(1_000);
+    const fonte = fake.instances[1];
+    assert.match(fonte.url, /since_id=900/);
+    fonte.emit('replay-start', sessao);
+    fonte.emit('replay-end');
+    fonte.emit('message', { ...MESSAGE, session_id: 'A', id: 901 }); // frame pendente
+    fonte.emit('conversa-trocada', { session_id: 'B', motivo: 'retomar', titulo: 'Voz' });
+    assert.equal(stream.getSnapshot().geracao, 1);
+    assert.equal(stream.getSnapshot().troca?.titulo, 'Voz');
+    assert.equal(fonte.closed, false);
+    assert.deepEqual(stream.getSnapshot().messages, []);
+
+    if (caso === 'replay no mesmo canal') {
+      fonte.emit('replay-start', { session_id: 'B' });
+      clock.advanceBy(4_000); // o prazo vale só até o início
+      fonte.emit('message', { ...MESSAGE, session_id: 'A', id: 902 });
+      fonte.emit('message', { ...MESSAGE, session_id: 'B', id: 12 });
+      fonte.emit('replay-end', { last_id: 12 });
+      assert.equal(fake.instances.length, 2);
+      assert.deepEqual(stream.getSnapshot().messages.map(m => m.id), [12]);
+      assert.equal(stream.getSnapshot().troca?.sessionId, 'B');
+      return;
+    }
+    fonte.emit('replay-start', sessao);
+    fonte.emit('message', { ...MESSAGE, session_id: 'A', id: 902 });
+    fonte.emit('replay-end');
+    clock.advanceBy(500);
+    fonte.emit('heartbeat');
+    assert.deepEqual(stream.getSnapshot().messages, []);
+    assert.equal(fonte.closed, false);
+    if (caso === 'queda') fonte.onerror?.();
+    clock.advanceBy(caso === 'queda' ? 1_000 : 2_500);
+    assert.equal(fonte.closed, true);
+    assert.equal(fake.instances.length, 3);
+    assert.doesNotMatch(fake.instances[2].url, /since_id/);
+    assert.match(fake.instances[2].url, /recentes=1/);
   });
-  stream.subscribe(() => {});
-  const velha = fake.instances[0];
-  velha.emit('replay-start');
-  velha.emit('message', { ...MESSAGE, id: 900 });
-  velha.emit('replay-end');
-
-  velha.emit('conversa-trocada', {
-    session_id: 'a5b2f30c',
-    de: 'aacb8488',
-    de_titulo: 'Estacionar e retomar',
-    motivo: 'retomar',
-    titulo: 'Voz em tempo real',
-    nota: 'Parei no detector',
-    briefing: null,
-    at: 1000,
-  });
-  // O replay que a API manda na MESMA conexão já não conta: ela fechou.
-  velha.emit('message', { ...MESSAGE, id: 12 });
-
-  const snap = stream.getSnapshot();
-  assert.equal(velha.closed, true);
-  assert.equal(snap.geracao, 1);
-  assert.deepEqual(snap.messages, []);
-  assert.equal(snap.troca?.sessionId, 'a5b2f30c');
-  assert.equal(snap.troca?.deTitulo, 'Estacionar e retomar');
-
-  const nova = fake.instances[1];
-  assert.doesNotMatch(nova.url, /since_id/, 'sem cursor: os ids da retomada são mais velhos');
-  nova.emit('replay-start');
-  nova.emit('message', { ...MESSAGE, id: 12 });
-  nova.emit('replay-end');
-  assert.equal(stream.getSnapshot().messages.length, 1);
-  assert.equal(stream.getSnapshot().troca?.sessionId, 'a5b2f30c', 'o marco sobrevive ao replay');
-  cache.disposeAll();
-});
+}
 
 test('6: reconexão resolve a sessão nova mesmo com replay vazio e sem conversa-trocada', () => {
   const clock = timers();

@@ -1,6 +1,7 @@
 import type { MessagePayload } from '@grupo_borges/cockpit-core/messages-types';
 import { createStreamCoalescer } from '@grupo_borges/cockpit-core/stream-coalescer';
 
+import { leConversaTrocada } from '../conversa-trocada.ts';
 import { aplicaEventoDePergunta } from '../perguntas-do-agente.ts';
 import { corridaEmVoo } from './corrida-em-voo.ts';
 import { criaHistorico, hora } from './historico-do-stream.ts';
@@ -15,6 +16,8 @@ export type {
   CanarioStreamController, CanarioStreamOptions, CanarioStreamState,
   CanarioStreamStatus, EventSourceConstructor, EventSourceLike,
 } from './tipos-do-stream.ts';
+
+const PRAZO_REPLAY_TROCA_MS = 3_000;
 
 export const INITIAL_CANARIO_STREAM_STATE: CanarioStreamState = {
   messages: [],
@@ -45,7 +48,7 @@ export function createCanarioStream(
   let generation = 0;
   let cursorDaCauda = 0;
   let rewindId = 0;
-  const historico = criaHistorico(options.slug, () => state, publish);
+  let historico = criaHistorico(options.slug, () => state, publish);
   const listeners = new Set<() => void>();
 
   function publish(next: CanarioStreamState): void {
@@ -76,19 +79,24 @@ export function createCanarioStream(
   let coalescer = criaCoalescer();
   const ultimoId = () => Math.max(cursorDaCauda, coalescer.lastId() ?? 0) || undefined;
 
+  function zeraConversa(): void {
+    prazo.cancela();
+    coalescer.dispose();
+    coalescer = criaCoalescer();
+    historico.dispose();
+    historico = criaHistorico(options.slug, () => state, publish);
+    cursorDaCauda = rewindId = 0;
+    publish(INITIAL_CANARIO_STREAM_STATE);
+  }
+
   function clearWatchdog(): void {
-    if (watchdogTimer !== undefined) {
-      cancel(watchdogTimer);
-      watchdogTimer = undefined;
-    }
+    if (watchdogTimer !== undefined) cancel(watchdogTimer);
+    watchdogTimer = undefined;
   }
 
   function armWatchdog(): void {
     clearWatchdog();
-    watchdogTimer = schedule(() => {
-      watchdogTimer = undefined;
-      reconnect();
-    }, heartbeatTimeoutMs);
+    watchdogTimer = schedule(reconnect, heartbeatTimeoutMs);
   }
 
   function closeSource(): void {
@@ -122,7 +130,7 @@ export function createCanarioStream(
     // conexão EventSource aberta, inclusive durante troca de rede/retry.
     closeSource();
     const connectionGeneration = ++generation;
-    const sinceId = ultimoId();
+    let sinceId = ultimoId();
     const streamUrl = buildStreamUrl(options.slug, options.sessionId, limit, sinceId, options.recentes ?? false);
     const nextSource = new options.eventSourceConstructor(streamUrl);
     source = nextSource;
@@ -130,9 +138,11 @@ export function createCanarioStream(
     // pois cair entre 2 e 1 exige pedir a cauda inteira de novo.
     let cauda: Map<number, MessagePayload> | undefined;
     let total: number | undefined;
+    let destino: string | undefined;
 
     const isCurrent = () =>
       !disposed && generation === connectionGeneration && source === nextSource;
+    const aceitaDados = () => isCurrent() && (!destino || state.sessaoResolvida === destino);
 
     nextSource.addEventListener('replay-start', (event) => {
       if (!isCurrent()) return;
@@ -145,14 +155,12 @@ export function createCanarioStream(
         total = dado.total;
         if (Number.isSafeInteger(dado.rewind_id)) revisao = dado.rewind_id;
       } catch { /* Replay sem sessão não prova a chegada ao destino. */ }
+      if (destino && sessaoResolvida !== destino) return;
       // A API já filtrou pelo cursor antigo. O cache descarta também o lote
       // pendente e pede outra cauda, sem fixar a sessão que o desktop deixou.
       if (sinceId !== undefined && (sessaoResolvida !== state.sessaoResolvida || revisao !== rewindId)) {
         if (options.onSessionReset) return options.onSessionReset();
-        coalescer.dispose();
-        coalescer = criaCoalescer();
-        cursorDaCauda = 0;
-        publish({ ...state, messages: [], sessaoResolvida: null, isRunning: false, status: 'connecting' });
+        zeraConversa();
         return connect();
       }
       rewindId = revisao;
@@ -165,9 +173,10 @@ export function createCanarioStream(
     });
 
     nextSource.addEventListener('message', (event) => {
-      if (!isCurrent()) return;
+      if (!aceitaDados()) return;
       try {
         const payload = JSON.parse(event.data) as MessagePayload;
+        if (destino && payload.session_id && payload.session_id !== destino) return;
         const lastId = ultimoId();
         if (
           !Number.isSafeInteger(payload.id) || cauda?.has(payload.id) ||
@@ -188,7 +197,7 @@ export function createCanarioStream(
     });
 
     nextSource.addEventListener('replay-end', (event) => {
-      if (!isCurrent()) return;
+      if (!aceitaDados()) return;
       if (cauda) {
         try {
           const { last_id } = JSON.parse(event.data);
@@ -211,17 +220,23 @@ export function createCanarioStream(
 
     nextSource.addEventListener('conversa-trocada', (event) => {
       if (!isCurrent()) return;
-      let dado: unknown = null;
+      let troca = null;
       try {
-        dado = JSON.parse(event.data);
-      } catch {
-        // Aviso ilegível ainda é aviso: a conversa mudou, o stream recomeça sem marco.
-      }
-      options.onConversaTrocada?.(dado);
+        troca = leConversaTrocada(JSON.parse(event.data));
+      } catch { /* Sem destino confiável, reabre sem marco. */ }
+      destino = troca?.sessionId;
+      sinceId = total = undefined;
+      cauda = undefined;
+      options.onConversaTrocada?.(troca);
+      zeraConversa();
+      if (!destino) return connect();
+      // Só o replay da sessão anunciada devolve a vigilância ao heartbeat.
+      clearWatchdog();
+      watchdogTimer = schedule(connect, PRAZO_REPLAY_TROCA_MS);
     });
 
     nextSource.addEventListener('ask_user', (event) => {
-      if (!isCurrent()) return;
+      if (!aceitaDados()) return;
       let dado: unknown = null;
       try {
         dado = JSON.parse(event.data);
@@ -231,7 +246,7 @@ export function createCanarioStream(
     });
 
     nextSource.addEventListener('heartbeat', () => {
-      if (isCurrent()) armWatchdog();
+      if (aceitaDados()) armWatchdog();
     });
 
     nextSource.onerror = () => {
@@ -254,7 +269,7 @@ export function createCanarioStream(
 
   return {
     getSnapshot: () => state,
-    completarHistorico: historico.completar,
+    completarHistorico: (ate) => historico.completar(ate),
     pause() {
       if (disposed || paused) return;
       paused = true;

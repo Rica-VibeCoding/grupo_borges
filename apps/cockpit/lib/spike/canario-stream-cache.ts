@@ -5,7 +5,7 @@ import {
   type CanarioStreamOptions,
   type CanarioStreamState,
 } from './canario-stream-controller.ts';
-import { leConversaTrocada, type ConversaTrocada } from '../conversa-trocada.ts';
+import type { ConversaTrocada } from '../conversa-trocada.ts';
 
 export type CachedCanarioStreamState = CanarioStreamState & {
   geracao: number;
@@ -77,8 +77,7 @@ function createCachedStream(
     controller = null;
   };
 
-  // Reset e troca recomeçam do mesmo jeito: outro controller, cursor e
-  // mensagens zerados, chave nova no feed. A troca só deixa o marco.
+  // Só o reset exige outro controlador. Na troca a API já envia a nova cauda.
   const recomeca = () => {
     stopController();
     geracao += 1;
@@ -92,9 +91,9 @@ function createCachedStream(
     controller = createCanarioStream({
       ...options,
       onSessionReset: recomeca,
-      onConversaTrocada: (dado) => {
-        troca = leConversaTrocada(dado);
-        recomeca();
+      onConversaTrocada: (marco) => {
+        troca = marco;
+        geracao += 1;
       },
     });
     publish(controller.getSnapshot());

@@ -204,15 +204,46 @@ for (const aviso of ['session-reset', 'conversa-trocada']) {
     const busca = t.mock.method(globalThis, 'fetch', async () =>
       Response.json({ messages: [{ ...MENSAGEM, id: 1 }], has_more: false }));
     const pendente = stream.completarHistorico(0, 300);
-    FonteFalsa.viva!.emite(aviso, '{}');
+    const fonte = FonteFalsa.viva!;
+    fonte.emite(aviso, JSON.stringify({ session_id: MENSAGEM.session_id, motivo: 'retomar' }));
+    if (aviso === 'conversa-trocada') assert.equal(FonteFalsa.viva, fonte);
     replay(3);
     await pendente;
     await stream.completarHistorico(0, 300);
     assert.equal(busca.mock.callCount(), 1);
     assert.equal(stream.getSnapshot().geracao, 1);
     assert.deepEqual(stream.getSnapshot().messages.map(m => m.id), [3]);
+    await stream.completarHistorico(1, 300);
+    assert.equal(busca.mock.callCount(), 2);
+    assert.deepEqual(stream.getSnapshot().messages.map(m => m.id), [1, 3]);
   });
 }
+
+test('reconexão com o mesmo rewind da retomada preserva histórico e geração', t => {
+  zera();
+  t.after(zera);
+  let reconecta = () => {};
+  const stream = canarioStreamCache.get({
+    slug: 'daniel', recentes: true, limit: 40, eventSourceConstructor: CONSTRUTOR,
+    aoVoltarDoFundo: cb => { reconecta = cb; return () => {}; },
+  });
+  stream.subscribe(() => {});
+  const fonte = FonteFalsa.viva!;
+  fonte.emite('replay-start', '{"session_id":"A","total":0}');
+  fonte.emite('replay-end', '{"last_id":0}');
+  fonte.emite('conversa-trocada', '{"session_id":"B","motivo":"retomar"}');
+  fonte.emite('replay-start', '{"session_id":"B","total":1,"rewind_id":17}');
+  fonte.emite('message', JSON.stringify({ ...MENSAGEM, session_id: 'B', id: 12 }));
+  fonte.emite('replay-end', '{"last_id":12}');
+  reconecta();
+  assert.match(FonteFalsa.aberturas.at(-1)!, /since_id=12/);
+  const nova = FonteFalsa.viva!;
+  nova.emite('replay-start', '{"session_id":"B","total":0,"rewind_id":17}');
+  nova.emite('replay-end', '{"last_id":12}');
+  assert.equal(stream.getSnapshot().geracao, 1);
+  assert.deepEqual(stream.getSnapshot().messages.map(m => m.id), [12]);
+  assert.equal(FonteFalsa.aberturas.length, 2);
+});
 
 test('evento antigo recuperado depois do replay chega também pelo live e só entra uma vez', async t => {
   zera();

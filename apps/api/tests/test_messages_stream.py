@@ -562,6 +562,30 @@ async def test_reconexao_informa_rewind_da_sessao_mesmo_sem_mensagens(tmp_path: 
 
 
 @pytest.mark.asyncio
+async def test_troca_informa_rewind_da_sessao_retomada(tmp_path: Path) -> None:
+    app, db = _build_app(tmp_path)
+    _insert_jsonl(db, session_id="sess-b", uuid="mantida")
+    _insert_jsonl(db, session_id="sess-b", uuid="removida")
+    rewind_id = db._insert_task_event("cockpit:rewind", None, "daniel", None, {
+        "sessionId": "sess-b", "acao": "conversa", "ocultos": ["removida"],
+    }, None)
+    cursor = _insert_jsonl(db, session_id="sess-a", uuid="atual")
+    troca = {"session_id": "sess-b", "motivo": "retomar"}
+    # A abertura com cursor é vazia. A primeira mensagem já é da retomada.
+    with patch.object(claude_runtime, "runtime_for_agent", return_value=None), patch(
+        "routers.agents.operacao_conversa.trocas_desde", return_value=([troca], 1)
+    ):
+        _, _, events = await _drive_stream(app, since_id=cursor, stop_after="message")
+
+    assert events[0] == ("replay-start", {"session_id": "sess-a", "total": 0})
+    assert events[-3] == ("conversa-trocada", troca)
+    assert events[-2] == ("replay-start", {
+        "session_id": "sess-b", "total": 1, "rewind_id": rewind_id,
+    })
+    assert events[-1][1]["uuid"] == "mantida"
+
+
+@pytest.mark.asyncio
 async def test_messages_stream_since_id_greater_than_max_returns_empty_replay(
     tmp_path: Path,
 ) -> None:
