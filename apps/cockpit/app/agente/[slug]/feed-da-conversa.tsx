@@ -34,6 +34,7 @@ import {
   saindoOutputNoFim,
 } from '@/lib/escrita-viva.ts';
 import { HISTORICO_PADRAO } from '@/lib/preaquece-conversa.ts';
+import { criaFeedComEco } from '@/lib/spike/feed-com-eco';
 import { createIncrementalRenderItems } from '@/lib/spike/render-items-incremental';
 import { useCanarioStream } from '@/lib/spike/use-canario-stream';
 import { usaFrota } from '@/components/shell/frota-provider';
@@ -126,16 +127,14 @@ const FeedClaudeCode = memo(function FeedClaudeCode({
   // não pode herdar nada da conversa que foi apagada.
   const incrementalRef = useRef<{
     geracao: number;
-    instance: ReturnType<typeof createIncrementalRenderItems>;
+    instance: ReturnType<typeof criaFeedComEco>;
   } | null>(null);
   if (incrementalRef.current === null || incrementalRef.current.geracao !== geracao) {
-    incrementalRef.current = { geracao, instance: createIncrementalRenderItems() };
+    incrementalRef.current = { geracao, instance: criaFeedComEco(createIncrementalRenderItems()) };
   }
   // O ECO OTIMISTA (texto e anexo, na ordem do gesto) mora em
   // `usa-eco-otimista.ts` — a medição de 15/08 que o justifica foi junto.
-  const comEco = usaEcoOtimista(agentSlug, messages);
-
-  const itensBase = useMemo(() => [...incrementalRef.current!.instance.update(comEco)], [comEco]);
+  const itensBase = usaEcoOtimista(agentSlug, messages, incrementalRef.current.instance);
   const lookup = useMemo(() => buildToolResultLookup(messages), [messages]);
   // A LINHA VIVA. A corrida está de pé (`isRunning`) mas o fim do feed não
   // tem trabalho em voo — o buraco entre o Rica mandar e a primeira

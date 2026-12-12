@@ -200,17 +200,14 @@ export function assinaPendentes(slug: string, fn: () => void): () => void {
 }
 
 /**
- * Some com o que já chegou pelo eco, e com o que passou do prazo.
- *
  * A bolha otimista não tem o id que o servidor criará, então a reconciliação
  * usa texto + ordem temporal. Só mensagens reais posteriores ao gesto
  * participam: sem essa fronteira, uma legenda repetida encontra a ocorrência
  * antiga no histórico e a prévia nova some até o próximo eco.
  */
-export function reconciliaPendentes(slug: string, mensagensReais: readonly MensagemReal[]): void {
-  const atual = porAgente.get(slug);
-  if (!atual || atual.length === 0) return;
-
+export function ecosRecebidos(atual: readonly EcoPendente[], mensagensReais: readonly MensagemReal[]) {
+  const entregues = new Set<string>();
+  if (!atual.length) return entregues;
   const disponiveis = new Map<string, number[]>();
   for (const mensagem of mensagensReais) {
     // Texto longo chega ao CC como colagem e o eco volta embrulhado em
@@ -223,18 +220,31 @@ export function reconciliaPendentes(slug: string, mensagensReais: readonly Mensa
   }
   for (const tempos of disponiveis.values()) tempos.sort((a, b) => a - b);
 
-  const agora = Date.now();
-  const entregues: EcoPendente[] = [];
   const cursores = new Map<string, number>();
-  const expirados: Array<() => void> = [];
-  const sobrando: EcoPendente[] = [];
   for (const p of atual) {
     const tempos = disponiveis.get(p.texto) ?? [];
     let cursor = cursores.get(p.texto) ?? 0;
     while (cursor < tempos.length && tempos[cursor]! < p.emMs) cursor += 1;
     if (cursor < tempos.length) {
       cursores.set(p.texto, cursor + 1);
-      entregues.push(p);
+      entregues.add(p.id);
+    }
+  }
+  return entregues;
+}
+
+export function reconciliaPendentes(slug: string, mensagensReais: readonly MensagemReal[]): void {
+  aplicaEcos(slug, ecosRecebidos(lePrevias(slug), mensagensReais));
+}
+
+export function aplicaEcos(slug: string, entregues: ReadonlySet<string>): void {
+  const atual = lePrevias(slug);
+  if (!atual.length) return;
+  const agora = Date.now();
+  const expirados: Array<() => void> = [];
+  const sobrando: EcoPendente[] = [];
+  for (const p of atual) {
+    if (entregues.has(p.id)) {
       cancelaPrazo(p.id);
     } else if (p.aguardandoRede || agora - p.emMs < p.prazoMs) {
       sobrando.push(p);
@@ -258,7 +268,8 @@ export function reconciliaPendentes(slug: string, mensagensReais: readonly Mensa
   if (!expirados.length && sobrando.length === atual.length) return;
   grava(slug, sobrando);
   for (const venceu of expirados) venceu();
-  for (const { texto, id } of entregues) {
+  for (const { texto, id } of atual) {
+    if (!entregues.has(id)) continue;
     for (const fn of entregas.get(slug) ?? []) fn(texto, id);
   }
 }

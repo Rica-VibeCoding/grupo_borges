@@ -148,6 +148,13 @@ export function descartaAnexoPendente(slug: string, id: string): void {
   revoga(saindo.url);
 }
 
+export function anexoRecebido(p: AnexoPendente, mensagensReais: readonly MensagemReal[]): boolean {
+  const nome = p.arquivoServidor;
+  // Sem nome gravado (não confirmado sem resposta) não há o que casar: só o
+  // prazo tira.
+  return nome !== null && mensagensReais.some((m) => m.texto.includes(nome));
+}
+
 /**
  * Tira a bolha cujo arquivo já apareceu no feed, e a confirmada que passou do
  * prazo. A que ainda não teve desfecho NÃO vence: ela é o upload em voo, e quem
@@ -167,11 +174,7 @@ export function reconciliaAnexosPendentes(
   const saindo: AnexoPendente[] = [];
   const sobrando = atual.filter((p) => {
     if (p.confirmadoEmMs === null) return true;
-    const nome = p.arquivoServidor;
-    // Sem nome gravado (não confirmado sem resposta) não há o que casar: só o
-    // prazo tira.
-    const chegou = nome !== null && mensagensReais.some((m) => m.texto.includes(nome));
-    if (chegou || agoraMs - p.confirmadoEmMs >= PRAZO_ANEXO_MS) {
+    if (anexoRecebido(p, mensagensReais) || agoraMs - p.confirmadoEmMs >= PRAZO_ANEXO_MS) {
       saindo.push(p);
       return false;
     }
