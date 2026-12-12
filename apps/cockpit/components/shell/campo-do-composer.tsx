@@ -243,7 +243,7 @@ export function CampoDoComposer({
           aria-label={lateral ? `Pergunta lateral para ${agentName}` : `Mensagem para ${agentName}`}
           placeholder={
             emCaptura(modo)
-              ? 'Ouvindo…'
+              ? undefined
               : lateral
                 ? 'Pergunta lateral'
                 : travaCompact
@@ -253,6 +253,8 @@ export function CampoDoComposer({
           className="ck-campo leading-body min-w-0 resize-none bg-transparent outline-none"
           style={{
             fontSize: 'var(--ck-text-md)', // 16px: piso do iOS contra zoom no foco
+            // Em uma fileira o tempo e a pista usam o espaço do campo vazio.
+            ...(emCaptura(modo) && !texto && !retidoAnexo ? { minWidth: 0, flex: '0 0 0px' } : {}),
             // Teto para o crescimento: passando disto o composer comeria a
             // conversa. Rolagem interna assume, que é o que o CC faz.
             maxHeight: 'var(--ck-h-campo-max)',

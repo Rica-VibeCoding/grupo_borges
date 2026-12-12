@@ -8,6 +8,7 @@
 import Link from 'next/link';
 import { ALVO_DE_TOQUE, MARGEM_INFERIOR_DA_BASE } from '../../lib/alvo-de-toque';
 import { InputGroupButton } from '../ui/input-group';
+import { AlvoDeTrava } from './captura-voz';
 import { IconeEnviar, IconeMicrofoneConversa, IconeOnda, IconeParar } from './icones';
 import { emCaptura, type ModoDaFala } from './modo-da-fala';
 import type { Gravador } from './usa-gravador';
@@ -130,7 +131,7 @@ export function SlotDeEntrada({
           ? vozAparencia.anuncio
           : `Segure para falar com ${agentName}, ou toque para gravar sem segurar`
       }
-      className="disabled:opacity-40"
+      className="relative disabled:opacity-40"
       style={{
         ...ALVO_DE_TOQUE,
         marginBottom: MARGEM_INFERIOR_DA_BASE,
@@ -169,6 +170,9 @@ export function SlotDeEntrada({
       }}
     >
       <IconeOnda />
+      {modo === 'ouvindo' && (
+        <AlvoDeTrava progresso={gravador.progresso} armado={gravador.gesto === 'travar'} />
+      )}
     </InputGroupButton>
   );
 }

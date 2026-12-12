@@ -1,47 +1,25 @@
 'use client';
 
-/**
- * A pele da captura — o que ocupa o composer enquanto o Rica fala.
- *
- * O campo de texto SAI e a captura entra no lugar. Não é economia de espaço: é
- * que durante a fala o teclado não tem nada a fazer ali, e deixar o campo
- * visível convida a tocar nele no meio do gesto. Quem está falando precisa de
- * três coisas na tela e nenhuma outra — quanto tempo já falou, que o microfone
- * está captando de fato, e como sair sem enviar.
- */
 import { duracaoLegivel, type AparenciaVoz, type FaseVoz } from './voz';
 import { IconeCadeado } from './icones';
 
-/** A onda é o único elemento da tela que prova que o microfone está VIVO.
- *
- * Sem ela, "gravando" é uma palavra — e uma palavra não distingue microfone
- * captando de microfone mudo por permissão parcial, hardware ocupado ou fone
- * desconectado no meio. É a mesma régua do `aceito` × `confirmado`: o estado
- * tem que se ver sem ler.
- *
- * Não tem guarda de `prefers-reduced-motion`, e isso é deliberado. A guarda
- * existe pra movimento DECORATIVO; aqui o movimento é o dado. Congelar a onda
- * deixaria a tela mentindo pra exatamente quem pediu menos animação. */
-function Onda({ niveis, tinta }: { niveis: number[]; tinta: string }) {
+function OndaCompacta({ niveis, tinta }: { niveis: number[]; tinta: string }) {
   return (
     <div
       aria-hidden
-      className="flex min-w-0 flex-1 items-center justify-end"
-      style={{ gap: '2px', height: '28px' }}
+      className="flex min-w-0 flex-1 items-center justify-end overflow-hidden"
+      style={{ gap: '3px', height: '24px' }}
     >
-      {niveis.map((nivel, i) => (
+      {niveis.map((nivel, indice) => (
         <span
-          key={i}
+          key={indice}
           style={{
             width: '2px',
-            // Piso de 3px: barra de altura zero some e a onda vira um buraco.
-            // O piso mantém a linha de base legível no silêncio entre frases.
-            height: `${Math.max(3, Math.round((nivel / 100) * 28))}px`,
+            flex: '0 0 2px',
+            height: `${Math.max(2, Math.round((nivel / 100) * 20))}px`,
             borderRadius: '1px',
             background: tinta,
-            // Só a altura muda, e ela muda 60× por segundo: transition aqui
-            // atrasaria o dado em vez de suavizá-lo.
-            opacity: 0.55 + (nivel / 100) * 0.45,
+            opacity: 0.45 + (nivel / 100) * 0.55,
           }}
         />
       ))}
@@ -49,63 +27,63 @@ function Onda({ niveis, tinta }: { niveis: number[]; tinta: string }) {
   );
 }
 
-/** O alvo de trava. Mora acima do botão de voz, aparece só durante o gesto e
- *  ACENDE progressivamente conforme o dedo sobe — um alvo que só reage no
- *  instante do limiar não ensina onde ele fica, e a segunda vez seria tão às
- *  cegas quanto a primeira. */
+/** Preso ao botão, fora do fluxo. O anel acompanha o dedo sem interpolação. */
 export function AlvoDeTrava({ progresso, armado }: { progresso: number; armado: boolean }) {
   return (
-    <div
+    <span
       aria-hidden
-      className="pointer-events-none absolute flex items-center justify-center"
+      data-trava={armado ? 'armada' : 'aberta'}
+      className="pointer-events-none absolute left-1/2 flex -translate-x-1/2 rounded-full"
       style={{
-        right: 'var(--ck-space-3)',
-        bottom: 'calc(var(--ck-touch-min) + var(--ck-space-3))',
-        width: '34px',
-        height: '34px',
-        borderRadius: 'var(--ck-radius-pill)',
-        background: armado ? 'var(--ck-state-running)' : 'var(--ck-surface-raised)',
-        color: armado ? 'var(--ck-surface-canvas)' : 'var(--ck-text-secondary)',
-        border: `1px solid ${armado ? 'var(--ck-state-running)' : 'var(--ck-edge-hairline)'}`,
-        // Opacidade e deslocamento seguem o dedo: o alvo sobe ao encontro dele.
-        opacity: 0.35 + progresso * 0.65,
-        transform: `translateY(${(1 - progresso) * 8}px)`,
-        transition: 'background var(--ck-dur-fast) var(--ck-ease), color var(--ck-dur-fast) var(--ck-ease)',
-        zIndex: 'var(--ck-z-sticky)' as unknown as number,
+        bottom: 'calc(100% + var(--ck-space-4))',
+        width: '36px',
+        height: '36px',
+        padding: '2px',
+        background: `conic-gradient(var(--ck-state-running) ${progresso * 100}%, var(--ck-edge-functional) 0)`,
+        zIndex: 'var(--ck-z-sticky)',
       }}
     >
-      <IconeCadeado tamanho={16} />
-    </div>
+      <span
+        className="flex flex-1 items-center justify-center rounded-full motion-safe:transition-colors motion-safe:duration-(--ck-dur-fast)"
+        style={{
+          backgroundColor: armado ? 'var(--ck-state-running)' : 'var(--ck-surface-raised)',
+          color: armado ? 'var(--ck-surface-canvas)' : 'var(--ck-text-primary)',
+        }}
+      >
+        <IconeCadeado tamanho={16} />
+        {armado ? '✓' : '↑'}
+      </span>
+    </span>
   );
 }
 
 export function PainelDeCaptura({
-  fase,
-  aparencia,
-  segundos,
-  niveis,
+  fase, aparencia, segundos, niveis, armado,
 }: {
   fase: FaseVoz;
   aparencia: AparenciaVoz;
   segundos: number;
   niveis: number[];
+  armado: boolean;
 }) {
   const tinta = aparencia.tinta ?? 'var(--ck-state-running)';
+  if (fase === 'pedindo') {
+    // Só para leitor de tela: o Rica não quer frase narrando a fase ("passa num
+    // quadro e ninguém lê" — ver linha-da-voz.tsx). A espera se vê pela onda parada.
+    return <span className="sr-only">{aparencia.instrucao}</span>;
+  }
+  const cancelando = fase === 'cancelando';
   return (
-    <div className="flex min-w-0 items-center" style={{ gap: 'var(--ck-space-3)', minHeight: '48px' }}>
-      <span
-        className="ck-tabular shrink-0"
-        style={{
-          fontSize: 'var(--ck-text-md)',
-          // A duração usa a tinta do estado: em `cancelando` ela fica vermelha
-          // junto com tudo, e em áudio longo vira âmbar. Um número que muda de
-          // cor é aviso que não precisa de frase.
-          color: aparencia.longa || fase === 'cancelando' ? tinta : 'var(--ck-text-primary)',
-        }}
-      >
+    <div className="flex min-w-0 flex-1 items-center whitespace-nowrap" style={{ gap: 'var(--ck-space-1)' }}>
+      <span className="ck-tabular shrink-0" style={{ fontSize: 'var(--ck-text-md)', color: tinta }}>
         {duracaoLegivel(segundos)}
       </span>
-      {aparencia.mostraOnda ? <Onda niveis={niveis} tinta={tinta} /> : null}
+      <OndaCompacta niveis={niveis} tinta={tinta} />
+      {fase !== 'travada' && (
+        <span className="shrink-0 text-xs" style={{ color: cancelando ? tinta : 'var(--ck-text-secondary)' }}>
+          {cancelando ? aparencia.instrucao : armado ? 'solte para travar' : '‹ deslize para cancelar'}
+        </span>
+      )}
     </div>
   );
 }

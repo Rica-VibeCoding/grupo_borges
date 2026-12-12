@@ -5,6 +5,7 @@
  * não veio e o teto de 30s do STT. Saiu de `composer.tsx` (02/10) inteira, com
  * a reserva de altura e o porquê de ela nunca sair do layout.
  */
+import { GRAVACAO_CURTA } from './voz';
 import { IconeDescartar } from './icones';
 import { EscutaDoDitado } from './escuta-do-ditado';
 import type { usaVozDoComposer } from './usa-voz-do-composer';
@@ -76,7 +77,7 @@ export function LinhaDaVoz({
           >
             {avisoDaVoz.resumo} — {avisoDaVoz.saida}
           </span>
-          {!audioGuardado ? (
+          {!audioGuardado && avisoDaVoz !== GRAVACAO_CURTA ? (
             <button
               type="button"
               onClick={gravador.limparImpedimento}

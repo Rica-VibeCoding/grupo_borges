@@ -188,10 +188,8 @@ export function usaVozDoComposer({
     impedimento: gravador.impedimento ?? undefined,
   });
   const niveisVoz = gravador.niveis;
-  // Dois problemas, uma linha só: microfone que não abre e transcrição que não
-  // veio. São momentos diferentes do mesmo gesto e nunca coexistem — dar duas
-  // faixas de aviso ensinaria dois lugares para olhar quando a fala falha.
-  const avisoDaVoz = emRevisao ? ditado?.falha ?? null : gravador.impedimento;
+  // O aviso de gravação curta sobrevive ao descarte, que volta à fase ociosa.
+  const avisoDaVoz = gravador.impedimento ?? (emRevisao ? ditado?.falha ?? null : null);
 
   // O MODO DA FALA — um valor calculado, em vez dos cinco predicados que o JSX
   // recombinava à mão em dez pontos. Equivalente exato ao que os ternários

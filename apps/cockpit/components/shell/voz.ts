@@ -84,12 +84,12 @@ export function gestoDe(dx: number, dy: number): Gesto {
   return dx <= -LIMIAR_CANCELA ? 'cancelar' : 'segurando';
 }
 
-/** Quanto o gesto já andou rumo ao seu destino, de 0 a 1. Alimenta o alvo de
+/** Quanto o dedo subiu no eixo dominante, de 0 a 1. Alimenta o alvo de
  *  trava, que precisa ACENDER progressivamente — um alvo que só muda no
  *  instante do limiar não ensina onde ele está. */
 export function progressoDoGesto(dx: number, dy: number): number {
   const vertical = Math.abs(dy) > Math.abs(dx);
-  const bruto = vertical ? -dy / LIMIAR_TRAVA : -dx / LIMIAR_CANCELA;
+  const bruto = vertical ? -dy / LIMIAR_TRAVA : 0;
   return Math.max(0, Math.min(1, bruto));
 }
 
@@ -98,6 +98,11 @@ export function progressoDoGesto(dx: number, dy: number): number {
  *  FALHA DE SISTEMA para o que foi um dedo escorregando. Descartar aqui, com
  *  aviso, diz a verdade. */
 export const PISO_SEGUNDOS = 1;
+export const GRAVACAO_CURTA: Impedimento = {
+  resumo: 'gravação muito curta',
+  saida: 'segure para falar',
+  definitivo: false,
+};
 
 /** Acima disto a duração muda de cor. O STT do back tem timeout de 30s
  *  (`_VOICE_STT_TIMEOUT_S`) contando upload + transcrição; áudio muito longo

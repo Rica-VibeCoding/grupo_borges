@@ -28,6 +28,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import {
+  GRAVACAO_CURTA,
   diagnosticaMicrofone,
   impedimentoDeContexto,
   suavizaNiveis,
@@ -81,6 +82,12 @@ export function usaGravador({ aoGravar, aoVivo }: Opcoes): Gravador {
   const [gesto, setGesto] = useState<Gesto>('segurando');
   const [progresso, setProgresso] = useState(0);
   const [impedimento, setImpedimento] = useState<Impedimento | null>(null);
+
+  useEffect(() => {
+    if (impedimento !== GRAVACAO_CURTA) return;
+    const aviso = setTimeout(() => setImpedimento(null), 3000);
+    return () => clearTimeout(aviso);
+  }, [impedimento]);
 
   const gravadorRef = useRef<MediaRecorder | null>(null);
   const streamRef = useRef<MediaStream | null>(null);

@@ -8,6 +8,7 @@
 import { useCallback, type Dispatch, type RefObject, type SetStateAction } from 'react';
 
 import {
+  GRAVACAO_CURTA,
   aoEnviarTravada,
   aoSoltar,
   gestoDe,
@@ -130,12 +131,9 @@ export function usaGestoDeVoz({
       onPointerCancel: (e) => finaliza(e, true),
     },
     enviarTravada: () => {
-      // Abaixo do piso encerra CALADO. O aviso "muito curto" que morava aqui é
-      // metade do pisca que o Rica reprovou: ele acendia em cima da caixa e só
-      // apagava no gesto seguinte. Quem tocou em ⏹ um instante depois de abrir
-      // já sabe o que fez — e o piso continua impedindo o despacho, que é o
-      // trabalho dele.
-      encerra(aoEnviarTravada(segundosRef.current) !== 'enviar');
+      const desfecho = aoEnviarTravada(segundosRef.current);
+      if (desfecho === 'descartar-curto') setImpedimento(GRAVACAO_CURTA);
+      encerra(desfecho !== 'enviar');
     },
     descartarTravada: () => encerra(true),
   };

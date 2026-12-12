@@ -162,3 +162,26 @@ for (const negado of [true, false]) {
     assert.equal(c.aberto(), !negado);
   });
 }
+
+it('Parar antes de 1 s avisa que a gravação foi curta e não despacha', async () => {
+  const c = monta();
+  c.aperta();
+  await drena();
+  c.solta();
+  assert.equal(c.render().modo, 'travada');
+  assert.equal(c.render().avisoDaVoz, null);
+  c.render().gravador.enviarTravada();
+  await drena();
+  assert.equal(c.aberto(), false);
+  const { avisoDaVoz, audioGuardado } = c.render();
+  assert.equal(audioGuardado, null);
+  assert.equal(avisoDaVoz?.resumo, 'gravação muito curta');
+  assert.equal(avisoDaVoz?.saida, 'segure para falar');
+  c.aperta();
+  assert.equal(c.render().avisoDaVoz, null);
+  await drena();
+  c.solta();
+  c.render().gravador.descartarTravada();
+  await drena();
+  assert.equal(c.render().avisoDaVoz, null);
+});

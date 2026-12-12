@@ -80,7 +80,8 @@ export function CaixaDoComposer({
       onLayoutAnimationStart={escondeCursor}
       onLayoutAnimationComplete={devolveCursor}
       onSubmit={aoSubmeter}
-      className="ck-lit ck-caixa flex w-full flex-col border"
+      // Durante o gesto o cadeado precisa passar da borda superior.
+      className="ck-lit ck-caixa flex w-full flex-col overflow-hidden border has-[[data-trava]]:overflow-visible"
       data-linha={umaLinha ? 'uma' : 'varias'}
       // Pesquisa ligada na gaveta: a borda fica âmbar (regra no globals.css),
       // pra ele não mandar com `/pesquisa` sem saber.
@@ -112,7 +113,6 @@ export function CaixaDoComposer({
         // rouba leitura. Ver o comentário do token em `globals.css`.
         borderRadius: 'var(--ck-radius-caixa)',
         position: 'relative',
-        overflow: 'hidden',
         // O mesmo slow do resto da troca. Em `--ck-dur-fast` (120ms) a
         // moldura chegava na cor nova antes de o microfone chegar na dele, e
         // a caixa mudava em duas etapas — o estado da fala é UM, e muda como

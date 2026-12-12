@@ -8,6 +8,7 @@
 import type { RefObject } from 'react';
 import { motion } from 'motion/react';
 import type { usaAnexo } from '../../lib/usa-anexo';
+import { PainelDeCaptura } from './captura-voz';
 import { BotaoAnexo } from './gaveta-anexo';
 import { IconeDescartar } from './icones';
 import { emCaptura, type ModoDaFala } from './modo-da-fala';
@@ -17,30 +18,6 @@ import { SlotDaConversa, SlotDeDespacho, SlotDeEntrada, SlotDeEstado } from './s
 import { TROCA_DE_FILEIRA } from './troca-de-fileira';
 import type { Gravador } from './usa-gravador';
 import type { AparenciaVoz, FaseVoz } from './voz';
-
-function OndaCompacta({ niveis, tinta }: { niveis: number[]; tinta: string }) {
-  return (
-    <div
-      aria-hidden
-      className="flex min-w-0 flex-1 items-center justify-end overflow-hidden"
-      style={{ gap: '3px', height: '24px' }}
-    >
-      {niveis.map((nivel, indice) => (
-        <span
-          key={indice}
-          style={{
-            width: '2px',
-            flex: '0 0 2px',
-            height: `${Math.max(2, Math.round((nivel / 100) * 20))}px`,
-            borderRadius: '1px',
-            background: tinta,
-            opacity: 0.45 + (nivel / 100) * 0.55,
-          }}
-        />
-      ))}
-    </div>
-  );
-}
 
 export type BaseDaCaixaProps = {
   agentSlug: string;
@@ -69,6 +46,7 @@ export function BaseDaCaixa({
   vozAparencia, niveisVoz, anexo, botaoAnexoRef, travaCompact, temConteudo, despachoEmCena,
   sinalRecusa, setSinalRecusa, pararEmCena, parando, interromper,
 }: BaseDaCaixaProps) {
+  const mostraCaptura = emCaptura(modo) || faseVoz === 'pedindo';
   return (
     /* Base do composer: os controles moram AQUI, dentro da caixa — estética §8.
         O piso é a altura que a fileira de botões produz de fato: alvo de
@@ -128,6 +106,7 @@ export function BaseDaCaixa({
         // guarda lugar (Rica, 20/08: *"parecendo uma boca com um dente a
         // menos"*). Regra em `.ck-fileira-acoes`; o movimento é da Motion.
         className="ck-fileira-acoes flex min-w-0 flex-1 items-center justify-end"
+        style={{ flexGrow: mostraCaptura ? 1 : undefined }}
         data-despacho={despachoEmCena ? 'em-cena' : 'oculto'}
       >
         {/* A Motion anima ESTE grupo, não a fileira: a fileira muda de
@@ -141,7 +120,7 @@ export function BaseDaCaixa({
           layoutDependency={formaDaCaixa}
           transition={{ layout: TROCA_DE_FILEIRA }}
           className="flex min-w-0 items-center justify-end"
-          style={{ gap: 'var(--ck-space-3)' }}
+          style={{ gap: 'var(--ck-space-3)', flexGrow: mostraCaptura ? 1 : undefined }}
         >
         {/* A TROCA DA FALA. Rica, 20/08, no mesmo vídeo: *"a transição
             entre uma coisa e outra tem que respeitar um certo slow, que é
@@ -159,13 +138,15 @@ export function BaseDaCaixa({
             `.ck-troca-da-fala`. */}
         <div
           className="ck-troca-da-fala"
-          data-onda={emCaptura(modo) ? 'true' : 'false'}
+          data-onda={mostraCaptura ? 'true' : 'false'}
         >
           <div className="ck-troca-da-fala-face" data-face="onda">
-            <OndaCompacta
-              niveis={niveisVoz}
-              tinta={vozAparencia.tinta ?? 'var(--ck-state-running)'}
-            />
+            {mostraCaptura && (
+              <PainelDeCaptura
+                fase={faseVoz} aparencia={vozAparencia} segundos={gravador.segundos}
+                niveis={niveisVoz} armado={gravador.gesto === 'travar'}
+              />
+            )}
           </div>
           <div className="ck-troca-da-fala-face" data-face="acoes">
             <ChipDoMotor agentSlug={agentSlug} agentName={agentName} motor={motor} />
