@@ -1,4 +1,5 @@
 import json
+import sqlite3
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -110,6 +111,123 @@ async def test_default_marca_eof_sem_backfill_nem_nova_tabela(tmp_path):
     assert watcher._offsets[str(path)] == path.stat().st_size and count(db) == 0
     with db._connect() as conn:
         assert conn.execute("SELECT name FROM sqlite_master WHERE name='jsonl_imports'").fetchone() is None
+
+
+async def reiniciar(tmp_path):
+    db = GrupoBorgesDB(str(tmp_path / "db.sqlite"))
+    await db.startup()
+    watcher = JsonlWatcher(claude_projects_dir=str(tmp_path / "projects"), db=db,
+                           agents=[dict(slug="teste", workspace_path=str(tmp_path / "workspace"))])
+    with (patch.object(db, "advance_task_from_lifecycle") as advance,
+          patch.object(db, "update_agent_lifecycle") as lifecycle,
+          patch.object(db, "touch_agent_run_heartbeat") as heartbeat,
+          patch.object(watcher, "_try_detect_checkpoint") as checkpoint,
+          patch.object(db, "claim_message_origin") as origin):
+        await watcher.start()
+        await watcher.stop()
+        for effect in (advance, lifecycle, heartbeat, checkpoint, origin):
+            effect.assert_not_called()
+    return db, watcher
+
+
+async def feed(db, limit=300):
+    events = await db.list_jsonl_message_events("teste", session_id=SID, since_id=0,
+                                                limit=limit, newest_first=True)
+    return [event["payload"]["uuid"] for event in events]
+
+
+async def test_reinicio_recupera_intervalo_sem_nova_escrita(tmp_path):
+    _, _, folder = setup(tmp_path, enabled=False)
+    path = folder / f"{SID}.jsonl"
+    path.write_text(line("historico") + "\n")
+    db, watcher = await reiniciar(tmp_path)
+    assert count(db) == 0
+    with path.open("a") as out:
+        out.write(line("ao-vivo") + "\n")
+    await watcher._process_jsonl(path)
+    assert await feed(db) == ["ao-vivo"]
+
+    parcial = line("parcial", timestamp="2026-10-10T02:00:00Z")
+    with path.open("a") as out:
+        for i in range(130):
+            out.write(line(str(i)) + "\n")
+        out.write(json.dumps(dict(type="assistant", uuid="fim", sessionId=SID, timestamp="2026-10-10T01:00:00Z",
+                                  message=dict(role="assistant", content="pronto", stop_reason="end_turn"))) + "\n")
+        out.write(parcial[:15])
+    db, watcher = await reiniciar(tmp_path)
+    assert count(db) == 132
+    assert (await feed(db))[-1] == "fim"
+    assert watcher._offsets[str(path)] == path.stat().st_size - len(parcial[:15].encode())
+    with path.open("a") as out:
+        out.write(parcial[15:] + "\n")
+    db, _ = await reiniciar(tmp_path)
+    assert count(db) == 133
+    assert (await feed(db))[-1] == "parcial"
+    db, _ = await reiniciar(tmp_path)
+    assert count(db) == 133
+
+
+async def test_reinicio_falha_no_lote_preserva_cursor_anterior(tmp_path):
+    db, _, folder = setup(tmp_path, enabled=False)
+    path = folder / f"{SID}.jsonl"
+    path.touch()
+    await reiniciar(tmp_path)
+    lote = "".join(line(str(i)) + "\n" for i in range(128))
+    path.write_text(lote + line("uma") + "\n" + line("duas") + "\n")
+    with db._connect() as conn:
+        conn.execute("""CREATE TRIGGER falha BEFORE INSERT ON task_events
+                        WHEN json_extract(NEW.payload, '$.uuid') = 'duas'
+                        BEGIN SELECT RAISE(ABORT, 'falha no segundo lote'); END""")
+    with pytest.raises(sqlite3.IntegrityError, match="falha no segundo lote"):
+        await reiniciar(tmp_path)
+    assert count(db) == 128
+    assert (await db.load_jsonl_offsets())[str(path)][1] == len(lote.encode())
+    with db._connect() as conn:
+        conn.execute("DROP TRIGGER falha")
+    db, _ = await reiniciar(tmp_path)
+    assert (await feed(db))[-2:] == ["uma", "duas"]
+    assert count(db) == 130
+
+
+@pytest.mark.parametrize("troca_inode", [True, False])
+async def test_reinicio_detecta_substituicao_ou_truncamento(tmp_path, troca_inode):
+    _, _, folder = setup(tmp_path, enabled=False)
+    path = folder / f"{SID}.jsonl"
+    path.write_text(line("historico") + "\n")
+    await reiniciar(tmp_path)
+    if troca_inode:
+        novo = folder / "novo"
+        novo.write_text(line("substituto-maior") + "\n")
+        novo.replace(path)
+    else:
+        path.write_text(line("curto") + "\n")
+    db, _ = await reiniciar(tmp_path)
+    assert await feed(db) == ["substituto-maior" if troca_inode else "curto"]
+
+
+async def test_reinicio_preserva_resposta_recente_ja_gravada(tmp_path):
+    _, _, folder = setup(tmp_path, enabled=False)
+    path = folder / f"{SID}.jsonl"
+    path.touch()
+    db, _ = await reiniciar(tmp_path)
+    recente = line("recente", timestamp="2026-10-10T02:00:00Z")
+    db._insert_task_event("jsonl:user", None, "teste", None, json.loads(recente), recente)
+    path.write_text(line("anterior") + "\n" + recente + "\n")
+    db, _ = await reiniciar(tmp_path)
+    assert await feed(db) == ["anterior", "recente"]
+    assert await feed(db, limit=1) == ["recente"]
+
+
+async def test_reinicio_cursor_inclui_recuperada_fora_da_cauda(tmp_path):
+    from test_messages_stream import _build_app, _drive_stream
+
+    app, db = _build_app(tmp_path)
+    for uuid, hora in [("recente", "02"), ("recuperada", "01")]:
+        raw = line(uuid, timestamp=f"2026-10-10T{hora}:00:00Z")
+        db._insert_task_event("jsonl:user", None, "daniel", None, json.loads(raw), raw)
+    _, _, events = await _drive_stream(app, session_id=SID, recentes=True, limit=1, stop_after="replay-end")
+    assert [data["uuid"] for name, data in events if name == "message"] == ["recente"]
+    assert events[-1][1]["last_id"] == 2
 
 
 @pytest.mark.parametrize("leituras", [

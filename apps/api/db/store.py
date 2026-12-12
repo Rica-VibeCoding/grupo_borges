@@ -1402,7 +1402,51 @@ class GrupoBorgesDB:
                 )
                 return cur.lastrowid
 
-    # ---------- ask_user ----------
+    # ---------- JSONL ----------
+
+    async def load_jsonl_offsets(self) -> dict[str, tuple[int, int]]:
+        def load():
+            with self._connect() as conn:
+                return {path: (inode, offset) for path, inode, offset in
+                        conn.execute("SELECT path, inode, offset FROM jsonl_offsets")}
+        return await asyncio.to_thread(load)
+
+    async def save_jsonl_offsets(self, offsets: list[tuple[str, int, int]], *,
+                                 slug: str | None = None, events=()) -> None:
+        """O lote recuperado e seu cursor são uma só transação."""
+        def save():
+            with self._connect() as conn, conn:
+                conn.executemany("""
+                    INSERT INTO jsonl_offsets(path, inode, offset) VALUES (?, ?, ?)
+                    ON CONFLICT(path) DO UPDATE SET inode=excluded.inode, offset=excluded.offset
+                """, offsets)
+                if events:
+                    self._insert_jsonl_batch(conn, slug, events)
+        await asyncio.to_thread(save)
+
+    @staticmethod
+    def _insert_jsonl_batch(conn, slug, events):
+        """Verifica a identidade usada no backfill, uma consulta por sessão do lote."""
+        known = set()
+        identities = {}
+        for payload, raw in events:
+            identities.setdefault(payload.get("sessionId"), []).append(payload.get("uuid") or raw)
+        for sid, keys in identities.items():
+            rows = conn.execute("""
+                SELECT kind, COALESCE(NULLIF(json_extract(payload, '$.uuid'), ''), raw_jsonl) AS identity
+                FROM task_events WHERE agent_slug=? AND json_extract(payload, '$.sessionId') IS ?
+                AND kind GLOB 'jsonl:*' AND identity IN (SELECT value FROM json_each(?))
+            """, (slug, sid, json.dumps(keys, ensure_ascii=False)))
+            known.update((sid, kind, identity) for kind, identity in rows)
+
+        for payload, raw in events:
+            kind = f"jsonl:{payload.get('type') or 'unknown'}"
+            identity = (payload.get("sessionId"), kind, payload.get("uuid") or raw)
+            if identity not in known:
+                conn.execute("""INSERT INTO task_events
+                    (agent_slug, kind, payload, raw_jsonl, created_at) VALUES (?, ?, ?, ?, ?)""",
+                    (slug, kind, raw, raw, int(time.time())))
+                known.add(identity)
 
     async def insert_jsonl_event_once(self, *, kind: str, agent_slug: str,
                                      payload: dict, raw_jsonl: str) -> int | None:
@@ -2250,21 +2294,25 @@ class GrupoBorgesDB:
                 "(SELECT value FROM json_each(?))"
             )
             params.append(json.dumps(sorted(ocultos)))
-        params.append(limit)
-
+        where = " AND ".join(clauses)
+        cursor = ""
         ordering = f"id {'DESC' if newest_first else 'ASC'}"
-        if self.jsonl_backfill_current and since_id == 0:
-            direction = "DESC" if newest_first else "ASC"
+        if newest_first and since_id == 0:
+            # Um id alto pode cair fora do LIMIT por ser antigo. O live deve
+            # partir do topo do mesmo snapshot, inclusive nesse caso.
+            cursor = f", (SELECT MAX(id) FROM task_events WHERE {where}) AS replay_cursor"
+            params = params + params
             ordering = ("COALESCE(CASE WHEN json_valid(payload) THEN "
                         "julianday(json_extract(payload, '$.timestamp')) END, "
-                        f"2440587.5 + created_at / 86400.0) {direction}, id {direction}")
+                        "2440587.5 + created_at / 86400.0) DESC, id DESC")
+        params.append(limit)
 
         with self._connect() as conn:
             rows = conn.execute(
                 f"""
-                SELECT id, task_id, agent_slug, instance_id, kind, payload, created_at
+                SELECT id, task_id, agent_slug, instance_id, kind, payload, created_at {cursor}
                 FROM task_events
-                WHERE {" AND ".join(clauses)}
+                WHERE {where}
                 ORDER BY {ordering}
                 LIMIT ?
                 """,
@@ -2280,9 +2328,8 @@ class GrupoBorgesDB:
                         logger.warning("payload JSON inválido em task_events.id=%s", row["id"])
                         continue
                 result.append(d)
-            # `newest_first` é só como o SQLite ESCOLHE as linhas (a cauda em vez
-            # da cabeça). Quem consome sempre recebe em ordem crescente de id —
-            # o cursor do SSE depende disso.
+            # A cauda inicial é cronológica mesmo se a recuperação inverteu ids.
+            # A paginação por since_id segue em ordem de transporte.
             if newest_first:
                 result.reverse()
             return result

@@ -216,6 +216,13 @@ CREATE TABLE IF NOT EXISTS task_commits (
 );
 
 -- ============================================================
+CREATE TABLE IF NOT EXISTS jsonl_offsets (
+    path    TEXT PRIMARY KEY,
+    inode   INTEGER NOT NULL,
+    offset  INTEGER NOT NULL
+);
+
+-- ============================================================
 -- task_events — log estruturado (1 hook event = 1 row + JSONL eventos selecionados)
 -- ============================================================
 CREATE TABLE IF NOT EXISTS task_events (

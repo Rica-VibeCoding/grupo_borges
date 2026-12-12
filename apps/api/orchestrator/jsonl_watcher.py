@@ -5,11 +5,8 @@ Watcheia ~/.claude/projects/ (raiz, recursivo). Filtra por:
   - extensão .jsonl
   - encoded-cwd (subpasta) que bate com workspace_path de algum agente conhecido
 
-Inicialização (start):
-  - Pré-popula `_offsets` com o tamanho atual de cada JSONL conhecido.
-    Isso evita o cenário de OOM onde o watcher acabou de subir e o primeiro
-    Change.modified faria leitura de 0 → tail num arquivo de centenas de MB,
-    com replay de todo histórico no DB.
+Na partida, retoma cada JSONL desde o último offset confirmado no SQLite.
+Sem cursor anterior, começa no fim para evitar importar todo o histórico.
 
 Por arquivo, mantém último offset lido. Em cada Change.modified, lê só os
 bytes novos, parseia linhas completas e dispara para o DB:
@@ -27,6 +24,7 @@ import asyncio
 import hashlib
 import json
 import logging
+import os
 import re
 import time
 from datetime import datetime, timezone
@@ -800,6 +798,7 @@ class JsonlWatcher:
         self._catchup_paths: set[Path] = set()
         self._slug_by_encoded: dict[str, str] = _mapear_por_encoded(agents)
         self._offsets: dict[str, int] = {}
+        self._inodes: dict[str, int] = {}
         # F4-3 A4 — último JSONL processado por slug. Mudança = nova sessão
         # CC → reseta subagent state pro slug pra não carregar fantasmas.
         self._last_jsonl_by_slug: dict[str, str] = {}
@@ -811,7 +810,12 @@ class JsonlWatcher:
         self._last_progress_ms: int | None = None
 
     async def start(self) -> None:
-        await asyncio.to_thread(self._prepopulate_offsets)
+        saved = await self._db.load_jsonl_offsets()
+        initial, pending = await asyncio.to_thread(self._prepopulate_offsets, saved)
+        if initial:
+            await self._db.save_jsonl_offsets(initial)
+        for path, slug, size in pending:
+            await self._recover(path, slug, self._offsets[str(path)], size)
         if self._backfill_current:
             await self.backfill_current_conversations()
         self._started_at_ms = _now_ms()
@@ -868,41 +872,49 @@ class JsonlWatcher:
             if self._slug_for_path(str(path)) != slug:
                 continue
             try:
-                size = path.stat().st_size
+                stat = path.stat()
             except OSError:
                 continue
-            offset = 0
-            while offset < size:
-                lines, end = await asyncio.to_thread(_read_backfill_batch, path, offset, size)
-                for line, _ in lines:
-                    payload = parse_dict_or_none(line)
-                    if not payload:
-                        continue
-                    # Sidechains e resíduos internos de outras conversas não são a atual.
-                    if payload.get("sessionId") != session_id or payload.get("isSidechain"):
-                        continue
+            self._inodes[str(path)] = stat.st_ino
+            await self._recover(path, slug, 0, stat.st_size, session_id=session_id)
+            self._last_jsonl_by_slug[slug] = str(self._root_resolved / encoded / path.name)
+            await self._db.upsert_agent_state(slug, jsonl_path=str(path))
+
+    async def _recover(self, path: Path, slug: str, offset: int, size: int, *, session_id: str | None = None) -> None:
+        """Só persiste o histórico. Lifecycle, heartbeat e entregas pertencem ao fluxo vivo."""
+        key = str(path)
+        self._catchup_paths.add(path)
+        self._offsets[key] = offset
+        while offset < size:
+            try:
+                lines, end = await asyncio.to_thread(_read_backfill_batch, path, offset, size, self._inodes[key])
+            except FileNotFoundError:
+                return
+            if end == offset:
+                break  # linha parcial
+            events = []
+            for line, _ in lines:
+                payload = parse_dict_or_none(line)
+                if not payload:
+                    continue
+                if session_id is None:
+                    events.append((payload, line))
+                elif payload.get("sessionId") == session_id and not payload.get("isSidechain"):
+                    # O backfill integral opcional mantém seu ledger próprio.
                     await self._db.insert_jsonl_event_once(
                         kind=f"jsonl:{payload.get('type') or 'unknown'}", agent_slug=slug,
                         payload=payload, raw_jsonl=line,
                     )
-                if end == offset:
-                    break  # linha parcial: será lida ao vivo
-                offset = end
-            self._offsets[str(path)] = offset
-            self._last_jsonl_by_slug[slug] = str(self._root_resolved / encoded / path.name)
-            self._catchup_paths.add(path)
-            await self._db.upsert_agent_state(slug, jsonl_path=str(path))
+            await self._db.save_jsonl_offsets([(key, self._inodes[key], end)], slug=slug, events=events)
+            self._offsets[key] = offset = end
 
-    def _prepopulate_offsets(self) -> None:
-        """Marca cada JSONL existente como 'já lido até o tamanho atual'.
-
-        Sem isso, no primeiro Change.modified leríamos do byte 0 — replay
-        gigante e potencial OOM. Também loga warning se nenhum dos slugs
-        configurados tem pasta correspondente (config provavelmente errada).
-        """
+    def _prepopulate_offsets(self, saved: dict[str, tuple[int, int]] | None = None):
+        """Primeiro encontro marca EOF. Arquivo substituído ou encurtado recomeça do zero."""
+        saved = saved or {}
+        initial, pending = [], []
         if not self._root.exists():
             logger.warning("JSONL watcher: %s não existe — watcher inativo", self._root)
-            return
+            return initial, pending
 
         found_slugs: set[str] = set()
         for encoded, slug in self._slug_by_encoded.items():
@@ -911,10 +923,25 @@ class JsonlWatcher:
                 continue
             found_slugs.add(slug)
             for jsonl in agent_dir.rglob("*.jsonl"):
+                key = str(jsonl)
                 try:
-                    self._offsets[str(jsonl)] = jsonl.stat().st_size
+                    stat = jsonl.stat()
                 except OSError:
                     continue
+                inode, size = stat.st_ino, stat.st_size
+                previous = saved.get(key)
+                if previous is None:
+                    offset = size
+                    initial.append((key, inode, offset))
+                else:
+                    old_inode, offset = previous
+                    if old_inode != inode or offset > size:
+                        offset = 0
+                        initial.append((key, inode, offset))
+                    if offset < size and self._slug_for_path(key) == slug:
+                        pending.append((jsonl, slug, size))
+                self._inodes[key] = inode
+                self._offsets[key] = offset
 
         missing = set(self._slug_by_encoded.values()) - found_slugs
         if missing:
@@ -923,6 +950,8 @@ class JsonlWatcher:
                 self._root,
                 sorted(missing),
             )
+
+        return initial, pending
 
     async def _run(self) -> None:
         """Supervisiona o `awatch`: exceção aqui não pode ser fim de linha.
@@ -993,13 +1022,19 @@ class JsonlWatcher:
         slug = self._slug_for_path(str(path))
         if slug is None:
             return
-        last_offset = self._offsets.get(str(path), 0)
+        key = str(path)
+        last_offset = self._offsets.get(key, 0)
         try:
             # o fim da rajada não interessa mais: quem manda no offset agora é
             # cada linha, marcada só depois de gravada
-            new_lines, _ = await asyncio.to_thread(_read_appended, path, last_offset)
+            new_lines, inode, last_offset = await asyncio.to_thread(
+                _read_appended, path, last_offset, self._inodes.get(key),
+            )
         except FileNotFoundError:
             return
+        if inode != self._inodes.get(key) or last_offset != self._offsets.get(key):
+            await self._db.save_jsonl_offsets([(key, inode, last_offset)])
+            self._inodes[key], self._offsets[key] = inode, last_offset
         if not new_lines:
             return
 
@@ -1040,7 +1075,8 @@ class JsonlWatcher:
                 )
             # Só agora a linha conta como lida. Marcar antes de gravar foi o que
             # tornou permanente o buraco de 01/09: nem religar nem reiniciar volta.
-            self._offsets[str(path)] = offset_depois
+            await self._db.save_jsonl_offsets([(key, inode, offset_depois)])
+            self._offsets[key] = offset_depois
             self._last_progress_ms = _now_ms()
 
         self._falhas_por_linha.pop(str(path), None)
@@ -1165,9 +1201,11 @@ def _extract_assistant_text(payload: dict) -> str | None:
     return None
 
 
-def _read_backfill_batch(path: Path, offset: int, limit: int) -> tuple[list[tuple[str, int]], int]:
+def _read_backfill_batch(path: Path, offset: int, limit: int, inode: int) -> tuple[list[tuple[str, int]], int]:
     lines = []
     with path.open("rb") as source:
+        if os.fstat(source.fileno()).st_ino != inode:
+            return [], offset
         source.seek(offset)
         for _ in range(128):
             if source.tell() >= limit:
@@ -1182,32 +1220,16 @@ def _read_backfill_batch(path: Path, offset: int, limit: int) -> tuple[list[tupl
     return lines, offset
 
 
-def _read_appended(path: Path, offset: int) -> tuple[list[tuple[str, int]], int]:
-    """Lê do offset até o último \\n. Retorna ([(linha, offset_depois_dela)], novo_offset).
-
-    O offset por linha existe pra quem consome poder avançar só o que já gravou:
-    marcar o arquivo inteiro como lido antes de gravar perde a rajada em caso de
-    erro, e nem o restart volta nela.
-
-    Linha incompleta no final (CC ainda escrevendo) fica pra próxima iteração.
-    Se o arquivo encolheu (truncado/recriado), reinicia do zero.
-    """
+def _read_appended(path: Path, offset: int, inode: int | None) -> tuple[list[tuple[str, int]], int, int]:
+    """Devolve linhas completas, inode e posição inicial efetiva do arquivo aberto."""
     with path.open("rb") as f:
-        f.seek(0, 2)
-        size = f.tell()
-        if size == offset:
-            return [], offset
-        if size < offset:
-            offset = 0  # truncated — reset
+        stat = os.fstat(f.fileno())
+        if stat.st_ino != inode or stat.st_size < offset:
+            offset = 0
         f.seek(offset)
-        data = f.read(size - offset)
-    if not data:
-        return [], size
+        data = f.read(stat.st_size - offset)
     last_newline = data.rfind(b"\n")
-    if last_newline == -1:
-        return [], offset  # nada completo ainda
     consumed_bytes = data[: last_newline + 1]
-    new_offset = offset + len(consumed_bytes)
     # O offset de cada linha sai da contagem de BYTES, antes de decodificar:
     # `errors="replace"` troca byte inválido por um caractere de outro tamanho, e
     # linha em branco é pulada — recontar pelo texto erraria a posição.
@@ -1218,4 +1240,4 @@ def _read_appended(path: Path, offset: int) -> tuple[list[tuple[str, int]], int]
         texto = bruta.decode("utf-8", errors="replace")
         if texto.strip():
             lines.append((texto, posicao))
-    return lines, new_offset
+    return lines, stat.st_ino, offset

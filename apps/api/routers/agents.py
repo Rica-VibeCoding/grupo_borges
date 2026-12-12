@@ -3097,7 +3097,7 @@ async def stream_agent_messages(
             for index, event in enumerate(replay_events, start=1):
                 if await request.is_disconnected():
                     return
-                last_id = max(last_id, int(event["id"]))
+                last_id = max(last_id, int(event.get("replay_cursor", event["id"])))
                 canonical = _para_o_feed(event)
                 if canonical is not None:
                     yield _sse_json("message", canonical)
@@ -3199,7 +3199,7 @@ async def stream_agent_messages(
                     # da que saiu: o cursor recomeça nela.
                     last_id = 0
                     for event in replay_da_nova:
-                        last_id = max(last_id, int(event["id"]))
+                        last_id = max(last_id, int(event.get("replay_cursor", event["id"])))
                         canonical = _para_o_feed(event)
                         if canonical is not None:
                             yield _sse_json("message", canonical)

@@ -96,6 +96,72 @@ function streamDeTeste() {
 }
 
 describe('reconexão — o feed não duplica nem desordena', () => {
+  it('preserva a resposta recente de id menor no replay após reinício da API', () => {
+    const { controlador, corre } = streamDeTeste();
+    const fonte = FonteFalsa.instancias[0];
+    fonte.emite('replay-start');
+    fonte.emite('message', evento(2, 'recuperada'));
+    fonte.emite('message', evento(2, 'recuperada'));
+    fonte.emite('message', { ...evento(1, 'recente'), timestamp: '2026-07-30T12:01:00Z' });
+    fonte.emite('replay-end');
+    fonte.onerror?.();
+    corre();
+    const proxima = FonteFalsa.instancias.at(-1)!;
+    assert.match(proxima.url, /since_id=2/);
+    proxima.emite('replay-start');
+    proxima.emite('message', { ...evento(3, 'nova'), timestamp: '2026-07-30T12:02:00Z' });
+    proxima.emite('replay-end');
+    const { messages, descartados } = controlador.getSnapshot();
+    assert.deepEqual(messages.map(m => m.id), [2, 1, 3]);
+    assert.equal(descartados, 1);
+    controlador.dispose();
+  });
+
+  it('refaz a cauda se cair antes do id menor, sem confirmar cursor parcial', () => {
+    const { controlador, corre } = streamDeTeste();
+    const fonte = FonteFalsa.instancias[0];
+    fonte.emite('replay-start');
+    fonte.emite('message', evento(2, 'recuperada'));
+    fonte.onerror?.();
+    corre();
+    const proxima = FonteFalsa.instancias.at(-1)!;
+    assert.doesNotMatch(proxima.url, /since_id/);
+    proxima.emite('replay-start');
+    proxima.emite('message', evento(2, 'recuperada'));
+    proxima.emite('message', evento(1, 'recente'));
+    proxima.emite('replay-end');
+    assert.deepEqual(controlador.getSnapshot().messages.map(m => m.id), [2, 1]);
+    controlador.dispose();
+  });
+
+  it('encaixa o intervalo recuperado antes da resposta já na tela', () => {
+    const { controlador, corre } = streamDeTeste();
+    const fonte = FonteFalsa.instancias[0];
+    fonte.emite('replay-start');
+    fonte.emite('message', { ...evento(1, 'recente'), timestamp: '2026-07-30T12:01:00Z' });
+    fonte.emite('replay-end');
+    fonte.onerror?.();
+    corre();
+    const proxima = FonteFalsa.instancias.at(-1)!;
+    proxima.emite('replay-start');
+    proxima.emite('message', evento(2, 'recuperada'));
+    proxima.emite('replay-end');
+    assert.deepEqual(controlador.getSnapshot().messages.map(m => m.id), [2, 1]);
+    controlador.dispose();
+  });
+
+  it('reconecta depois do maior id mesmo se a recuperada ficou fora da cauda', () => {
+    const { controlador, corre } = streamDeTeste();
+    const fonte = FonteFalsa.instancias[0];
+    fonte.emite('replay-start');
+    fonte.emite('message', evento(1, 'recente'));
+    fonte.emite('replay-end', { last_id: 2 });
+    fonte.onerror?.();
+    corre();
+    assert.match(FonteFalsa.instancias.at(-1)!.url, /since_id=2/);
+    controlador.dispose();
+  });
+
   it('reentrega dos MESMOS eventos após queda não gera item repetido', () => {
     const { controlador, corre } = streamDeTeste();
     const primeira = FonteFalsa.instancias[0];

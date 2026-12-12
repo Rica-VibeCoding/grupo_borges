@@ -98,6 +98,7 @@ export function createCanarioStream(
   let watchdogTimer: TimerHandle | undefined;
   let disposed = false;
   let generation = 0;
+  let cursorDaCauda = 0;
   const listeners = new Set<() => void>();
 
   function publish(next: CanarioStreamState): void {
@@ -114,13 +115,19 @@ export function createCanarioStream(
     idOf: (message) => message.id,
     onFlush(batch) {
       prazo.cancela();
-      publish({
-        ...state,
-        messages: state.messages.concat(batch),
-        isRunning: corridaEmVoo(state.isRunning, batch),
+      const messages = state.messages.concat(batch);
+      // Na reconexão o intervalo chega por id, inclusive antes da última resposta.
+      const hora = (m: MessagePayload) => Date.parse(m.timestamp) || m.created_at * 1000;
+      const intercalar = batch.some((m, i) => {
+        const anterior = messages[state.messages.length + i - 1];
+        return anterior && hora(m) < hora(anterior);
       });
+      if (intercalar) messages.sort((a, b) => hora(a) - hora(b));
+      const isRunning = intercalar ? corridaEmVoo(false, messages) : corridaEmVoo(state.isRunning, batch);
+      publish({ ...state, messages, isRunning });
     },
   });
+  const ultimoId = () => Math.max(cursorDaCauda, coalescer.lastId() ?? 0) || undefined;
 
   function clearWatchdog(): void {
     if (watchdogTimer !== undefined) {
@@ -168,11 +175,14 @@ export function createCanarioStream(
       options.slug,
       options.sessionId,
       options.limit ?? 500,
-      coalescer.lastId(),
+      ultimoId(),
       options.recentes ?? false,
     );
     const nextSource = new options.eventSourceConstructor(streamUrl);
     source = nextSource;
+    // A cauda vem em ordem cronológica. Só confirmar o maior id no replay-end,
+    // pois cair entre 2 e 1 exige pedir a cauda inteira de novo.
+    let cauda: Map<number, MessagePayload> | undefined;
 
     const isCurrent = () =>
       !disposed && generation === connectionGeneration && source === nextSource;
@@ -180,6 +190,7 @@ export function createCanarioStream(
     nextSource.addEventListener('replay-start', (event) => {
       if (!isCurrent()) return;
       coalescer.beginReplay();
+      if (options.recentes && ultimoId() === undefined) cauda = new Map();
       prazo.cancela();
       let sessaoResolvida: string | null = null;
       try {
@@ -196,10 +207,9 @@ export function createCanarioStream(
       if (!isCurrent()) return;
       try {
         const payload = JSON.parse(event.data) as MessagePayload;
-        const lastId = coalescer.lastId();
+        const lastId = ultimoId();
         if (
-          typeof payload.id !== 'number' ||
-          !Number.isSafeInteger(payload.id) ||
+          !Number.isSafeInteger(payload.id) || cauda?.has(payload.id) ||
           (lastId !== undefined && payload.id <= lastId)
         ) {
           // Incrementa sem publicar: um publish por evento descartado geraria
@@ -207,7 +217,8 @@ export function createCanarioStream(
           state = { ...state, descartados: state.descartados + 1 };
           return;
         }
-        coalescer.push(payload);
+        if (cauda) cauda.set(payload.id, payload);
+        else coalescer.push(payload);
         if (state.status === 'live') prazo.agenda();
         armWatchdog();
       } catch {
@@ -215,8 +226,16 @@ export function createCanarioStream(
       }
     });
 
-    nextSource.addEventListener('replay-end', () => {
+    nextSource.addEventListener('replay-end', (event) => {
       if (!isCurrent()) return;
+      if (cauda) {
+        try {
+          const { last_id } = JSON.parse(event.data);
+          if (Number.isSafeInteger(last_id)) cursorDaCauda = last_id;
+        } catch { /* Sem cursor do servidor, vale o maior id recebido. */ }
+        for (const payload of cauda.values()) coalescer.push(payload);
+        cauda = undefined;
+      }
       coalescer.endReplay();
       publish({ ...state, isLoading: false, status: 'live' });
       armWatchdog();
