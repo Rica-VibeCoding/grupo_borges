@@ -7,7 +7,7 @@
  *
  * Roda EM PARALELO ao `MediaRecorder` do `usa-gravador.ts`, que fica intocado.
  * Não é redundância à toa: o arquivo gravado é a rede de segurança e ela sai de
- * graça. Se o bilhete não vier, se o canal não abrir ou se nenhum texto chegar,
+ * graça. Se o bilhete não vier, se o canal não abrir ou se faltar um final íntegro,
  * o composer sobe o arquivo como sempre fez — o Rica perde o palavra-por-palavra
  * daquela vez, não a fala.
  *
@@ -40,9 +40,15 @@ const TETO_DA_FILA = 200;
 
 export type FalaAoVivo = {
   liga: (stream: MediaStream, contexto: AudioContext) => Promise<void>;
-  /** Fecha o canal. `true` = o texto veio por aqui, e então o ARQUIVO NÃO sobe
-   *  (subir seria transcrever de novo, e colar a mesma fala duas vezes). */
+  readonly parcial: string;
+  /** Só um final não vazio, sem perda de áudio, dispensa o arquivo. */
   fecha: (descartar: boolean) => Promise<boolean>;
+};
+
+type Captura = {
+  ws: WebSocket | null;
+  lacuna: boolean;
+  concluir?: (texto: string | null) => void;
 };
 
 type Opcoes = {
@@ -57,12 +63,10 @@ type Opcoes = {
 };
 
 export function usaFalaAoVivo({ agentSlug, aoComecar, aoTexto }: Opcoes): FalaAoVivo {
-  const wsRef = useRef<WebSocket | null>(null);
+  const capturaRef = useRef<Captura | null>(null);
   const noRef = useRef<AudioWorkletNode | null>(null);
   const fonteRef = useRef<MediaStreamAudioSourceNode | null>(null);
   const acumuladoRef = useRef('');
-  const filaRef = useRef<string[]>([]);
-  const aguardaFinalRef = useRef<((texto: string | null) => void) | null>(null);
 
   const desmontaAudio = useCallback(() => {
     noRef.current?.disconnect();
@@ -74,8 +78,8 @@ export function usaFalaAoVivo({ agentSlug, aoComecar, aoTexto }: Opcoes): FalaAo
   useEffect(
     () => () => {
       desmontaAudio();
-      wsRef.current?.close();
-      wsRef.current = null;
+      capturaRef.current?.ws?.close();
+      capturaRef.current = null;
     },
     [desmontaAudio],
   );
@@ -83,12 +87,19 @@ export function usaFalaAoVivo({ agentSlug, aoComecar, aoTexto }: Opcoes): FalaAo
   const liga = useCallback(
     async (stream: MediaStream, contexto: AudioContext) => {
       acumuladoRef.current = '';
-      filaRef.current = [];
+      const captura: Captura = { ws: null, lacuna: false };
+      capturaRef.current = captura;
+      const fila: string[] = [];
+      const falhou = () => {
+        captura.lacuna = true;
+        captura.concluir?.(null);
+      };
       aoComecar();
       const reamostra = criaReamostrador(contexto.sampleRate);
 
       try {
         await contexto.audioWorklet.addModule(ARQUIVO_WORKLET);
+        if (capturaRef.current !== captura) return;
         const no = new AudioWorkletNode(contexto, 'coletor-de-fala', {
           processorOptions: { porBloco: AMOSTRAS_POR_BLOCO },
         });
@@ -98,62 +109,61 @@ export function usaFalaAoVivo({ agentSlug, aoComecar, aoTexto }: Opcoes): FalaAo
         // eco: o worklet não escreve na saída, e saída não escrita é silêncio.
         no.connect(contexto.destination);
         no.port.onmessage = (ev) => {
+          if (noRef.current !== no || captura.lacuna) return;
           const pcm = reamostra(ev.data as Float32Array);
           if (pcm.length === 0) return;
           const quadro = JSON.stringify({
             type: 'input_audio_buffer.append',
             audio: paraBase64(pcm),
           });
-          const ws = wsRef.current;
+          const ws = captura.ws;
           if (ws && ws.readyState === WebSocket.OPEN) ws.send(quadro);
-          else if (filaRef.current.length < TETO_DA_FILA) filaRef.current.push(quadro);
+          else if ((!ws || ws.readyState === WebSocket.CONNECTING) && fila.length < TETO_DA_FILA) {
+            fila.push(quadro);
+          } else falhou();
         };
         noRef.current = no;
         fonteRef.current = fonte;
       } catch {
         // Sem worklet não há captura — navegador antigo, arquivo fora do ar.
-        desmontaAudio();
+        if (capturaRef.current === captura) desmontaAudio();
         return;
       }
 
-      let bilhete: string;
+      let ws: WebSocket;
       try {
         const { postAgentLiveToken } = await import('@grupo_borges/cockpit-core/api');
-        bilhete = (await postAgentLiveToken(agentSlug)).token;
+        const { token } = await postAgentLiveToken(agentSlug);
+        if (capturaRef.current !== captura || captura.lacuna) return;
+        ws = new WebSocket(URL_CANAL, ['realtime', `openai-insecure-api-key.${token}`]);
       } catch {
-        desmontaAudio();
+        if (capturaRef.current === captura) desmontaAudio();
         return;
       }
 
-      const ws = new WebSocket(URL_CANAL, ['realtime', `openai-insecure-api-key.${bilhete}`]);
-      wsRef.current = ws;
+      captura.ws = ws;
 
       ws.onopen = () => {
-        for (const quadro of filaRef.current) ws.send(quadro);
-        filaRef.current = [];
+        if (capturaRef.current !== captura || captura.lacuna) return;
+        for (const quadro of fila) {
+          if (ws.readyState !== WebSocket.OPEN) return falhou();
+          ws.send(quadro);
+        }
+        fila.length = 0;
       };
       ws.onmessage = (ev) => {
+        if (capturaRef.current !== captura || captura.lacuna) return;
         const evento = interpretaEvento(typeof ev.data === 'string' ? ev.data : '');
         if (evento.tipo === 'parcial') {
           acumuladoRef.current += evento.texto;
           aoTexto(acumuladoRef.current, false);
           return;
         }
-        if (evento.tipo === 'final') {
-          // O final é a frase inteira revisada, não a última peça: ele
-          // SUBSTITUI o acumulado. Concatenar duplicaria a fala.
-          acumuladoRef.current = evento.texto || acumuladoRef.current;
-          aoTexto(acumuladoRef.current, true);
-          aguardaFinalRef.current?.(acumuladoRef.current);
-          aguardaFinalRef.current = null;
-        }
+        if (evento.tipo === 'erro') falhou();
+        if (evento.tipo === 'final') captura.concluir?.(evento.texto.trim() || null);
       };
-      ws.onclose = () => {
-        // Quem estava esperando o final não pode ficar pendurado até o teto de
-        // tempo se o canal já morreu.
-        aguardaFinalRef.current?.(null);
-        aguardaFinalRef.current = null;
-      };
+      ws.onerror = falhou;
+      ws.onclose = falhou;
     },
     [agentSlug, aoComecar, aoTexto, desmontaAudio],
   );
@@ -161,44 +171,42 @@ export function usaFalaAoVivo({ agentSlug, aoComecar, aoTexto }: Opcoes): FalaAo
   const fecha = useCallback(
     async (descartar: boolean): Promise<boolean> => {
       desmontaAudio();
-      const ws = wsRef.current;
-      wsRef.current = null;
-      filaRef.current = [];
-      const tinhaTexto = acumuladoRef.current.trim().length > 0;
-
-      if (descartar) {
-        // Cancelar tem de apagar o que já apareceu na tela. O rascunho volta
-        // pro que era antes da fala porque o composer remonta a partir da base.
-        acumuladoRef.current = '';
-        if (tinhaTexto) aoTexto('', true);
+      const captura = capturaRef.current;
+      const ws = captura?.ws;
+      if (descartar || !captura || captura.lacuna || !ws || ws.readyState !== WebSocket.OPEN) {
+        capturaRef.current = null;
+        if (descartar && acumuladoRef.current.trim()) {
+          aoTexto('', true);
+          acumuladoRef.current = '';
+        }
         ws?.close();
         return false;
       }
 
-      if (!ws || ws.readyState !== WebSocket.OPEN) {
-        ws?.close();
-        return tinhaTexto;
-      }
-
-      ws.send(JSON.stringify({ type: 'input_audio_buffer.commit' }));
-      const veio = await new Promise<string | null>((resolve) => {
-        aguardaFinalRef.current = resolve;
-        setTimeout(() => {
-          if (aguardaFinalRef.current !== resolve) return;
-          aguardaFinalRef.current = null;
-          resolve(null);
-        }, ESPERA_PELO_FINAL_MS);
+      const final = await new Promise<string | null>((resolve) => {
+        const prazo = setTimeout(() => resolve(null), ESPERA_PELO_FINAL_MS);
+        captura.concluir = (texto) => {
+          clearTimeout(prazo);
+          resolve(texto);
+        };
+        ws.send(JSON.stringify({ type: 'input_audio_buffer.commit' }));
       });
       ws.close();
-
-      // Sem o final, mas COM parcial na tela: fica o parcial. Desfazer o que
-      // ele viu aparecer palavra por palavra pra subir o arquivo pareceria
-      // defeito — e o rascunho é editável antes de sair. Sem texto nenhum, o
-      // arquivo assume e o caminho de hoje resolve.
-      return veio !== null || tinhaTexto;
+      if (capturaRef.current !== captura) return false;
+      capturaRef.current = null;
+      if (!final) return false;
+      aoTexto(final, true);
+      acumuladoRef.current = '';
+      return true;
     },
     [aoTexto, desmontaAudio],
   );
 
-  return { liga, fecha };
+  return {
+    liga,
+    fecha,
+    get parcial(): string {
+      return acumuladoRef.current.trim();
+    },
+  };
 }

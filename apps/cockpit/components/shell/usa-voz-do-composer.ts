@@ -19,6 +19,7 @@ import { modoDaFala } from './modo-da-fala';
 import { usaFalaAoVivo } from './usa-fala-ao-vivo';
 import { usaGravador } from './usa-gravador';
 import {
+  DITADO_INCOMPLETO,
   aparenciaDaVoz,
   diagnosticaTranscricao,
   mesclaTranscricao,
@@ -44,28 +45,6 @@ export function usaVozDoComposer({
 }) {
   // ---- voz ----------------------------------------------------------------
   const [falhaDaFala, setFalhaDaFala] = useState<Impedimento | null>(null);
-
-  const subirAudio = useCallback(
-    async (audio: Blob) => {
-      setRecusa(null);
-      setFalhaDaFala(null);
-      try {
-        const { postAgentTranscription } = await import('@grupo_borges/cockpit-core/api');
-        const { text: falado } = await postAgentTranscription(agentSlug, audio);
-        setTexto((atual) => mesclaTranscricao(atual, falado));
-        setOrigemDoRascunho('stt');
-        requestAnimationFrame(() => {
-          const campo = textareaRef.current;
-          if (!campo) return;
-          campo.focus();
-          campo.setSelectionRange(campo.value.length, campo.value.length);
-        });
-      } catch (erro) {
-        setFalhaDaFala(diagnosticaTranscricao(erro));
-      }
-    },
-    [agentSlug, setOrigemDoRascunho, setTexto],
-  );
 
   // ---- fala ao vivo (F3) ---------------------------------------------------
   // O texto chega palavra por palavra e é REMONTADO a cada pedaço a partir do
@@ -97,6 +76,40 @@ export function usaVozDoComposer({
     aoComecar: aoComecarFala,
     aoTexto: aoTextoAoVivo,
   });
+
+  const subirAudio = useCallback(
+    async (audio: Blob) => {
+      const parcial = falaAoVivo.parcial;
+      const base = baseDaFalaRef.current.trimEnd();
+      setRecusa(null);
+      setFalhaDaFala(null);
+      try {
+        const { postAgentTranscription } = await import('@grupo_borges/cockpit-core/api');
+        const { text: falado } = await postAgentTranscription(agentSlug, audio);
+        if (!falado.trim()) throw new Error('stt_empty');
+        setTexto((atual) => {
+          if (!parcial) return mesclaTranscricao(atual, falado);
+          const provisorio = mesclaTranscricao(base, parcial);
+          if (atual.startsWith(provisorio)) {
+            return mesclaTranscricao(base, falado) + atual.slice(provisorio.length);
+          }
+          // A base mudou durante a espera. Só troca se o trecho ainda for inequívoco.
+          if (base.includes(parcial) || atual.indexOf(parcial) !== atual.lastIndexOf(parcial)) return atual;
+          return atual.replace(parcial, () => falado.trim());
+        });
+        setOrigemDoRascunho('stt');
+        requestAnimationFrame(() => {
+          const campo = textareaRef.current;
+          if (!campo) return;
+          campo.focus();
+          campo.setSelectionRange(campo.value.length, campo.value.length);
+        });
+      } catch (erro) {
+        setFalhaDaFala(parcial ? DITADO_INCOMPLETO : diagnosticaTranscricao(erro));
+      }
+    },
+    [agentSlug, falaAoVivo, setOrigemDoRascunho, setTexto],
+  );
 
   const gravador = usaGravador({
     aoIniciar: () => setFalhaDaFala(null),

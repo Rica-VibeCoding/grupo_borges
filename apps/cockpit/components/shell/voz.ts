@@ -48,6 +48,12 @@ export {
   normalizaMime,
 } from './formato-do-audio.ts';
 
+export const DITADO_INCOMPLETO: Impedimento = {
+  resumo: 'ditado pode estar incompleto',
+  saida: 'revise o texto antes de enviar',
+  definitivo: false,
+};
+
 /** Fases da CAPTURA. Depois de `transcrevendo`, o resultado vira rascunho
  *  editável; só o envio explícito entra na máquina de entrega. */
 export type FaseVoz =

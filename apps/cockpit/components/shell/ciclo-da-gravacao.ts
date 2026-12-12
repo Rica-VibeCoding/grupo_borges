@@ -4,6 +4,7 @@
  * `usa-gravador.ts`, que segue dono do estado, do relógio e do gesto.
  */
 import {
+  DITADO_INCOMPLETO,
   assinaturaDoContainer,
   escolheMime,
   extensaoDe,
@@ -71,12 +72,15 @@ export async function despachaGravacao({
   if (!descartar && aoVivo) setFase('transcrevendo');
   const entregueAoVivo = aoVivo ? await aoVivo.fecha(descartar) : false;
 
-  if (descartar || pedacos.length === 0) {
+  if (descartar || entregueAoVivo) {
     setFase('ociosa');
     return;
   }
-  if (entregueAoVivo) {
-    setFase('ociosa');
+
+  const parcial = aoVivo?.parcial;
+  if (pedacos.length === 0) {
+    if (parcial) setImpedimento(DITADO_INCOMPLETO);
+    setFase(parcial ? 'impedida' : 'ociosa');
     return;
   }
 
@@ -85,7 +89,7 @@ export async function despachaGravacao({
     // Sem tipo reconhecível o `FormData` mandaria octet-stream e o back
     // recusaria com 422. Dizer aqui é honesto; deixar subir seria mentir
     // sobre onde a coisa quebrou.
-    setImpedimento({
+    setImpedimento(parcial ? DITADO_INCOMPLETO : {
       resumo: 'o navegador gravou num formato que o servidor não aceita',
       saida: 'use o teclado por enquanto — me avise que eu vejo o formato',
       definitivo: true,
@@ -102,7 +106,7 @@ export async function despachaGravacao({
   // verdade — o defeito é do navegador, e regravar resolve.
   const cabeca = new Uint8Array(await audio.slice(0, 8).arrayBuffer());
   if (!assinaturaDoContainer(mime, cabeca)) {
-    setImpedimento({
+    setImpedimento(parcial ? DITADO_INCOMPLETO : {
       resumo: 'a gravação saiu corrompida',
       saida: 'grave de novo — o defeito é do navegador, não da fala',
       definitivo: false,
