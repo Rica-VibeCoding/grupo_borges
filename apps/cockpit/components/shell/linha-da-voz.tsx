@@ -6,24 +6,19 @@
  * a reserva de altura e o porquê de ela nunca sair do layout.
  */
 import { IconeDescartar } from './icones';
-import type { Gravador } from './usa-gravador';
-import type { AparenciaVoz, FaseVoz, Impedimento } from './voz';
+import { EscutaDoDitado } from './escuta-do-ditado';
+import type { usaVozDoComposer } from './usa-voz-do-composer';
 
 export function LinhaDaVoz({
   avisoDaVoz,
-  setFalhaDaFala,
+  audioGuardado,
+  descartarAudio,
+  transcreverDeNovo,
   gravador,
   vozAparencia,
   faseVoz,
   avisoDoTetoDoStt,
-}: {
-  avisoDaVoz: Impedimento | null;
-  setFalhaDaFala: (falha: Impedimento | null) => void;
-  gravador: Gravador;
-  vozAparencia: AparenciaVoz;
-  faseVoz: FaseVoz;
-  avisoDoTetoDoStt: boolean;
-}) {
+}: ReturnType<typeof usaVozDoComposer>) {
   return (
     /* A LINHA DA VOZ — sempre no layout, inclusive quando não há nada a
         dizer. As duas mensagens daqui montavam e desmontavam várias vezes por
@@ -81,23 +76,26 @@ export function LinhaDaVoz({
           >
             {avisoDaVoz.resumo} — {avisoDaVoz.saida}
           </span>
-          <button
-            type="button"
-            onClick={() => {
-              setFalhaDaFala(null);
-              gravador.limparImpedimento();
-            }}
-            aria-label="Dispensar aviso do microfone"
-            className="ck-veil flex shrink-0 items-center"
-            style={{
-              padding: '4px',
-              borderRadius: 'var(--ck-radius-chip)',
-              color: 'var(--ck-text-secondary)',
-            }}
-          >
-            <IconeDescartar tamanho={13} />
-          </button>
+          {!audioGuardado ? (
+            <button
+              type="button"
+              onClick={gravador.limparImpedimento}
+              aria-label="Dispensar aviso do microfone"
+              className="ck-veil flex shrink-0 items-center"
+              style={{
+                padding: '4px',
+                borderRadius: 'var(--ck-radius-chip)',
+                color: 'var(--ck-text-secondary)',
+              }}
+            >
+              <IconeDescartar tamanho={13} />
+            </button>
+          ) : null}
         </div>
+      ) : null}
+
+      {audioGuardado ? (
+        <EscutaDoDitado audio={audioGuardado} transcreverDeNovo={transcreverDeNovo} descartarAudio={descartarAudio} />
       ) : null}
 
       {/* A VOZ FALANDO DE FORA DA CAIXA — agora só quando tem RECADO, nunca

@@ -49,7 +49,6 @@ async function dita(blocos = 0, resposta: string | null = inteiro) {
     // Atribuir outro valor ao textarea controlado leva o cursor ao fim.
     campo.selectionStart = campo.selectionEnd = s.length;
   }
-  let aviso: voz.Impedimento | null = null;
   let fase: voz.FaseVoz = 'ociosa';
   let impedimento: voz.Impedimento | null = null;
   let aoVivo!: FalaAoVivo;
@@ -78,9 +77,9 @@ async function dita(blocos = 0, resposta: string | null = inteiro) {
     react: {
       useRef: (current: unknown) => refs[indice++] ??= { current },
       useCallback: (fn: unknown) => fn,
-      useEffect() {},
+      useEffect: (fn: () => void) => fn(),
       useLayoutEffect: (fn: () => void) => fn(),
-      useState: () => [aviso, (valor: voz.Impedimento | null) => { aviso = valor; }],
+      useSyncExternalStore: (_: unknown, ler: () => unknown) => ler(),
     },
     './usa-gravador': {
       usaGravador(op: { aoVivo: FalaAoVivo; aoGravar: typeof aoGravar }) {
@@ -136,6 +135,7 @@ async function dita(blocos = 0, resposta: string | null = inteiro) {
     depoisDoCommit?.();
     await fim;
     await new Promise<void>((resolve) => setImmediate(resolve));
+    render();
     return { arquivos, get texto() { return texto; }, aviso: render().avisoDaVoz };
   }
   return { ws, termina, expira: () => prazo(), edita, campo, documento, pinta: () => quadro() };

@@ -22,28 +22,17 @@ export type Impedimento = {
   semAparelho?: boolean;
 };
 
-/** Contexto não-seguro: `navigator.mediaDevices` simplesmente não existe.
- *
- * Isto NÃO é hipotético aqui. O cockpit é publicado por `tailscale serve` com
- * certificado real (`https://…​.ts.net:3443`), mas o mesmo servidor responde
- * pelo IP `100.x` em HTTP puro — e abrir pelo IP mata o microfone sem dizer
- * por quê. Está escrito no playbook (§ "Regra: abrir sempre pelo nome .ts.net")
- * como a causa número um de "o mic não funciona". Uma tela que sabe disso e
- * cala é pior que um botão morto.
- */
-/**
- * O STT falhou NO SERVIDOR — o áudio subiu, a fala não virou texto.
- *
- * Mesma régua do microfone: nunca só o diagnóstico, sempre a saída. Erros
- * conhecidos de STT acontecem antes da entrega e podem ser categóricos. Um
- * erro genérico, porém, também pode ser perda da resposta depois que o back
- * entregou; nesse caso a tela assume incerteza para não induzir duplicação.
- *
- * Os detalhes vêm crus do `detail` do FastAPI, embutidos na mensagem do erro
- * que `postAgentTranscription` lança. Casar por substring é frágil de propósito: se o
- * back mudar o rótulo, cai no caso geral, que continua acionável.
- */
+/** A rota de transcrição só produz texto. Mesmo sem resposta, o arquivo
+ *  continua no navegador e a tentativa não abriu um turno. */
 export function diagnosticaTranscricao(erro: unknown): Impedimento {
+  const motivo = motivoDaFalha(erro);
+  return {
+    ...motivo,
+    saida: 'áudio guardado nesta aba. Nada foi enviado ao agente.' + (motivo.saida ? ' ' + motivo.saida : ''),
+  };
+}
+
+function motivoDaFalha(erro: unknown): Impedimento {
   const texto =
     typeof erro === 'string'
       ? erro
@@ -56,41 +45,41 @@ export function diagnosticaTranscricao(erro: unknown): Impedimento {
   if (texto.includes('stt_empty')) {
     return {
       resumo: 'não veio fala nenhuma no áudio',
-      saida: 'segure o botão, espere meio segundo e fale — o começo costuma se perder',
+      saida: 'Segure o botão, espere meio segundo e fale — o começo costuma se perder',
       definitivo: false,
     };
   }
   if (texto.includes('stt_timeout')) {
     return {
       resumo: 'o áudio passou do tempo que o servidor transcreve',
-      saida: 'grave em trechos mais curtos — o teto é 30s de processamento',
+      saida: 'Grave em trechos mais curtos — o teto é 30s de processamento',
       definitivo: false,
     };
   }
   if (texto.includes('stt_script_not_found')) {
     return {
       resumo: 'o servidor está sem o script de transcrição',
-      saida: 'isto é infra, não é você: mande por texto e avise o Pavan',
+      saida: 'Mande por texto e avise o Pavan',
       definitivo: true,
     };
   }
   if (texto.includes('stt_failed')) {
     return {
       resumo: 'a transcrição falhou no servidor',
-      saida: 'tente de novo; se repetir, mande por texto',
+      saida: '',
       definitivo: false,
     };
   }
   if (texto.includes('422')) {
     return {
       resumo: 'o servidor recusou o formato ou o tamanho do áudio',
-      saida: 'áudios acima de 10 MB não sobem — grave um trecho menor',
+      saida: 'Áudios acima de 10 MB não sobem — grave um trecho menor',
       definitivo: false,
     };
   }
   return {
-    resumo: 'não consegui confirmar se o áudio entrou',
-    saida: 'confira no chat antes de mandar de novo — repetir pode duplicar',
+    resumo: 'a transcrição falhou',
+    saida: '',
     definitivo: false,
   };
 }

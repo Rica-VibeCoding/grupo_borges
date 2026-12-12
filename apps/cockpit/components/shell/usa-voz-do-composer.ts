@@ -7,9 +7,10 @@
  */
 import {
   useCallback,
+  useEffect,
   useLayoutEffect,
   useRef,
-  useState,
+  useSyncExternalStore,
   type Dispatch,
   type RefObject,
   type SetStateAction,
@@ -25,6 +26,30 @@ import {
   mesclaTranscricao,
   type Impedimento,
 } from './voz';
+
+// A rota do agente desmonta o composer. Só o último ditado de cada
+// rascunho atravessa essa troca, sem persistir áudio nem URL no navegador.
+type Ditado = {
+  audio: Blob;
+  base: string;
+  parcial: string;
+  transcrevendo?: boolean;
+  final?: string;
+  falha?: Impedimento;
+};
+const ditados = new Map<string, Ditado>();
+const ouvintes = new Set<() => void>();
+
+function assinar(ouvinte: () => void) {
+  ouvintes.add(ouvinte);
+  return () => { ouvintes.delete(ouvinte); };
+}
+
+function guardar(chave: string, ditado: Ditado | null) {
+  if (ditado) ditados.set(chave, ditado);
+  else ditados.delete(chave);
+  for (const avisar of ouvintes) avisar();
+}
 
 function finalAposEdicao(atual: string, base: string, parcial: string, final: string): string {
   if (!final) return atual;
@@ -44,6 +69,7 @@ function finalAposEdicao(atual: string, base: string, parcial: string, final: st
 export function usaVozDoComposer({
   agentSlug,
   agentName,
+  lateral,
   texto,
   setTexto,
   setOrigemDoRascunho,
@@ -52,6 +78,7 @@ export function usaVozDoComposer({
 }: {
   agentSlug: string;
   agentName: string;
+  lateral: boolean;
   texto: string;
   setTexto: Dispatch<SetStateAction<string>>;
   setOrigemDoRascunho: Dispatch<SetStateAction<OrigemRascunho>>;
@@ -59,7 +86,8 @@ export function usaVozDoComposer({
   textareaRef: RefObject<HTMLTextAreaElement | null>;
 }) {
   // ---- voz ----------------------------------------------------------------
-  const [falhaDaFala, setFalhaDaFala] = useState<Impedimento | null>(null);
+  const chave = lateral ? 'lateral:' + agentSlug : agentSlug;
+  const ditado = useSyncExternalStore(assinar, () => ditados.get(chave), () => undefined);
 
   // ---- fala ao vivo (F3) ---------------------------------------------------
   const baseDaFalaRef = useRef('');
@@ -89,7 +117,6 @@ export function usaVozDoComposer({
       // por prévia, mesmo se o texto dele coincidir com o que foi digitado.
       if (!firme && campo && !campo.readOnly && campo.value !== anterior) return;
       setRecusa(null);
-      setFalhaDaFala(null);
       parcialRef.current = novo;
       const atualizar = (atual: string) => {
         if (atual === anterior) return mesclaTranscricao(base, novo);
@@ -119,29 +146,41 @@ export function usaVozDoComposer({
     aoTexto,
   });
 
-  const subirAudio = useCallback(
-    async (audio: Blob) => {
-      const parcial = falaAoVivo.parcial;
-      setRecusa(null);
-      setFalhaDaFala(null);
-      try {
-        const { postAgentTranscription } = await import('@grupo_borges/cockpit-core/api');
-        const { text: falado } = await postAgentTranscription(agentSlug, audio);
-        if (!falado.trim()) throw new Error('stt_empty');
-        aoTexto(falado, true);
-      } catch (erro) {
-        setFalhaDaFala(parcial ? DITADO_INCOMPLETO : diagnosticaTranscricao(erro));
-      }
-    },
-    [agentSlug, falaAoVivo, aoTexto],
-  );
+  async function transcrever({ audio, base, parcial }: Ditado): Promise<void> {
+    const tentativa = { audio, base, parcial, transcrevendo: true };
+    guardar(chave, tentativa);
+    setRecusa(null);
+    try {
+      const { postAgentTranscription } = await import('@grupo_borges/cockpit-core/api');
+      const { text } = await postAgentTranscription(agentSlug, audio);
+      if (!text.trim()) throw new Error('stt_empty');
+      if (ditados.get(chave) === tentativa) guardar(chave, { audio, base, parcial, final: text });
+    } catch (erro) {
+      const falha = diagnosticaTranscricao(erro);
+      if (parcial) falha.resumo = DITADO_INCOMPLETO.resumo;
+      if (ditados.get(chave) === tentativa) guardar(chave, { audio, base, parcial, falha });
+    }
+  }
+
+  // Se o POST terminou em outra conversa, só o dono consome o resultado,
+  // depois de recuperar o rascunho. Reaproveita a conciliação da prévia.
+  useEffect(() => {
+    if (!ditado?.final || ditados.get(chave) !== ditado) return;
+    baseDaFalaRef.current = ditado.base;
+    parcialRef.current = ditado.parcial;
+    aoTexto(ditado.final, true);
+    guardar(chave, { audio: ditado.audio, base: '', parcial: '' });
+  }, [chave, ditado, aoTexto]);
 
   const gravador = usaGravador({
-    aoIniciar: () => setFalhaDaFala(null),
-    aoGravar: subirAudio,
+    aoGravar(audio, entregueAoVivo) {
+      if (entregueAoVivo) return guardar(chave, { audio, base: '', parcial: '' });
+      return transcrever({ audio, base: baseDaFalaRef.current, parcial: parcialRef.current });
+    },
     aoVivo: falaAoVivo,
   });
-  const faseVoz = gravador.fase;
+  const faseVoz = ditado?.transcrevendo || ditado?.final ? 'transcrevendo' : gravador.fase;
+  const emRevisao = faseVoz === 'ociosa' || (faseVoz === 'impedida' && !gravador.impedimento);
   const segundosVoz = gravador.segundos;
   const vozAparencia = aparenciaDaVoz(faseVoz, {
     segundos: segundosVoz,
@@ -152,10 +191,7 @@ export function usaVozDoComposer({
   // Dois problemas, uma linha só: microfone que não abre e transcrição que não
   // veio. São momentos diferentes do mesmo gesto e nunca coexistem — dar duas
   // faixas de aviso ensinaria dois lugares para olhar quando a fala falha.
-  const avisoDaVoz =
-    faseVoz === 'impedida'
-      ? gravador.impedimento ?? null
-      : falhaDaFala;
+  const avisoDaVoz = emRevisao ? ditado?.falha ?? null : gravador.impedimento;
 
   // O MODO DA FALA — um valor calculado, em vez dos cinco predicados que o JSX
   // recombinava à mão em dez pontos. Equivalente exato ao que os ternários
@@ -174,7 +210,15 @@ export function usaVozDoComposer({
   const avisoDoTetoDoStt = modo === 'travada' && vozAparencia.longa;
 
   return {
-    setFalhaDaFala,
+    // Só com falha: ditado que deu certo não ganha faixa nova acima da caixa
+    // (a conversa não pula — ver faixa-da-voz-nao-empurra).
+    audioGuardado: emRevisao && ditado?.falha ? ditado.audio : null,
+    descartarAudio() {
+      if (ditado && ditados.get(chave) === ditado) guardar(chave, null);
+    },
+    transcreverDeNovo: ditado?.falha ? () => {
+      if (ditados.get(chave) === ditado) return transcrever(ditado);
+    } : null,
     gravador,
     faseVoz,
     vozAparencia,

@@ -40,7 +40,7 @@ function copiar(texto: string) {
 
 export function usaEnvioDoComposer({
   agentSlug, agentName, principal, texto, setTexto, setOrigemDoRascunho, pesquisaAtiva,
-  textareaRef, vooEmCursoRef, turno, anexo, enviarAnexo,
+  textareaRef, vooEmCursoRef, turno, anexo, enviarAnexo, lateral,
 }: {
   agentSlug: string;
   agentName: string;
@@ -49,6 +49,7 @@ export function usaEnvioDoComposer({
   setTexto: ReturnType<typeof usaRascunho>[1];
   setOrigemDoRascunho: ReturnType<typeof usaRascunho>[3];
   pesquisaAtiva: boolean;
+  lateral: boolean;
   textareaRef: RefObject<HTMLTextAreaElement | null>;
   vooEmCursoRef: RefObject<boolean>;
   enviarAnexo: (corpo: string, legenda: string, origem: OrigemEnvio) => Promise<boolean>;
@@ -125,9 +126,13 @@ export function usaEnvioDoComposer({
   if (fase === 'entrega-incerta' && ativa) aparencia.acoes.push('descartar');
 
   const voz = usaVozDoComposer({
-    agentSlug, agentName, texto, setTexto, setOrigemDoRascunho, setRecusa, textareaRef,
+    agentSlug, agentName, texto, setTexto, setOrigemDoRascunho, setRecusa, textareaRef, lateral,
   });
-  const { setFalhaDaFala } = voz;
+  function limparCampo() {
+    setTextoPrincipal('');
+    setOrigemPrincipal('text');
+    voz.descartarAudio();
+  }
 
   async function enviar(
     corpo: string,
@@ -165,10 +170,7 @@ export function usaEnvioDoComposer({
     }
     if (efeito.enfileira) {
       if (!pendencias.enfileirar({ id: safeUUID(), texto: corpoParaEnviar, origem })) return false;
-      if (efeito.limpaCampo) {
-        setTextoPrincipal('');
-        setOrigemPrincipal('text');
-      }
+      if (efeito.limpaCampo) limparCampo();
       return false;
     }
     if (!efeito.despacha) return false;
@@ -189,11 +191,7 @@ export function usaEnvioDoComposer({
     const idEcoPendente = await voaParaBolha(efeito.limpaCampo ? textareaRef.current : null, () => {
       const destino = atuais.current?.slug === agentSlug ? atuais.current : pendencias;
       destino.iniciar({ id: id ?? safeUUID(), texto: corpoParaEnviar, origem });
-      if (efeito.limpaCampo) {
-        setTextoPrincipal('');
-        setOrigemPrincipal('text');
-      }
-      setFalhaDaFala(null);
+      if (efeito.limpaCampo) limparCampo();
       return registraEcoPendente(
         agentSlug,
         origem === 'stt' ? `${MARCA_VOZ}${corpoParaEnviar}` : corpoParaEnviar,

@@ -51,7 +51,7 @@ type Destino = {
   /** O `mimeType` cru do `MediaRecorder`, lido antes de soltar o hardware. */
   bruto: string;
   aoVivo?: FalaAoVivo;
-  aoGravar: (audio: Blob) => void | Promise<void>;
+  aoGravar: (audio: Blob, entregueAoVivo: boolean) => void | Promise<void>;
   setFase: (fase: FaseVoz) => void;
   setImpedimento: (impedimento: Impedimento) => void;
 };
@@ -72,6 +72,11 @@ export async function despachaGravacao({
   if (!descartar && aoVivo) setFase('transcrevendo');
   const entregueAoVivo = aoVivo ? await aoVivo.fecha(descartar) : false;
 
+  if (entregueAoVivo && !descartar && pedacos.length) {
+    // O texto já veio. Guardar a gravação para ouvir não exige outro POST.
+    const type = normalizaMime(bruto) ?? bruto;
+    await aoGravar(new Blob(pedacos, { type }), true);
+  }
   if (descartar || entregueAoVivo) {
     setFase('ociosa');
     return;
@@ -120,5 +125,5 @@ export async function despachaGravacao({
   // callback que o cria — e um esquecimento ali travaria a tela em
   // "transcrevendo…" para sempre, sem erro nenhum aparecendo.
   setFase('transcrevendo');
-  void Promise.resolve(aoGravar(audio)).finally(() => setFase('ociosa'));
+  void Promise.resolve(aoGravar(audio, false)).finally(() => setFase('ociosa'));
 }

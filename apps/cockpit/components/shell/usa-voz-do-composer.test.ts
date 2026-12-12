@@ -19,6 +19,7 @@ function monta(negado = false) {
     react: {
       useCallback: (fn: unknown) => fn,
       useEffect() {},
+      useSyncExternalStore: (_: unknown, ler: () => unknown) => ler(),
       useLayoutEffect() {},
       useRef: (current: unknown) => valores[indice++] ??= { current },
       useState(inicial: unknown) {
@@ -97,6 +98,8 @@ it('segunda gravação sem texto ao vivo limpa a falha do arquivo e mostra Parar
   await drena();
   assert.equal(c.aberto(), false);
   assert.match(c.render().avisoDaVoz!.resumo, /transcrição falhou/);
+  const anterior = c.render().audioGuardado;
+  assert.equal(anterior?.type, 'audio/webm');
 
   c.aperta();
   const avisoNoGesto = c.render().avisoDaVoz;
@@ -110,6 +113,8 @@ it('segunda gravação sem texto ao vivo limpa a falha do arquivo e mostra Parar
   c.render().gravador.descartarTravada();
   await drena();
   assert.equal(c.aberto(), false);
+  assert.equal(c.render().audioGuardado, anterior);
+  assert.ok(c.render().transcreverDeNovo);
 });
 
 it('dispensar aviso durante a captura mantém a gravação sob controle', async () => {
@@ -117,10 +122,15 @@ it('dispensar aviso durante a captura mantém a gravação sob controle', async 
   c.aperta();
   await drena();
   c.solta();
-  c.render().setFalhaDaFala(voz.diagnosticaTranscricao('stt_failed'));
+  c.passaSegundo();
+  c.render().gravador.enviarTravada();
+  await drena();
   const tela = c.render();
   assert.ok(tela.avisoDaVoz);
-  tela.setFalhaDaFala(null);
+  c.aperta();
+  await drena();
+  c.solta();
+  tela.descartarAudio();
   tela.gravador.limparImpedimento();
   assert.equal(c.render().avisoDaVoz, null);
   assert.equal(c.aberto(), true);

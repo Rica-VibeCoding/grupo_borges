@@ -151,6 +151,8 @@ export function Composer({
         // quem responde ao toque é este sinal, a mesma resposta física da
         // recusa de porta. O motivo fica na miniatura, acima do teclado.
         setSinalRecusa(true);
+      } else {
+        voz.descartarAudio();
       }
       return true;
     }
@@ -162,12 +164,11 @@ export function Composer({
     sinalRecusa, setSinalRecusa, avisoDaPorta, bloco,
   } = usaEnvioDoComposer({
     agentSlug, agentName, principal, texto, setTexto, setOrigemDoRascunho, pesquisaAtiva,
-    textareaRef, vooEmCursoRef, turno, anexo, enviarAnexo,
+    textareaRef, vooEmCursoRef, turno, anexo, enviarAnexo, lateral: lateral.aberta,
   });
   usaAlturaDoCampo(textareaRef, texto);
 
-  const { setFalhaDaFala, gravador, faseVoz, vozAparencia, niveisVoz, avisoDaVoz, modo,
-    avisoDoTetoDoStt } = voz;
+  const { gravador, faseVoz, vozAparencia, niveisVoz, modo } = voz;
   const ditadoPendente = faseVoz === 'transcrevendo';
   const despachoEmCena = temConteudo && modo !== 'travada' && !ditadoPendente;
   // O que muda a FORMA da caixa: é só nisso que a Motion mede o layout. Sem a
@@ -185,6 +186,7 @@ export function Composer({
     if (corpo.trim().length <= TETO_DA_PERGUNTA) {
       setTexto('');
       setOrigemDoRascunho('text');
+      voz.descartarAudio();
     }
     void perguntar(agentSlug, corpo);
     return true;
@@ -219,14 +221,7 @@ export function Composer({
           dentro dela: o campo é o que está sendo escrito agora, a fila é o que
           já saiu das mãos. */}
       <BlocoDaFila {...bloco} />
-      <LinhaDaVoz
-        avisoDaVoz={avisoDaVoz}
-        setFalhaDaFala={setFalhaDaFala}
-        gravador={gravador}
-        vozAparencia={vozAparencia}
-        faseVoz={faseVoz}
-        avisoDoTetoDoStt={avisoDoTetoDoStt}
-      />
+      <LinhaDaVoz {...voz} />
       {/* A FAIXA RESERVADA (Rica, 05/12): lateral, comandos e, desde 06/12, a Nova conversa. O
           compact toma o lugar dela enquanto corre; a lateral aberta também.
           Colada na caixa, abaixo da fila e da linha da voz: as duas reservam

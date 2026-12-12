@@ -105,7 +105,8 @@ export function SlotDeEntrada({
       key="enviar-audio"
       variant="default"
       onClick={gravador.enviarTravada}
-      aria-label={`Enviar áudio para ${agentName}`}
+      aria-label="Parar e revisar"
+      title="Parar e revisar"
       style={{
         ...ALVO_DE_TOQUE,
         marginBottom: MARGEM_INFERIOR_DA_BASE,

@@ -42,10 +42,9 @@ import { usaGestoDeVoz } from './usa-gesto-de-voz';
 export const BARRAS = 24;
 
 type Opcoes = {
-  aoIniciar: () => void;
   /** Recebe o áudio pronto. Quem chama decide o que fazer com ele (subir,
    *  descartar, guardar) — o gravador não conhece rede. */
-  aoGravar: (audio: Blob) => void | Promise<void>;
+  aoGravar: (audio: Blob, entregueAoVivo: boolean) => void | Promise<void>;
   /** Canal de fala ao vivo, opcional. Quando ele entrega o texto, o arquivo
    *  NÃO sobe: seria transcrever a mesma fala duas vezes. Ausente ou falho, o
    *  caminho de arquivo assume inteiro — é a rede de segurança. */
@@ -75,7 +74,7 @@ export type Gravador = {
   limparImpedimento: () => void;
 };
 
-export function usaGravador({ aoIniciar, aoGravar, aoVivo }: Opcoes): Gravador {
+export function usaGravador({ aoGravar, aoVivo }: Opcoes): Gravador {
   const [fase, setFase] = useState<FaseVoz>('ociosa');
   const [segundos, setSegundos] = useState(0);
   const [niveis, setNiveis] = useState<number[]>(() => Array(BARRAS).fill(0));
@@ -160,7 +159,6 @@ export function usaGravador({ aoIniciar, aoGravar, aoVivo }: Opcoes): Gravador {
   );
 
   const comeca = useCallback(async () => {
-    aoIniciar();
     // `mediaDevices` não existe fora de contexto seguro. No nosso caso isso
     // acontece de verdade: abrir o cockpit pelo IP 100.x em vez do nome
     // .ts.net serve a mesma tela em HTTP puro, e o microfone some sem aviso.
@@ -270,7 +268,7 @@ export function usaGravador({ aoIniciar, aoGravar, aoVivo }: Opcoes): Gravador {
       segundosRef.current = contados;
       setSegundos(contados);
     }, 1000);
-  }, [aoIniciar, aoGravar, aoVivo, desenhaOnda, solta]);
+  }, [aoGravar, aoVivo, desenhaOnda, solta]);
 
   const gestoDeVoz = usaGestoDeVoz({
     fase, comeca, encerra, setFase, setGesto, setProgresso, setImpedimento,

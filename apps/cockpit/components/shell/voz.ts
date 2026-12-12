@@ -242,7 +242,7 @@ export function aparenciaDaVoz(
         mostraOnda: true,
         longa,
         botao: 'enviar-audio',
-        anuncio: 'gravação travada. Use enviar ou descartar.',
+        anuncio: 'gravação travada. Use Parar e revisar ou Descartar.',
       };
     case 'transcrevendo':
       // O STT roda NO SERVIDOR: existe um tempo morto entre soltar o dedo e o
