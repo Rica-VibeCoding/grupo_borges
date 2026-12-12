@@ -8,6 +8,13 @@ import type { MessagePayload } from '@grupo_borges/cockpit-core/messages-types';
 
 import { efeitoNaCorrida } from './spike/corrida-em-voo.ts';
 
+// A frota também aceita o evento completo quando a API ainda não projeta.
+export type EventoFrota = Pick<TaskEvent, 'id' | 'agent_slug' | 'kind'> & {
+  activity?: AgentActivityState | null;
+  detail?: string;
+  payload?: TaskEvent['payload'];
+};
+
 export const ACTIVITY_MIN_VISIBLE_MS: Record<AgentActivityState, number> = {
   trabalhando: 2_500,
   aguardando: 3_500,
@@ -40,8 +47,9 @@ function payloadBody(payload: Record<string, unknown> | null): Record<string, un
     : payload;
 }
 
-export function eventDetail(event: TaskEvent): string | null {
-  const body = payloadBody(event.payload);
+export function eventDetail(event: EventoFrota): string | null {
+  if (typeof event.detail === 'string') return event.detail;
+  const body = payloadBody(event.payload ?? null);
   const item = body?.item;
   if (item && typeof item === 'object' && !Array.isArray(item)) {
     const record = item as Record<string, unknown>;
@@ -92,9 +100,11 @@ function payloadParaCorrida(payload: TaskEvent['payload']): MessagePayload | nul
   } as unknown as MessagePayload;
 }
 
-export function activityFromTaskEvent(event: TaskEvent): AgentActivityState | null {
+export function activityFromTaskEvent(event: EventoFrota): AgentActivityState | null {
+  // null explícito preserva o estado do card (ex.: /compact ou sidechain).
+  if (event.activity !== undefined) return event.activity;
   if (event.kind === 'jsonl:user' || event.kind === 'jsonl:assistant') {
-    const payload = payloadParaCorrida(event.payload);
+    const payload = payloadParaCorrida(event.payload ?? null);
     // Sem `message` reconhecível: fallback pessimista de sempre — melhor
     // acender "trabalhando" à toa do que perder um card preso de verdade.
     if (!payload) return 'trabalhando';

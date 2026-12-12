@@ -273,6 +273,13 @@ promessa falsa hoje.
 
 ## 4. Protocolo SSE — o que o front recebe
 
+Só a frota do v2 abre `/api/stream?projecao=atividade`. Cada evento leva
+`id`, `agent_slug` e `kind`. Para `jsonl:user`, `jsonl:assistant` e `jsonl:system`,
+`activity` indica `trabalhando`, `ocioso` ou `null` (preserva o estado). Nos demais
+eventos, o cockpit decide pelo `kind`. O detalhe opcional `detail` tem até 160
+caracteres. Sem o parâmetro, o v1 e os recibos de entrega recebem o evento
+completo, inclusive `payload`.
+
 Eventos que o v2 escuta, em `lib/spike/canario-stream-controller.ts`:
 
 ```

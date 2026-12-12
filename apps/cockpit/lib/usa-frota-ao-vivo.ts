@@ -2,13 +2,14 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import type { AgentActivityOverride, FleetResponse, TaskEvent } from '@grupo_borges/cockpit-core/cockpit-types';
+import type { AgentActivityOverride, FleetResponse } from '@grupo_borges/cockpit-core/cockpit-types';
 import {
   ACTIVE_STATES,
   ACTIVITY_MIN_VISIBLE_MS,
   activityFromTaskEvent,
   applyActivityOverrides,
   eventDetail,
+  type EventoFrota,
   FLEET_SSE_EVENT_KINDS,
   pruneActivityOverrides,
 } from './frota-activity';
@@ -96,31 +97,23 @@ export function useFrotaAoVivo(initialFleet: FleetResponse): FleetResponse {
       scheduleRefetch(atraso);
     };
     const ingest = (raw: string, fallbackKind: string): boolean => {
-      let partial: Partial<TaskEvent>;
-      try { partial = JSON.parse(raw) as Partial<TaskEvent>; } catch { return false; }
-      if (typeof partial.id !== 'number' || !partial.agent_slug) return false;
-      const kind = typeof partial.kind === 'string' ? partial.kind : fallbackKind;
-      const event: TaskEvent = {
-        id: partial.id,
-        task_id: partial.task_id ?? null,
-        agent_slug: partial.agent_slug,
-        instance_id: partial.instance_id ?? null,
-        kind,
-        payload: partial.payload ?? null,
-        created_at: partial.created_at ?? Math.floor(Date.now() / 1_000),
-      };
+      let event: EventoFrota;
+      try { event = JSON.parse(raw); } catch { return false; }
+      if (typeof event?.id !== 'number' || !event.agent_slug) return false;
+      if (typeof event.kind !== 'string') event.kind = fallbackKind;
+      const slug = event.agent_slug;
       const activity = activityFromTaskEvent(event);
       if (!activity) return false;
       const statusNoSnapshot = fleetRef.current.agents
-        .find((agent) => agent.slug === event.agent_slug)?.status;
+        .find((agent) => agent.slug === slug)?.status;
       setOverrides((current) => {
         const now = Date.now();
-        const existing = current[event.agent_slug!];
+        const existing = current[slug];
         const downgrade = existing && ACTIVE_STATES.includes(existing.state) && activity === 'ocioso';
         if (existing && existing.visible_until_ms > now && downgrade) return current;
         return {
           ...pruneActivityOverrides(current, now),
-          [event.agent_slug!]: {
+          [slug]: {
             state: activity,
             visible_until_ms: Math.max(
               existing?.visible_until_ms ?? 0,
@@ -145,7 +138,7 @@ export function useFrotaAoVivo(initialFleet: FleetResponse): FleetResponse {
     const connect = () => {
       if (!alive) return;
       closeSource();
-      const nextSource = new EventSource('/api/stream');
+      const nextSource = new EventSource('/api/stream?projecao=atividade');
       source = nextSource;
       nextSource.addEventListener('open', () => {
         if (source !== nextSource) return;

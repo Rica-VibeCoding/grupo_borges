@@ -32,6 +32,7 @@ from typing import Any
 
 from orchestrator.lifecycle_ruido import eh_interrupcao, eh_ruido_de_lifecycle
 from services import proxy_catalog
+from services.atividade_frota import projeta_atividade
 
 SCHEMA_PATH = Path(__file__).resolve().parent / "schema.sql"
 logger = logging.getLogger(__name__)
@@ -1937,10 +1938,12 @@ class GrupoBorgesDB:
                 conn.rollback()
                 raise
 
-    async def list_events_after(self, after_id: int, limit: int = 200) -> list[dict[str, Any]]:
-        return await asyncio.to_thread(self._list_events_after, after_id, limit)
+    async def list_events_after(
+        self, after_id: int, limit: int = 200, *, atividade: bool = False,
+    ) -> list[dict[str, Any]]:
+        return await asyncio.to_thread(self._list_events_after, after_id, limit, atividade)
 
-    def _list_events_after(self, after_id: int, limit: int) -> list[dict[str, Any]]:
+    def _list_events_after(self, after_id: int, limit: int, atividade: bool) -> list[dict[str, Any]]:
         with self._connect() as conn:
             cur = conn.execute(
                 """
@@ -1953,14 +1956,16 @@ class GrupoBorgesDB:
                 (after_id, limit),
             )
             result: list[dict[str, Any]] = []
-            for row in cur.fetchall():
+            # Projeta linha a linha na thread de leitura para não acumular
+            # até 200 resultados de ferramenta no lote da frota.
+            for row in cur:
                 d = dict(row)
                 if d.get("payload"):
                     try:
                         d["payload"] = json.loads(d["payload"])
                     except json.JSONDecodeError:
                         pass  # mantém payload cru se DB estiver corrompido
-                result.append(d)
+                result.append(projeta_atividade(d) if atividade else d)
             return result
 
     async def latest_jsonl_session_id(self, agent_slug: str) -> str | None:

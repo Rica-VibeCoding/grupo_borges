@@ -1,5 +1,6 @@
 """
 GET /api/stream — SSE com tail do task_events.
+Só a frota pede ?projecao=atividade. Recibos de entrega e v1 usam o evento completo.
 
 MVP: polling no DB a cada `settings.stream.poll_interval_ms`. Suficiente pra
 poucos clientes simultâneos (cockpit é uso interno). Trocar por push (queue
@@ -37,6 +38,7 @@ async def _event_generator(request: Request) -> AsyncGenerator[dict, None]:
     # O POST pode terminar depois de o watcher publicar a confirmação. O
     # since_id explícito inclui esse intervalo; reconexão honra Last-Event-ID.
     since_id = request.query_params.get("since_id")
+    atividade = request.query_params.get("projecao") == "atividade"
     try:
         last_id = int(last_id_header or since_id or 0)
     except ValueError:
@@ -48,7 +50,7 @@ async def _event_generator(request: Request) -> AsyncGenerator[dict, None]:
         if await request.is_disconnected():
             break
 
-        events = await db.list_events_after(last_id, limit=200)
+        events = await db.list_events_after(last_id, limit=200, atividade=atividade)
         sessoes: dict[str, str | None] = {}
         for ev in events:
             last_id = ev["id"]
@@ -65,6 +67,8 @@ async def _event_generator(request: Request) -> AsyncGenerator[dict, None]:
                 confirmada = sessoes[slug]
                 if confirmada and isinstance(payload, dict) and payload.get(campo, confirmada) != confirmada:
                     continue
+            if atividade:
+                del ev["payload"]  # só restavam os identificadores de sessão
             yield {
                 "id": str(ev["id"]),
                 "event": kind,

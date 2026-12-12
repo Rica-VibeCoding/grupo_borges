@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
 import type { TaskEvent } from '@grupo_borges/cockpit-core/cockpit-types';
 
-import { activityFromTaskEvent } from './frota-activity.ts';
+import { activityFromTaskEvent, eventDetail } from './frota-activity.ts';
 
 // Mesmos fixtures de `apps/cockpit/lib/spike/corrida-em-voo.test.ts` — o card
 // do fleet lê o mesmo tipo de payload cru que o watcher grava em `task_events`
@@ -77,4 +78,18 @@ test('assistente com end_turn desliga', () => {
     created_at: 0,
   };
   assert.equal(activityFromTaskEvent(evento), 'ocioso');
+});
+
+// O pytest exige que o stream produza exatamente estas projeções. A régua de
+// comparação aqui é o classificador do cockpit aplicado ao JSONL original.
+const casos = JSON.parse(readFileSync(
+  new URL('../../../fixtures/cockpit-v2/atividade-frota.json', import.meta.url), 'utf8',
+));
+test('projeção da API preserva estado, eventos neutros e detalhe do evento completo', () => {
+  for (const { kind, payload, projection } of casos) {
+    const completo = { ...eventoUser(''), kind, payload };
+    const projetado = { id: completo.id, agent_slug: completo.agent_slug, kind, ...projection };
+    assert.equal(activityFromTaskEvent(projetado), activityFromTaskEvent(completo), JSON.stringify(payload));
+    assert.equal(eventDetail(projetado), eventDetail(completo), kind);
+  }
 });
