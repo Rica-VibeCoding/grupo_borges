@@ -6,11 +6,10 @@ Relatórios inteiros: `varredura-feed-sse-2026-12-12.md` (20 itens) e `varredura
 
 - **Pacote 1, confiabilidade** (`1a65079b`..`949eedd6`): cartão de ask_user · API reiniciada não pula eventos · envio sem eco não prende a fila · reconexão não mistura conversa · reenviar não duplica a ordem · fila e recusada voltam depois de recarregar · cabeçalho segue troca em outra aba · sem rede sai sozinha quando volta.
 - **Pacote 2, voz estilo Telegram** (`143a7b59`..`050ba779`): microfone nunca sem Parar/Descartar · ditado cortado cai na transcrição inteira · provisório não sai nem apaga edição · áudio guardado para ouvir/retranscrever · cronômetro, cancelar e cadeado ao segurar.
-- **Pacote 3, velocidade** (`08568187`..`2b7fabb6`): feed 6 (abre pelo fim) · 7 (frota projetada) · 8 (órfãs lineares) · 15 (eco fora do incremental) · 16 (stream único chat+voz) · 17 (troca na mesma conexão).
+- **Pacote 3, velocidade** (`08568187`..`2b7fabb6`): feed 6 (abre pelo fim) · 7 (frota projetada) · 8 (órfãs lineares) · 15 (eco fora do incremental) · 16 (stream único chat+voz) · 17 (troca na mesma conexão) · 10 (rolar além dos 300 até o início real, `d635fd87`, aprovado pelo Rica em 12/12).
 
 ## Sobra (não feito)
 
-- Feed 10 — rolar além dos 300 eventos (paginação retroativa; a rota `before_id` já existe). Perguntado ao Rica como D1 em 12/12.
 - Feed 18 — botão de novidades conta linhas, não respostas.
 - Feed 20 — síntese de voz com I/O síncrono no loop da API (baixa).
 - Demais itens dos dois relatórios que não aparecem nos pacotes acima: conferir no relatório e no `git log` antes de pegar.
