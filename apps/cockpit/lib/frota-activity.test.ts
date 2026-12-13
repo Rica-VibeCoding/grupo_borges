@@ -4,7 +4,7 @@ import { test } from 'node:test';
 
 import type { TaskEvent } from '@grupo_borges/cockpit-core/cockpit-types';
 
-import { activityFromTaskEvent, eventDetail } from './frota-activity.ts';
+import { activityFromTaskEvent, eventDetail, FLEET_SSE_EVENT_KINDS } from './frota-activity.ts';
 
 // Mesmos fixtures de `apps/cockpit/lib/spike/corrida-em-voo.test.ts` — o card
 // do fleet lê o mesmo tipo de payload cru que o watcher grava em `task_events`
@@ -92,4 +92,12 @@ test('projeção da API preserva estado, eventos neutros e detalhe do evento com
     assert.equal(activityFromTaskEvent(projetado), activityFromTaskEvent(completo), JSON.stringify(payload));
     assert.equal(eventDetail(projetado), eventDetail(completo), kind);
   }
+});
+
+test('pergunta de MCP (Elicitation) deixa o card aguardando até a resposta', () => {
+  const evento = (kind: string) => ({ id: 1, agent_slug: 'bambu', kind });
+  assert.ok(FLEET_SSE_EVENT_KINDS.includes('hook:Elicitation' as never));
+  assert.ok(FLEET_SSE_EVENT_KINDS.includes('hook:ElicitationResult' as never));
+  assert.equal(activityFromTaskEvent(evento('hook:Elicitation')), 'aguardando');
+  assert.equal(activityFromTaskEvent(evento('hook:ElicitationResult')), 'trabalhando');
 });

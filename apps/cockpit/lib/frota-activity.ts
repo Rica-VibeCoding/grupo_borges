@@ -29,6 +29,8 @@ export const FLEET_SSE_EVENT_KINDS = [
   'hook:PreToolUse', 'hook:PostToolUse', 'hook:PostToolUseFailure',
   'hook:UserPromptSubmit', 'hook:SessionStart',
   'hook:SubagentStart', 'hook:SubagentStop', 'hook:Stop', 'hook:StopFailure',
+  // Pergunta de servidor MCP: o agente para no terminal até alguém responder.
+  'hook:Elicitation', 'hook:ElicitationResult',
   'PostToolUse', 'UserPromptSubmit', 'Stop', 'SessionStart',
   'tara.exec.started', 'tara.exec.completed', 'tara.exec.failed',
   'dispatch', 'dispatch.failed', 'lifecycle.review',
@@ -66,6 +68,7 @@ export function eventDetail(event: EventoFrota): string | null {
 function activityFromNamedEvent(kind: string): AgentActivityState | null {
   if (
     kind === 'hook:PostToolUseFailure' || kind === 'hook:StopFailure' ||
+    kind === 'hook:Elicitation' ||
     kind === 'tara.exec.failed' || kind === 'lifecycle.blocked' ||
     kind === 'dispatch.failed'
   ) return 'aguardando';
@@ -78,6 +81,7 @@ function activityFromNamedEvent(kind: string): AgentActivityState | null {
     kind === 'hook:PreToolUse' || kind === 'hook:PostToolUse' ||
     kind === 'hook:UserPromptSubmit' || kind === 'hook:SessionStart' ||
     kind === 'hook:SubagentStart' || kind === 'hook:SubagentStop' ||
+    kind === 'hook:ElicitationResult' ||
     kind === 'UserPromptSubmit' || kind === 'SessionStart' ||
     kind === 'tara.exec.started' || kind === 'dispatch' ||
     kind === 'handoff' || kind === 'status.changed'

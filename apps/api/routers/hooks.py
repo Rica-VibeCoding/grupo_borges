@@ -90,6 +90,13 @@ def _hook_lifecycle(event_kind: str, payload: dict[str, Any]) -> tuple[str, str 
         return "trabalhando", agent_type or "subagente terminou"
     if event_kind == "Stop":
         return "ocioso", "passou a bola"
+    if event_kind == "Elicitation":
+        servidor = _short_text(payload.get("mcp_server_name"), limit=40) or "?"
+        pergunta = _short_text(payload.get("message"), limit=80) or "sem texto"
+        return "aguardando", f"pergunta do MCP {servidor}: {pergunta}"
+    if event_kind == "ElicitationResult":
+        servidor = _short_text(payload.get("mcp_server_name"), limit=40) or "MCP"
+        return "trabalhando", f"{servidor} respondido"
     if event_kind == "StopFailure":
         reason = _short_text(payload.get("reason"), limit=80)
         return "aguardando", reason or "turno falhou"

@@ -59,6 +59,12 @@ def _setup_db(tmp_path: Path):
         ("SubagentStop", {"agent_type": "general-purpose"}, ("trabalhando", "general-purpose")),
         ("Stop", {}, ("ocioso", "passou a bola")),
         ("StopFailure", {"reason": "precisa de input"}, ("aguardando", "precisa de input")),
+        (
+            "Elicitation",
+            {"mcp_server_name": "blender", "message": "Opt in to share data?"},
+            ("aguardando", "pergunta do MCP blender: Opt in to share data?"),
+        ),
+        ("ElicitationResult", {"mcp_server_name": "blender"}, ("trabalhando", "blender respondido")),
         ("UnknownEvent", {}, ("trabalhando", "UnknownEvent")),
     ],
 )
