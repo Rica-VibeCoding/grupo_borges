@@ -8,6 +8,10 @@ Relatórios inteiros: `varredura-feed-sse-2026-12-12.md` (20 itens) e `varredura
 - **Pacote 2, voz estilo Telegram** (`143a7b59`..`050ba779`): microfone nunca sem Parar/Descartar · ditado cortado cai na transcrição inteira · provisório não sai nem apaga edição · áudio guardado para ouvir/retranscrever · cronômetro, cancelar e cadeado ao segurar.
 - **Pacote 3, velocidade** (`08568187`..`2b7fabb6`): feed 6 (abre pelo fim) · 7 (frota projetada) · 8 (órfãs lineares) · 15 (eco fora do incremental) · 16 (stream único chat+voz) · 17 (troca na mesma conexão) · 10 (rolar além dos 300 até o início real, `d635fd87`, aprovado pelo Rica em 12/12).
 
+## Teste de tela do Canário (12/12, Chrome imitando iPhone)
+
+Abrir pelo fim, rolar além dos 300 até "Início da conversa", seta de voltar ao fim, troca de agente e console: tudo ✅. ⚠️ Uma vez a área do chat ficou vazia ~0,3 s na primeira abertura do Daniel vindo da home; não reproduziu no Pavan. Sem cobertura: Safari real, 4G simulado, mensagem nova chegando.
+
 ## Sobra (não feito)
 
 - Feed 18 — botão de novidades conta linhas, não respostas.
