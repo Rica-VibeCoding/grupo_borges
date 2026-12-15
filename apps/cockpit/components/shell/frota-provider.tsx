@@ -1,6 +1,6 @@
 'use client';
 
-import { createContext, useContext, type ReactNode } from 'react';
+import { createContext, useContext, useMemo, type ReactNode } from 'react';
 
 import type { FleetResponse } from '@grupo_borges/cockpit-core/cockpit-types';
 import { useFrotaAoVivo } from '@/lib/usa-frota-ao-vivo';
@@ -9,12 +9,20 @@ const FrotaContext = createContext<FleetResponse | null>(null);
 
 export function FrotaProvider({
   initialFleet,
+  so = [],
   children,
 }: {
   initialFleet: FleetResponse;
+  /** Vista restrita (`lib/so-agentes.ts`): só estes agentes aparecem. */
+  so?: string[];
   children: ReactNode;
 }) {
-  const fleet = useFrotaAoVivo(initialFleet);
+  const aoVivo = useFrotaAoVivo(initialFleet);
+  const chave = so.join(',');
+  const fleet = useMemo(
+    () => (chave ? { ...aoVivo, agents: aoVivo.agents.filter((a) => chave.split(',').includes(a.slug)) } : aoVivo),
+    [aoVivo, chave],
+  );
   return <FrotaContext.Provider value={fleet}>{children}</FrotaContext.Provider>;
 }
 

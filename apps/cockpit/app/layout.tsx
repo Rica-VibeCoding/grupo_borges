@@ -1,8 +1,10 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Metadata, Viewport } from 'next';
+import { cookies } from 'next/headers';
 import { fetchFleet } from '@grupo_borges/cockpit-core/api';
 import { FrotaProvider } from '@/components/shell/frota-provider';
+import { COOKIE_SO, leSo } from '@/lib/so-agentes';
 import { geistMono, geistSans } from './fonts';
 import './globals.css';
 
@@ -52,14 +54,15 @@ export const viewport: Viewport = {
 };
 
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
-  const fleet = await fetchFleet();
+  const [fleet, jar] = await Promise.all([fetchFleet(), cookies()]);
+  const so = leSo(jar.get(COOKIE_SO)?.value);
   return (
     // As duas classes publicam --font-geist-sans e --font-geist-mono, que são o
     // que os tokens --ck-font-* consomem. Sem elas os tokens caem no fallback de
     // sistema em silêncio: a tela renderiza, só não é a fonte do contrato.
     <html lang="pt-BR" className={`${geistSans.variable} ${geistMono.variable}`}>
       <body>
-        <FrotaProvider initialFleet={fleet}>{children}</FrotaProvider>
+        <FrotaProvider initialFleet={fleet} so={so}>{children}</FrotaProvider>
       </body>
     </html>
   );
