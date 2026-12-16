@@ -71,9 +71,40 @@ _CONFIRMACAO_COPIA_EM_CONTINUAR = [
     "    Go Back",
     _CONFIRMACAO_COPIA[-1],
 ]
+# Tela real do CC 2.1.347 (Canário, 14/12): rodapé em minúscula.
+_AVISO_CONTA_2_1_347 = [
+    "This session belongs to another account",
+    "  Started as    conta@example.test (Org)",
+    "  Using         API key (ANTHROPIC_AUTH_TOKEN)",
+    "  To go back, exit, turn the API key on or off (shell, settings, or /config in a new session), then resume.",
+    "  ❯ Exit Claude Code",
+    "    Copy to API key (ANTHROPIC_AUTH_TOKEN) and continue",
+    "  enter to confirm · esc to exit",
+]
+_AVISO_CONTA_2_1_347_EM_COPIAR = [
+    *_AVISO_CONTA_2_1_347[:4],
+    "    Exit Claude Code",
+    "  ❯ Copy to API key (ANTHROPIC_AUTH_TOKEN) and continue",
+    _AVISO_CONTA_2_1_347[-1],
+]
+_CONFIRMACAO_COPIA_2_1_347 = [
+    "Copy this session to API key (ANTHROPIC_AUTH_TOKEN)?",
+    "  Continuing this conversation in a new account shares its history, ...",
+    "    Continue",
+    "  ❯ Go Back",
+    "  enter to confirm · esc to cancel",
+]
+_CONFIRMACAO_COPIA_2_1_347_EM_CONTINUAR = [
+    *_CONFIRMACAO_COPIA_2_1_347[:2],
+    "  ❯ Continue",
+    "    Go Back",
+    _CONFIRMACAO_COPIA_2_1_347[-1],
+]
 
 
 @pytest.mark.parametrize(("antes", "depois", "seta", "respondeu"), [
+    (_AVISO_CONTA_2_1_347, _AVISO_CONTA_2_1_347_EM_COPIAR, "Down", True),
+    (_CONFIRMACAO_COPIA_2_1_347, _CONFIRMACAO_COPIA_2_1_347_EM_CONTINUAR, "Up", True),
     (_AVISO_CONTA, _AVISO_CONTA_EM_COPIAR, "Down", True),
     (_AVISO_CONTA_SEM_ORG, _AVISO_CONTA_SEM_ORG_EM_COPIAR, "Down", True),
     (_AVISO_CONTA_EM_COPIAR, _AVISO_CONTA_EM_COPIAR, None, True),

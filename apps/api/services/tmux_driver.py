@@ -2322,14 +2322,14 @@ _DIALOGOS_DE_CONTA = (
         r"(?:[^\n]+\n){0,12}"
         r"(?P<outro>❯ *)?Exit Claude Code\n"
         r"(?P<copiar>❯ *)?(?P<destino>Copy to .+ and continue)\n"
-        r"Enter to confirm · Esc to exit\Z"
+        r"(?i:Enter to confirm · Esc to exit)\Z"
     )),
     ("Up", re.compile(
         r"(?m)^(?P<destino>Copy this session to .+\?)\n"
         r"(?:[^\n]+\n){0,12}"
         r"(?P<copiar>❯ *)?Continue\n"
         r"(?P<outro>❯ *)?Go Back\n"
-        r"Enter to confirm · Esc to cancel\Z"
+        r"(?i:Enter to confirm · Esc to cancel)\Z"
     )),
 )
 
