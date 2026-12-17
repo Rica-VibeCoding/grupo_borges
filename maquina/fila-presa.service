@@ -1,0 +1,6 @@
+[Unit]
+Description=Destrava a fila do Claude Code parada depois de troca de conversa
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 %h/.local/share/cockpit-maquina/fila_presa.py
