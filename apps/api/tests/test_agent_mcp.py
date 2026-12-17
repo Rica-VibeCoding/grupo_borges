@@ -477,7 +477,7 @@ def test_reload_mcp_recusa_pergunta_motor_aberta(tmp_path: Path, monkeypatch, ab
         "pergunta": {"tipo": "modelo", "destino": "Haiku 4.5", "opcao_em_foco": "sim"},
     }
     if abre_depois_do_envio:
-        assert capture.await_count == 2
+        assert capture.await_count >= 2
         send_message.assert_awaited_once_with("daniel", "/reload-plugins --force")
     else:
         capture.assert_awaited_once_with("daniel")
@@ -489,7 +489,7 @@ def test_reload_mcp_recusa_pergunta_motor_aberta(tmp_path: Path, monkeypatch, ab
 def test_reload_mcp_informa_falha_visivel_apos_reconectar(tmp_path, monkeypatch, falha):
     request, _, _, _ = _build_request(tmp_path, monkeypatch)
     with (
-        patch.object(tmux_driver, "capture_pane_excerpt", side_effect=["❯ ", "❯ ", f"❯ /mcp reconnect all\n{falha}"]),
+        patch.object(tmux_driver, "capture_pane_excerpt", side_effect=["❯ ", "❯ ", "Reloaded: 8\n❯ ", "Reloaded: 8\n❯ ", f"Reloaded: 8\n❯ /mcp reconnect all\n{falha}"]),
         patch.object(tmux_driver, "send_message", return_value=tmux_driver.DELIVERED),
         patch("routers.agents.asyncio.sleep"),
         pytest.raises(agents_router.HTTPException) as exc,
@@ -510,7 +510,9 @@ def test_reload_aceito_nao_confirma_conexao_nem_reusa_erro_antigo(tmp_path, monk
     antiga = "❯ /mcp reconnect all\n✘ failed — recent failure cached"
     with (
         patch.object(tmux_driver, "capture_pane_excerpt", side_effect=[
-            antiga, antiga + "\n❯ /reload-plugins --force", antiga + "\n❯ /reload-plugins --force\nReloaded",
+            antiga, antiga, antiga + "\n❯ /reload-plugins --force\nReloaded: 8",
+            antiga + "\n❯ /reload-plugins --force\nReloaded: 8",
+            antiga + "\n❯ /reload-plugins --force\nReloaded: 8\n❯ /mcp reconnect all",
         ]),
         patch.object(tmux_driver, "send_message", return_value=tmux_driver.DELIVERED),
         patch("routers.agents.asyncio.sleep"),
@@ -519,3 +521,28 @@ def test_reload_aceito_nao_confirma_conexao_nem_reusa_erro_antigo(tmp_path, monk
         response = client.post("/api/agents/daniel/mcp/reload")
     assert response.status_code == 202
     assert "não confirmadas" in response.json()["detail"]
+
+
+def test_reload_mcp_espera_a_recarga_antes_do_reconnect(tmp_path, monkeypatch):
+    """O /mcp enviado com a recarga em curso sumia sem rastro (Arsenal, 17/12)."""
+    request, _, _, _ = _build_request(tmp_path, monkeypatch)
+    eventos: list[str] = []
+    telas = iter(["❯ ", "❯ /reload-plugins --force", "❯ /reload-plugins --force",
+                  "⎿  Reloaded: 8 plugins\n❯ "])
+
+    def capturar(_sessao):
+        tela = next(telas, "⎿  Reloaded: 8 plugins\n❯ ")
+        eventos.append("Reloaded" if "Reloaded:" in tela else "captura")
+        return tela
+
+    async def enviar(_sessao, texto):
+        eventos.append(texto)
+        return tmux_driver.DELIVERED
+
+    with (
+        patch.object(tmux_driver, "capture_pane_excerpt", side_effect=capturar),
+        patch.object(tmux_driver, "send_message", side_effect=enviar),
+        patch("routers.agents.asyncio.sleep", return_value=None),
+    ):
+        _run(agents_router.reload_agent_mcp("daniel", request))
+    assert eventos.index("/mcp reconnect all") > eventos.index("Reloaded")

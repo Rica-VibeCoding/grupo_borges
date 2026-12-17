@@ -2575,9 +2575,15 @@ async def reload_agent_mcp(slug: str, request: Request) -> McpReloadResponse:
 
     # --force aplica mudanças de ferramentas. Só /mcp tenta de novo os
     # servidores em falha. send_message já submete cada comando com Enter.
+    recarga_antes = (await tmux_driver.capture_pane_excerpt(session) or "").count("Reloaded:")
     if not await _send_tmux_or_409(session, "/reload-plugins --force"):
         raise HTTPException(status_code=409, detail="Envio da recarga não confirmado. Reconexão não solicitada.")
-    await asyncio.sleep(0.3)
+    # O segundo comando enviado com a recarga ainda em curso some sem rastro
+    # (medido no Arsenal, 17/12): esperar o "Reloaded:" dela antes do /mcp.
+    for _ in range(40):
+        await asyncio.sleep(0.25)
+        if (await tmux_driver.capture_pane_excerpt(session) or "").count("Reloaded:") > recarga_antes:
+            break
     antes, aberta = await _le_pergunta_motor(session)
     if aberta is not None:
         raise _recusa_pergunta_de_outro_destino(aberta)
