@@ -22,7 +22,7 @@ Desenho completo e histórico das fases: `docs/conversas/PLANO.md` (ler só quan
 ## Armadilhas
 
 - **"Continuar esta" sumiu / "Em uso em outro lugar":** conversa escrita há menos de 120 s (`ESCRITA_RECENTE_SEGUNDOS`) que não é a atual fica 🔒. Religar o agente escreve no JSONL e trava a conversa por 2 min. Esperar e reabrir.
-- **Telegram não volta depois de religar:** o CC guarda falha de plugin por 15 min entre processos e pula o plugin. `/mcp reconnect all` resolve (o Recarregar do painel de MCP já manda). Detalhe: `ze-shared/memory/shared_canal_do_agente_morre_por_env_e_por_settings.md`.
+- **Telegram não volta depois de religar:** o CC guarda falha de plugin por 15 min entre processos e pula o plugin. `/mcp reconnect all` resolve (o Recarregar do painel de MCP já manda). No Arsenal a Nova conversa religa o processo, e o vigia de `maquina/agentes.py` manda `/mcp reconnect plugin:telegram:telegram` sozinho; o resultado fica em `~/.local/state/cockpit-maquina/reconnect.log`. Detalhe: `ze-shared/memory/shared_canal_do_agente_morre_por_env_e_por_settings.md`.
 - **`NO_COLOR=1` no ambiente do agente** pode impedir o driver de ver a caixa vazia e empurrar o Retomar para o caminho de religar (os agentes do Arsenal tiram a variável).
 
 ## Testar e publicar

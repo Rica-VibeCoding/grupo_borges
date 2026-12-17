@@ -423,18 +423,6 @@ def prompt_texto(tela):
     return None
 
 
-def menu_mcp(tela):
-    # O diálogo ocupa a parte inferior; texto antigo na conversa não conta.
-    bloco = re.split(r"(?m)^\s*▔{4,}.*$", tela)[-1]
-    if "Esc to " not in bloco:
-        return None, ""
-    if "Manage MCP servers" in bloco:
-        return "lista", bloco
-    if "Plugin:telegram:telegram MCP Server" in bloco:
-        return "telegram", bloco
-    return None, ""
-
-
 def vigiar_telegram(a, pane, pane_pid):
     ESTADO.mkdir(parents=True, exist_ok=True, mode=0o700)
     with (ESTADO / (a["id"] + ".reconnect.lock")).open("a") as lock:
@@ -444,7 +432,6 @@ def vigiar_telegram(a, pane, pane_pid):
             reconnect_log(a, "parado vigia já ativo")
             return
         teclas, pid_claude = 0, None
-        dono_menu = False
 
         def capturar():
             nonlocal pid_claude
@@ -466,10 +453,7 @@ def vigiar_telegram(a, pane, pane_pid):
             # Serializa a tecla com Desligar/Relançar e revalida dentro da trava.
             with trava(a):
                 atual, status = capturar()
-                if dono_menu and prompt_texto(atual) is not None:
-                    raise ValueError("prompt reapareceu; usuário pode estar digitando")
-                if atual != tela or not (status == "idle" or (
-                        dono_menu and status == "waiting" and menu_mcp(atual)[0] is not None)):
+                if atual != tela or status != "idle":
                     raise ValueError("tela mudou ou turno em voo")
                 if tmux(a, "send-keys", "-t", pane, *args).returncode:
                     raise ValueError("falha ao enviar tecla")
@@ -489,50 +473,6 @@ def vigiar_telegram(a, pane, pane_pid):
                 time.sleep(1)
             raise ValueError("tempo esgotado aguardando prompt vazio e ocioso")
 
-        def aguardar_menu(tipo, limite):
-            while time.monotonic() < limite:
-                tela, status = capturar()
-                if status == "busy" or prompt_texto(tela) not in {None, "/mcp"}:
-                    raise ValueError("usuário assumiu o prompt ou turno em voo")
-                if menu_mcp(tela)[0] == tipo:
-                    return tela
-                time.sleep(0.25)
-            raise ValueError("menu MCP não reconhecido")
-
-        def selecionar(tipo, texto):
-            # Uma seta por captura; seleciona pela linha visível, nunca pelo índice.
-            vistos = set()
-            for _ in range(40):
-                tela = aguardar_menu(tipo, time.monotonic() + 5)
-                bloco = menu_mcp(tela)[1]
-                linhas = bloco.splitlines()
-                selecionada = next((l.strip() for l in linhas if l.lstrip().startswith("❯")), "")
-                if not selecionada or selecionada in vistos:
-                    raise ValueError("seleção MCP não reconhecida")
-                if texto in selecionada:
-                    enviar_tecla(tela, "Enter")
-                    return
-                vistos.add(selecionada)
-                # Escolhe a direção pelo alvo visível; se fora da janela, varre uma
-                # linha por vez até aparecer (o ciclo acima limita menus inesperados).
-                alvo_i = next((i for i, l in enumerate(linhas) if texto in l), None)
-                atual_i = next(i for i, l in enumerate(linhas) if l.lstrip().startswith("❯"))
-                enviar_tecla(tela, "Up" if alvo_i is not None and alvo_i < atual_i else "Down")
-            raise ValueError("linha MCP não encontrada")
-
-        def fechar_menu():
-            nonlocal dono_menu
-            for _ in range(3):
-                tela, status = capturar()
-                if prompt_texto(tela) == "":
-                    dono_menu = False
-                    return
-                if (prompt_texto(tela) is not None or status not in {"idle", "waiting"}
-                        or menu_mcp(tela)[0] is None):
-                    raise ValueError("tela desconhecida; sem Escape")
-                enviar_tecla(tela, "Escape")
-            raise ValueError("menu não fechou")
-
         try:
             aguardar_prompt(time.monotonic() + 180)
             # O prompt fica ocioso antes de o plugin gravar o bot.pid (medido: 0,2 s
@@ -549,23 +489,19 @@ def vigiar_telegram(a, pane, pane_pid):
                 if telegram_pid(a):
                     reconnect_log(a, f"ok pid={telegram_pid(a)} teclas={teclas}")
                     return
-                enviar_tecla(tela, "-l", "/mcp")
+                # Comando direto, sem navegar o menu: o layout do /mcp mudou no CC
+                # 2.1.348 e o vigia parava em "menu MCP não reconhecido" (17/12).
+                comando = "/mcp reconnect plugin:telegram:telegram"
+                enviar_tecla(tela, "-l", comando)
                 tela, _ = capturar()
-                if prompt_texto(tela) != "/mcp":
+                if prompt_texto(tela) != comando:
                     raise ValueError("prompt mudou; comando não enviado")
                 enviar_tecla(tela, "Enter")
-                dono_menu = True
-                aguardar_menu("lista", time.monotonic() + 10)
-                selecionar("lista", "plugin:telegram:telegram")
-                aguardar_menu("telegram", time.monotonic() + 10)
-                selecionar("telegram", "Reconnect")
-                # Reconnect pode mostrar progresso antes de voltar ao diálogo.
                 limite = time.monotonic() + 20
                 while time.monotonic() < limite:
                     if telegram_pid(a):
                         break
                     time.sleep(0.5)
-                fechar_menu()
                 if telegram_pid(a):
                     reconnect_log(a, f"reconectado pid={telegram_pid(a)} tentativa={tentativa} teclas={teclas}")
                     return
@@ -573,15 +509,6 @@ def vigiar_telegram(a, pane, pane_pid):
             reconnect_log(a, f"falhou após 2 tentativas teclas={teclas}")
         except (ValueError, OSError, subprocess.SubprocessError) as exc:
             reconnect_log(a, f"parado {exc} teclas={teclas}")
-        finally:
-            # O menu pode abrir DEPOIS da desistência; sem esta espera ele ficava na
-            # tela e travava a fila da linha até alguém apertar Esc.
-            limite = time.monotonic() + 10
-            while dono_menu and time.monotonic() < limite:
-                try:
-                    fechar_menu()
-                except (ValueError, OSError, subprocess.SubprocessError):
-                    time.sleep(0.5)
 
 
 def ler_card(a):
