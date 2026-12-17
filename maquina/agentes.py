@@ -426,11 +426,19 @@ def prompt_texto(tela):
 def vigiar_telegram(a, pane, pane_pid):
     ESTADO.mkdir(parents=True, exist_ok=True, mode=0o700)
     with (ESTADO / (a["id"] + ".reconnect.lock")).open("a") as lock:
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            reconnect_log(a, "parado vigia já ativo")
-            return
+        # Dois religamentos seguidos (Nova conversa e troca de motor em 30 s, 17/12):
+        # o vigia velho segura a trava e só sai ao notar a troca, e o novo, que
+        # desistia na hora, deixava o processo final sem ninguém. Esperar a vez.
+        limite = time.monotonic() + 60
+        while True:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= limite:
+                    reconnect_log(a, "parado vigia já ativo")
+                    return
+                time.sleep(0.5)
         teclas, pid_claude = 0, None
 
         def capturar():
