@@ -4,7 +4,7 @@
  * A CONVERSA LATERAL — pergunta ao agente sem parar o turno dele.
  *
  * Quem responde é o mod `pergunta-lateral`, de dentro da sessão viva (o mesmo
- * fork do `/btw`: vê a conversa até o último envio, sem ferramenta, fora do
+ * contexto do `/btw`: vê a conversa até o último envio, sem ferramenta, fora do
  * histórico). A API só leva a pergunta até a caixa dele e devolve a resposta:
  * POST `/api/agents/{slug}/lateral` responde na hora ou com `pensando`, e o
  * GET do mesmo id é consultado até sair dali.
@@ -13,10 +13,12 @@
  * painel não apaga, recarregar a página apaga. Teto de 5, a mais nova em cima.
  */
 import { useSyncExternalStore } from 'react';
+import { enviaAnexo, ErroAnexo } from './anexo.ts';
 
 export type Troca = {
   id: string;
   pergunta: string;
+  foto?: string;
   /** `null` enquanto o mod pensa. */
   resposta: string | null;
   falhou: boolean;
@@ -90,7 +92,7 @@ async function consultaDeNovo(slug: string, id: string): Promise<Response> {
   }
 }
 
-export async function perguntar(slug: string, texto: string): Promise<void> {
+export async function perguntar(slug: string, texto: string, foto?: File): Promise<void> {
   const pergunta = texto.trim();
   if (!pergunta) return;
   // Fora de https (Tailscale por IP) o navegador não expõe `randomUUID`.
@@ -103,20 +105,21 @@ export async function perguntar(slug: string, texto: string): Promise<void> {
     trocas: [
       grande
         ? { id, pergunta: `${pergunta.slice(0, 120)}…`, resposta: `Grande demais: o limite é ${TETO_DA_PERGUNTA} caracteres. O texto continua na caixa.`, falhou: true, enviada: false }
-        : { id, pergunta, resposta: null, falhou: false, enviada: false },
+        : { id, pergunta, foto: foto?.name, resposta: null, falhou: false, enviada: false },
       ...e.trocas,
     ].slice(0, TETO_DE_TROCAS),
   }));
   if (grande) return;
   try {
+    const imagem = foto ? (await enviaAnexo(slug, foto, '', { lateral: true })).path : undefined;
     const resposta = await fetch(`/api/agents/${encodeURIComponent(slug)}/lateral`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ id, pergunta }),
+      body: JSON.stringify({ id, pergunta, imagem }),
     });
     await consultar(slug, id, resposta);
-  } catch {
-    mudaTroca(slug, id, { resposta: 'Sem conexão com o cockpit.', falhou: true });
+  } catch (erro) {
+    mudaTroca(slug, id, { resposta: erro instanceof ErroAnexo ? erro.message : 'Sem conexão com o cockpit.', falhou: true });
   }
 }
 

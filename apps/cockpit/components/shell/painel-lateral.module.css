@@ -57,9 +57,9 @@
   color: var(--ck-text-primary);
   font-size: var(--ck-text-base);
   line-height: 1.5;
-  white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+.resposta:not([data-fase='respondida']) { white-space: pre-wrap; }
 .resposta[data-fase='pensando'] { color: var(--ck-state-thinking); }
 .resposta[data-fase='falhou'] { color: var(--ck-state-fail); }
 

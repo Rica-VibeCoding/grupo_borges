@@ -40,7 +40,7 @@ export type ControleAnexo = {
   subscribe(ouvinte: () => void): () => void;
   /** Retém o arquivo escolhido, já validado. Não sobe nada — quem sobe é o
    *  `enviar`, no toque do botão. */
-  escolher(arquivo: File): void;
+  escolher(arquivo: File, lateral?: boolean): void;
   /** Sobe o arquivo que está na mão, com o texto do composer como legenda. Não
    *  recebe o `File` de fora porque quem o guarda é esta máquina — pedi-lo de
    *  volta ao chamador abriria a porta para subir um arquivo diferente do que a
@@ -93,7 +93,7 @@ export function createControleAnexo(
       return () => ouvintes.delete(ouvinte);
     },
 
-    escolher(arquivo) {
+    escolher(arquivo, lateral) {
       // Mesma trava do `enviar`, e pelo mesmo motivo: com um arquivo em voo não
       // há para onde mandar o segundo.
       if (descartado || estado.fase === 'enviando') return;
@@ -103,7 +103,7 @@ export function createControleAnexo(
       // tela: o Rica anexaria o vídeo de 60 MB, escreveria a legenda e só então
       // levaria o não. O `enviaAnexo` continua validando na fronteira dele —
       // esta é uma segunda porta, não a mudança de lugar da primeira.
-      const veredito = validaAnexo(arquivo);
+      const veredito = validaAnexo(arquivo, lateral);
       // A gaveta fecha nos dois desfechos, e fecha AQUI e não no clique do item
       // (ver a nota do `enviar`): quem cancelou o picker sem escolher nada
       // continua com a gaveta aberta, que é onde ele estava.
@@ -247,7 +247,7 @@ export function createControleAnexo(
   };
 }
 
-export function usaAnexo(agentSlug: string): {
+export function usaAnexo(agentSlug: string, lateral = false): {
   estado: EstadoAnexo;
   escolher: (arquivo: File) => void;
   enviar: ControleAnexo['enviar'];
@@ -269,7 +269,7 @@ export function usaAnexo(agentSlug: string): {
 
   return {
     estado,
-    escolher: controle.escolher,
+    escolher: (arquivo) => controle.escolher(arquivo, lateral),
     enviar: controle.enviar,
     alternarGaveta: controle.alternarGaveta,
     fecharGaveta: controle.fecharGaveta,

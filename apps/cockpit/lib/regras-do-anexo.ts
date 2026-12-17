@@ -196,8 +196,9 @@ const FORMATOS_ACEITOS =
  * "Falhou" genérico obriga a tentar de novo às cegas, que foi exatamente a
  * reclamação que gerou esta rodada.
  */
-export function validaAnexo(arquivo: ArquivoParaAnexar): Veredito {
-  const regra = classificaAnexo(arquivo);
+export function validaAnexo(arquivo: ArquivoParaAnexar, lateral = false): Veredito {
+  const mime = arquivo.type.split(';')[0]!.trim().toLowerCase();
+  const regra = lateral && mime === 'image/gif' ? REGRAS[0]! : classificaAnexo(arquivo);
   if (!regra) {
     const ext = extensaoDe(arquivo.name);
     const oQue = ext ? `.${ext}` : arquivo.type || 'tipo desconhecido';

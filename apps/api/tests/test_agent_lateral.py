@@ -1,10 +1,13 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 import os
 import time
+from io import BytesIO
 from pathlib import Path
+from random import Random
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from uuid import uuid4
@@ -12,6 +15,7 @@ from uuid import uuid4
 import pytest
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
+from PIL import Image
 
 from config import get_settings
 from db.store import GrupoBorgesDB
@@ -21,6 +25,10 @@ from services import claude_runtime, lateral
 URL = "/api/agents/daniel/lateral"
 SID = "3aa615f6-30e2-4d20-bfa8-4c09fb859adc"
 OUTRO_SID = "92d91b0b-9b4f-4c97-b535-2d3839de23e1"
+PNG = base64.b64decode(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGM4kWIEAANWAV/oF4RSAAAAAElFTkSuQmCC"
+)
+GIF = base64.b64decode("R0lGODdhAQABAIEAAMhkMgAAAAAAAAAAACwAAAAAAQABAAAIBAABBAQAOw==")
 
 
 @pytest.fixture
@@ -120,6 +128,92 @@ async def test_get_consulta_resposta_tardia_com_erro_do_mod(client, caixa):
     repetida = await client.get(consulta)
     assert repetida.status_code == 200
     assert repetida.json() == get.json()
+
+
+@pytest.fixture
+def uploads(tmp_path, monkeypatch):
+    base = tmp_path / "uploads"
+    (base / "daniel").mkdir(parents=True)
+    monkeypatch.setattr(agents_router, "_AGENT_UPLOADS_BASE", base)
+    return base
+
+
+@pytest.mark.parametrize(("formato", "conteudo"), [("png", PNG), ("gif", GIF)])
+async def test_post_publica_foto_enviada_sem_entregar_ao_tmux(client, caixa, uploads, monkeypatch, formato, conteudo):
+    (caixa / f"{SID}.vivo").touch()
+    enviar = AsyncMock()
+    monkeypatch.setattr(agents_router, "_send_tmux_or_409", enviar)
+
+    upload = await client.post(
+        "/api/agents/daniel/file/lateral", files={"file": (f"foto.{formato}", conteudo, f"image/{formato}")},
+    )
+    assert upload.status_code == 200
+    imagem = Path(upload.json()["path"])
+    assert imagem.parent == uploads / "daniel"
+    assert imagem.suffix == ".jpg"
+    with Image.open(imagem) as foto:
+        assert foto.format == "JPEG"
+        assert foto.size == (1, 1)
+    enviar.assert_not_awaited()
+
+    pedido = {**_pedido(), "imagem": str(imagem)}
+    assert (await client.post(URL, json=pedido)).status_code == 202
+    assert json.loads(_pergunta(caixa, pedido).read_text()) == {
+        "pergunta": pedido["pergunta"], "imagem": str(imagem),
+    }
+
+
+@pytest.mark.parametrize("orientacao", [None, 6], ids=["sem-exif", "gira-90-graus"])
+async def test_upload_lateral_reduz_foto_jpeg_pesada(client, uploads, orientacao):
+    largura, altura = 4000, 3000
+    ruido = Random(0).randbytes(largura * altura)
+    buffer = BytesIO()
+    with Image.frombytes("L", (largura, altura), ruido).convert("RGB") as foto:
+        exif = foto.getexif()
+        if orientacao is not None:
+            exif[274] = orientacao
+        foto.save(buffer, "JPEG", quality=85, exif=exif)
+    assert buffer.tell() > 3 * 1024 * 1024
+
+    upload = await client.post(
+        "/api/agents/daniel/file/lateral",
+        files={"file": ("iphone.jpg", buffer.getvalue(), "image/jpeg")},
+    )
+
+    assert upload.status_code == 200, upload.text
+    resultado = upload.json()
+    caminho = Path(resultado["path"])
+    assert caminho.suffix == ".jpg"
+    assert resultado["size"] == caminho.stat().st_size < 2.5 * 1024 * 1024
+    with Image.open(caminho) as foto:
+        assert foto.format == "JPEG"
+        assert foto.size == ((1176, 1568) if orientacao else (1568, 1176))
+        assert foto.getexif().get(274) is None
+
+
+@pytest.mark.parametrize("indireto", [False, True], ids=["outro-agente", "link-para-fora"])
+async def test_post_rejeita_imagem_fora_dos_uploads_do_agente(client, caixa, uploads, indireto):
+    (caixa / f"{SID}.vivo").touch()
+    imagem = uploads / "outro-agente" / "foto.png"
+    imagem.parent.mkdir()
+    imagem.write_bytes(PNG)
+    if indireto:
+        link = uploads / "daniel" / imagem.name
+        link.symlink_to(imagem)
+        imagem = link
+    post = await client.post(URL, json={**_pedido(), "imagem": str(imagem)})
+    assert post.status_code == 422
+    assert not list(caixa.glob("*.pergunta"))
+
+
+@pytest.mark.parametrize("nome", ["texto.txt", "foto.png"])
+async def test_post_rejeita_arquivo_que_nao_e_imagem(client, caixa, uploads, nome):
+    (caixa / f"{SID}.vivo").touch()
+    arquivo = uploads / "daniel" / nome
+    arquivo.write_text("Isto é um documento.")
+    post = await client.post(URL, json={**_pedido(), "imagem": str(arquivo)})
+    assert post.status_code == 422
+    assert not list(caixa.glob("*.pergunta"))
 
 
 async def test_resultado_final_fica_por_60_segundos_sem_reabrir_pergunta(client, caixa, monkeypatch):

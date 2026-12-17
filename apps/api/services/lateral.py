@@ -52,7 +52,7 @@ def _gravar_json(arquivo: Path, dados: dict[str, str | bool]) -> None:
             caminho.unlink(missing_ok=True)
 
 
-def iniciar(caixa: Path, sid: str, id: UUID, pergunta: str) -> str | None:
+def iniciar(caixa: Path, sid: str, id: UUID, pergunta: str, imagem: str | None = None) -> str | None:
     if not caixa.is_dir():
         return "mod_ausente"
     with _travar(caixa):
@@ -77,7 +77,10 @@ def iniciar(caixa: Path, sid: str, id: UUID, pergunta: str) -> str | None:
             if (enviada is not None and agora - enviada < PRAZO_RESPOSTA_S
                     and _mtime(pendente.with_suffix(".resposta")) is None):
                 return "lateral_em_curso"
-        _gravar_json(arquivo, {"pergunta": pergunta})
+        dados = {"pergunta": pergunta}
+        if imagem is not None:
+            dados["imagem"] = imagem
+        _gravar_json(arquivo, dados)
     return None
 
 

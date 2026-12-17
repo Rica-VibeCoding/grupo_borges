@@ -8,6 +8,7 @@
  * resposta pelo envio normal — fila, compact e tudo que já protege o campo.
  */
 import { useState } from 'react';
+import { AssistantMarkdown } from '@/components/renderers/markdown';
 import { alternar, prepararConclusaoPraPrincipal, textoPraPrincipal, usaLateral, type Troca } from '../../lib/lateral';
 import faixa from './faixa-do-composer.module.css';
 import { IconeDescartar } from './icones';
@@ -64,10 +65,15 @@ export function PainelLateral({
             const fase = troca.resposta === null ? 'pensando' : troca.falhou ? 'falhou' : 'respondida';
             return (
               <div key={troca.id} className={styles.troca}>
-                <span className={styles.pergunta}>{troca.pergunta}</span>
-                <span className={styles.resposta} data-fase={fase}>
-                  {troca.resposta ?? 'pensando…'}
+                <span className={styles.pergunta}>
+                  {troca.pergunta}
+                  {troca.foto && <small className="block">Foto anexada · {troca.foto}</small>}
                 </span>
+                <div className={styles.resposta} data-fase={fase}>
+                  {fase === 'respondida' && troca.resposta !== null
+                    ? <AssistantMarkdown>{troca.resposta}</AssistantMarkdown>
+                    : (troca.resposta ?? 'pensando…')}
+                </div>
                 {fase === 'respondida' ? (
                   <button
                     type="button"

@@ -1,15 +1,61 @@
-import { test } from 'node:test';
+import { afterEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import { alternar, ler, perguntar, prepararConclusaoPraPrincipal, TETO_DA_PERGUNTA, textoPraPrincipal, veioDaLateral } from './lateral.ts';
 
 const json = (corpo: unknown, status = 200) =>
   new Response(JSON.stringify(corpo), { status, headers: { 'Content-Type': 'application/json' } });
+const fetchOriginal = globalThis.fetch;
+
+afterEach(() => { globalThis.fetch = fetchOriginal; });
+
+test('sobe uma foto pela lateral e manda só o caminho gravado na pergunta', async () => {
+  const foto = new File(['foto'], 'foto.heic', { type: 'image/heic' });
+  const caminho = '/uploads/agents/teste-foto/foto.jpg';
+  const urls: string[] = [];
+  globalThis.fetch = (async (url: string, init?: RequestInit) => {
+    urls.push(url);
+    assert.equal(init?.method, 'POST');
+    if (init?.body instanceof FormData) {
+      assert.deepEqual([...init.body.keys()], ['file']);
+      assert.equal((init.body.get('file') as File).name, foto.name);
+      return json({ path: caminho });
+    }
+    const corpo = JSON.parse(String(init?.body));
+    assert.deepEqual(corpo, { id: ler('teste-foto').trocas[0].id, pergunta: 'O que aparece?', imagem: caminho });
+    return json({ estado: 'respondida', texto: '**Uma lista**\n\n- item' });
+  }) as typeof fetch;
+
+  await perguntar('teste-foto', ' O que aparece? ', foto);
+  assert.deepEqual(urls, ['/api/agents/teste-foto/file/lateral', '/api/agents/teste-foto/lateral']);
+  const [troca] = ler('teste-foto').trocas;
+  assert.equal(troca.foto, foto.name);
+  assert.equal(troca.resposta, '**Uma lista**\n\n- item');
+  assert.equal(troca.falhou, false);
+});
+
+test('se a foto falha no upload, mostra a recusa na troca e não manda pergunta sem ela', async () => {
+  const foto = new File(['foto'], 'foto.gif', { type: 'image/gif' });
+  const urls: string[] = [];
+  globalThis.fetch = (async (url: string) => {
+    urls.push(url);
+    return json({ detail: 'A foto está corrompida.' }, 422);
+  }) as typeof fetch;
+
+  await perguntar('teste-foto-recusada', 'O que aparece?', foto);
+  assert.deepEqual(urls, ['/api/agents/teste-foto-recusada/file/lateral']);
+  const [troca] = ler('teste-foto-recusada').trocas;
+  assert.equal(troca.falhou, true);
+  assert.equal(troca.resposta, 'A foto está corrompida.');
+});
 
 test('uma consulta que cai no meio não condena a pergunta', async () => {
   let gets = 0;
   globalThis.fetch = (async (_url: string, init?: RequestInit) => {
-    if (init?.method === 'POST') return json({ estado: 'pensando' });
+    if (init?.method === 'POST') {
+      assert.deepEqual(Object.keys(JSON.parse(String(init.body))), ['id', 'pergunta']);
+      return json({ estado: 'pensando' });
+    }
     gets += 1;
     if (gets === 1) throw new TypeError('Load failed');
     return json({ estado: 'respondida', ok: true, texto: 'feito' });
@@ -47,8 +93,8 @@ test('a fala mandada da lateral pro principal é reconhecida pelo feed', () => {
   assert.equal(veioDaLateral('Fecha a cozinha do Marcelo'), false);
 });
 
-test('aceite tardio marca a troca enviada e preserva a lateral reaberta', async (t) => {
-  t.mock.method(globalThis, 'fetch', async () => json({ estado: 'respondida', texto: 'feito' }));
+test('aceite tardio marca a troca enviada e preserva a lateral reaberta', async () => {
+  globalThis.fetch = async () => json({ estado: 'respondida', texto: 'feito' });
   const slug = 'teste-aceite-tardio';
   alternar(slug);
   await perguntar(slug, 'primeira pergunta');

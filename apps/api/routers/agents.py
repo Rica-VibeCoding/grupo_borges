@@ -3592,11 +3592,14 @@ _IMAGE_HEIF_MIMES = {
 # import do Pillow no boot — ele só entra quando uma imagem realmente chega.
 _EXIF_ORIENTATION = 274
 _IMAGE_MAX_BYTES = 10 * 1024 * 1024  # 10MB
+_IMAGEM_LATERAL_LADO_MAXIMO = 1568
+_IMAGEM_LATERAL_LIMITE_BYTES = 5 * 1024 * 1024 // 2  # 2,5 MiB
 _IMAGE_MIME_SUFFIX = {
     "image/jpeg": ".jpg",
     "image/png": ".png",
     "image/webp": ".webp",
 }
+_GIF_ASSINATURAS = (b"GIF87a", b"GIF89a")
 # 50MB e nao 100. O teto nao e sobre o que o disco aguenta: o Next BUFFERIZA o
 # corpo inteiro em memoria para fazer o proxy do `/api/*`, com limite POR
 # REQUISICAO. Esta VPS tem 7GB, ja travou por consumo, e dois uploads
@@ -3633,6 +3636,7 @@ _UPLOAD_MIME_BY_SUFFIX = {
     for tabela in (_IMAGE_MIME_SUFFIX, _VIDEO_MIME_SUFFIX, _DOCUMENT_MIME_SUFFIX)
     for mime, ext in tabela.items()
 }
+_UPLOAD_MIME_BY_SUFFIX[".gif"] = "image/gif"
 # Teto de leitura por chunk: corta upload gigante antes de materializar na RAM.
 _UPLOAD_READ_CHUNK_BYTES = 1024 * 1024
 # Quantas normalizações de imagem podem ocupar o pool de threads ao mesmo tempo.
@@ -3818,9 +3822,12 @@ def _agent_file_content_matches(kind: str, base_mime: str, data: bytes) -> bool:
     return True
 
 
-def _normaliza_imagem(content: bytes) -> tuple[bytes, str]:
+def _normaliza_imagem(content: bytes, *, para_lateral: bool = False) -> tuple[bytes, str]:
     """`(bytes a gravar, extensão)`. Aplica o EXIF Orientation nos PIXELS e
     converte HEIC em JPEG. Só imagem, só `/file`.
+
+    A lateral aplica a orientação e reduz a foto antes da única gravação JPEG.
+    As regras de custo e fallback abaixo descrevem o upload do agente principal.
 
     HEIC SEMPRE é convertido. O leitor de imagem do agente não abre `.heic`, e
     depender do Safari para converter no upload deixou de ser opção: as notas do
@@ -3869,9 +3876,9 @@ def _normaliza_imagem(content: bytes) -> tuple[bytes, str]:
 
     try:
         with Image.open(io.BytesIO(content)) as imagem:
-            if not heif and imagem.getexif().get(_EXIF_ORIENTATION) in (None, 1):
+            if not (heif or para_lateral) and imagem.getexif().get(_EXIF_ORIENTATION) in (None, 1):
                 return content, extensao
-            formato = "JPEG" if heif else imagem.format
+            formato = "JPEG" if heif or para_lateral else imagem.format
             if heif:
                 # pillow_heif zera a tag 274 pra 1 no `_open` (evita dupla
                 # rotação quando o container já vem com `irot`) e guarda o
@@ -3882,10 +3889,6 @@ def _normaliza_imagem(content: bytes) -> tuple[bytes, str]:
                 if orientacao_heif:
                     imagem.getexif()[_EXIF_ORIENTATION] = orientacao_heif
             ImageOps.exif_transpose(imagem, in_place=True)
-            if heif and imagem.mode not in ("RGB", "L"):
-                # JPEG não tem canal alfa: sem isto o `save` levanta e a foto
-                # cairia no fallback, gravada como `.heic` que ninguém abre.
-                imagem = imagem.convert("RGB")
             destino = io.BytesIO()
             opcoes: dict[str, object] = {}
             # `exif_transpose` já removeu a Orientation de `info["exif"]`; o
@@ -3894,11 +3897,29 @@ def _normaliza_imagem(content: bytes) -> tuple[bytes, str]:
                 opcoes["exif"] = imagem.info["exif"]
             if imagem.info.get("icc_profile"):
                 opcoes["icc_profile"] = imagem.info["icc_profile"]
+            if para_lateral:
+                fundo_modo = "L" if imagem.mode in ("L", "LA") else "RGB"
+                if imagem.has_transparency_data:
+                    imagem = imagem.convert("RGBA")
+                elif imagem.mode == "I;16":
+                    imagem = imagem.point(lambda pixel: pixel / 257).convert("L")
+                elif imagem.mode not in ("RGB", "L", "CMYK"):
+                    imagem = imagem.convert("RGB")
+                limite = (_IMAGEM_LATERAL_LADO_MAXIMO, _IMAGEM_LATERAL_LADO_MAXIMO)
+                imagem.thumbnail(limite, Image.Resampling.LANCZOS)
+                if imagem.mode == "RGBA":
+                    fundo = Image.new(fundo_modo, imagem.size, "white")
+                    fundo.paste(imagem, mask=imagem)
+                    imagem = fundo
+                opcoes["optimize"] = True
+            elif heif and imagem.mode not in ("RGB", "L"):
+                # JPEG não tem canal alfa.
+                imagem = imagem.convert("RGB")
             if formato == "JPEG":
-                opcoes["quality"] = 95
+                opcoes["quality"] = 85 if para_lateral else 95
             imagem.save(destino, format=formato, **opcoes)
-            return destino.getvalue(), ".jpg" if heif else extensao
-    except Exception as exc:  # noqa: BLE001 — qualquer falha grava o original
+            return destino.getvalue(), ".jpg" if heif or para_lateral else extensao
+    except Exception as exc:  # noqa: BLE001
         if heif:
             log.warning(
                 "HEIC não convertido, recusando o upload: %s: %s",
@@ -3909,6 +3930,9 @@ def _normaliza_imagem(content: bytes) -> tuple[bytes, str]:
                 status_code=422,
                 detail="não consegui converter esta foto (HEIC) — mande como JPEG",
             ) from exc
+        if para_lateral:
+            log.warning("imagem da lateral não convertida: %s: %s", type(exc).__name__, exc)
+            raise HTTPException(status_code=422, detail="não consegui preparar esta foto para a lateral") from exc
         log.warning(
             "imagem %s não normalizada, gravando original: %s: %s",
             extensao,
@@ -4348,16 +4372,31 @@ async def post_agent_file(
     com nome gerado (`timestamp-uuid.ext`); o nome original vai só na resposta e
     no texto entregue ao agente.
     """
+    return await _salvar_anexo(slug, file, request, caption)
+
+
+@router.post("/{slug}/file/lateral")
+async def post_agent_lateral_file(slug: str, file: UploadFile, request: Request) -> dict[str, Any]:
+    """Grava a foto da lateral sem entregar ao tmux."""
+    return await _salvar_anexo(slug, file, request, so_salvar=True)
+
+
+async def _salvar_anexo(
+    slug: str, file: UploadFile, request: Request, caption: str | None = None, *, so_salvar: bool = False,
+) -> dict[str, Any]:
     started_at = time.monotonic()
     agent = await _get_agent_or_404(request, slug)
 
     base_mime = (file.content_type or "").split(";")[0].strip()
-    resolved = _resolve_agent_file_kind(base_mime)
+    gif_lateral = so_salvar and base_mime == "image/gif"
+    resolved = ("image", ".gif", _IMAGE_MAX_BYTES) if gif_lateral else _resolve_agent_file_kind(base_mime)
     if resolved is None:
         raise HTTPException(
             status_code=422, detail=f"mime não suportado: {file.content_type}"
         )
     kind, ext, max_bytes = resolved
+    if so_salvar and kind != "image":
+        raise HTTPException(status_code=422, detail="a conversa lateral aceita apenas fotos")
 
     content = await _read_upload_within(file, max_bytes)
     if content is None:
@@ -4365,7 +4404,8 @@ async def post_agent_file(
             status_code=422,
             detail=f"{kind} maior que {max_bytes // (1024 * 1024)}MB",
         )
-    if not _agent_file_content_matches(kind, base_mime, content):
+    valido = content.startswith(_GIF_ASSINATURAS) if gif_lateral else _agent_file_content_matches(kind, base_mime, content)
+    if not valido:
         raise HTTPException(
             status_code=422, detail=f"conteúdo não corresponde ao mime {base_mime}"
         )
@@ -4386,7 +4426,9 @@ async def post_agent_file(
         # sweep de worktrees, então o teto real é menor que 6. Dois de cada vez
         # são os 2 vCPU da máquina.
         async with _SEMAFORO_IMAGEM:
-            content, ext = await asyncio.to_thread(_normaliza_imagem, content)
+            content, ext = await asyncio.to_thread(_normaliza_imagem, content, para_lateral=so_salvar)
+        if so_salvar and len(content) >= _IMAGEM_LATERAL_LIMITE_BYTES:
+            raise HTTPException(status_code=422, detail="a foto da lateral precisa ficar abaixo de 2,5 MiB")
 
     stored_name = f"{int(time.time() * 1000)}-{uuid.uuid4().hex[:12]}{ext}"
     original_name = _sanitize_upload_filename(file.filename, fallback=stored_name)
@@ -4404,21 +4446,19 @@ async def post_agent_file(
             status_code=500, detail="erro interno ao salvar arquivo"
         ) from exc
 
-    caption_text = (caption or "").strip()
-    text = _agent_file_message(kind, absolute_path, original_name, caption_text)
-
-    delivered = await _send_tmux_or_409(agent["tmux_session"], text)
-
     log.info("agent %s: %s salvo %s", slug, kind, absolute_path)
-    return {
+    resultado: dict[str, Any] = {
         "path": str(absolute_path),
         "kind": kind,
         "filename": original_name,
         "size": len(content),
-        "tmux_delivered": delivered,
-        "canal_entrega": tmux_driver.get_delivery_channel_state(agent["tmux_session"]),
-        "duration_ms": int((time.monotonic() - started_at) * 1000),
     }
+    if not so_salvar:
+        text = _agent_file_message(kind, absolute_path, original_name, (caption or "").strip())
+        resultado["tmux_delivered"] = await _send_tmux_or_409(agent["tmux_session"], text)
+        resultado["canal_entrega"] = tmux_driver.get_delivery_channel_state(agent["tmux_session"])
+    resultado["duration_ms"] = int((time.monotonic() - started_at) * 1000)
+    return resultado
 
 
 @router.get("/{slug}/file/{filename}")
@@ -5484,6 +5524,29 @@ async def post_agent_clear(slug: str, request: Request) -> dict[str, Any]:
 class LateralPedido(BaseModel):
     id: uuid.UUID
     pergunta: str = Field(min_length=1, max_length=2000)
+    imagem: str | None = None
+
+
+def _validar_imagem_lateral(slug: str, imagem: str) -> str:
+    try:
+        caminho = Path(imagem)
+        if not caminho.is_absolute():
+            raise ValueError("esperado caminho absoluto")
+        alvo = caminho.resolve(strict=True)
+        alvo.relative_to(_AGENT_UPLOADS_BASE.resolve() / slug)
+        if not alvo.is_file():
+            raise ValueError("esperado arquivo regular")
+        with alvo.open("rb") as arquivo:
+            cabecalho = arquivo.read(12)
+    except (OSError, ValueError, RuntimeError) as exc:
+        raise HTTPException(status_code=422, detail="A foto deve ser um arquivo enviado a este agente.") from exc
+
+    extensao = alvo.suffix.lower()
+    tipo = ".gif" if cabecalho.startswith(_GIF_ASSINATURAS) else _sniff_agent_image_type(cabecalho)
+    canonica = ".jpg" if extensao == ".jpeg" else extensao
+    if canonica not in {".jpg", ".png", ".webp", ".gif"} or tipo != canonica:
+        raise HTTPException(status_code=422, detail="A foto deve ser JPEG, PNG, WebP ou GIF.")
+    return str(alvo)
 
 
 async def _caixa_lateral(request: Request, slug: str) -> tuple[Path, str]:
@@ -5511,7 +5574,8 @@ async def _consultar_lateral(caixa: Path, sid: str, id: uuid.UUID, espera: float
 @router.post("/{slug}/lateral", responses={202: {"description": "Pensando"}})
 async def post_agent_lateral(slug: str, body: LateralPedido, request: Request) -> JSONResponse:
     caixa, sid = await _caixa_lateral(request, slug)
-    erro = await asyncio.to_thread(lateral.iniciar, caixa, sid, body.id, body.pergunta)
+    imagem = await asyncio.to_thread(_validar_imagem_lateral, slug, body.imagem) if body.imagem is not None else None
+    erro = await asyncio.to_thread(lateral.iniciar, caixa, sid, body.id, body.pergunta, imagem)
     if erro is not None:
         raise HTTPException(status_code=409, detail=erro)
     return await _consultar_lateral(caixa, sid, body.id, lateral.ESPERA_POST_S)

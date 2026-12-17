@@ -35,7 +35,7 @@ export type RespostaAnexo = {
   kind: EspecieAnexo;
   filename: string;
   size: number;
-  tmux_delivered: boolean;
+  tmux_delivered?: boolean;
   duration_ms: number;
   canal_entrega?: CanalEntregaDaResposta | null;
 };
@@ -110,6 +110,7 @@ const RECADO_POR_STATUS: Record<number, string> = {
 
 export type DependenciasAnexo = {
   fetch?: typeof globalThis.fetch;
+  lateral?: boolean;
 };
 
 /** A frase de operação que o backend escreveu sobre a última entrega, se ele a
@@ -133,7 +134,7 @@ export async function enviaAnexo(
   caption: string,
   dependencias: DependenciasAnexo = {},
 ): Promise<RespostaAnexo> {
-  const veredito = validaAnexo(arquivo);
+  const veredito = validaAnexo(arquivo, dependencias.lateral);
   if (!veredito.ok) throw new ErroAnexo(veredito.motivo);
 
   const requisitar = dependencias.fetch ?? globalThis.fetch;
@@ -141,14 +142,16 @@ export async function enviaAnexo(
   fd.append('file', arquivo, arquivo.name);
   const legenda = caption.trim();
   if (legenda) fd.append('caption', legenda);
+  const lateral = dependencias.lateral ? '/lateral' : '';
 
   let resposta: Response;
   try {
-    resposta = await requisitar(`/api/agents/${encodeURIComponent(slug)}/file`, {
+    resposta = await requisitar(`/api/agents/${encodeURIComponent(slug)}/file${lateral}`, {
       method: 'POST',
       body: fd,
     });
   } catch {
+    if (lateral) throw new ErroAnexo('A conexão caiu ao subir a foto da lateral.');
     // Rede caiu no meio: o arquivo PODE ter chegado. A frase não afirma que
     // não chegou — afirmar seria convidar a um reenvio duplicado.
     throw new ErroAnexo('A conexão caiu durante o envio — confira no agente antes de repetir.', undefined, {
@@ -162,7 +165,7 @@ export async function enviaAnexo(
     // não. 5xx não é veredito sobre o arquivo. Um `detail` de verdade no corpo
     // ainda ganha das duas frases — quando o backend explica, é ele quem manda.
     const alternativa =
-      RECADO_POR_STATUS[resposta.status] ??
+      (lateral && resposta.status === 404 ? 'O envio de fotos na lateral está indisponível.' : RECADO_POR_STATUS[resposta.status]) ??
       (resposta.status >= 500
         ? RECADO_DE_TRANSPORTE
         : `O servidor recusou o arquivo (${resposta.status}).`);
@@ -173,11 +176,15 @@ export async function enviaAnexo(
   try {
     dados = (await resposta.json()) as RespostaAnexo;
   } catch {
+    if (lateral) throw new ErroAnexo('O servidor não devolveu o caminho da foto.', resposta.status);
     // O 200 chegou e o corpo se partiu: o upload terminou, a prova é que não
     // voltou inteira. Mesma incerteza da rede caindo.
     throw new ErroAnexo('A conexão caiu durante o envio — confira no agente antes de repetir.', resposta.status, {
       incerto: true,
     });
+  }
+  if (lateral && (typeof dados?.path !== 'string' || !dados.path)) {
+    throw new ErroAnexo('O servidor não devolveu o caminho da foto.', resposta.status);
   }
   // `tmux_delivered: false` é o backend dizendo "NÃO CONSEGUI PROVAR", não "não
   // entregou". O `send_message` só devolve `true` com prova observável no pane

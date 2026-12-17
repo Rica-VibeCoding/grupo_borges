@@ -66,7 +66,7 @@ export function Composer({
   const quadroAnexoRef = useRef<HTMLDivElement>(null);
   const tecladoTouch = usaTecladoTouch();
 
-  const anexo = usaAnexo(agentSlug);
+  const anexo = usaAnexo(agentSlug, lateral.aberta);
   // O arquivo na mão atravessa três fases (`escolhido`, `enviando` e o `erro`
   // de upload) — por isso a pergunta não se responde por uma fase só.
   const retidoAnexo = arquivoRetido(anexo.estado);
@@ -178,17 +178,19 @@ export function Composer({
   const formaDaCaixa = `${texto}|${retidoAnexo !== null}|${miniaturaRecolhida}|${despachoEmCena}`;
   const pararEmCena = gerando && !emCaptura(modo);
 
-  // CONVERSA LATERAL aberta: a caixa pergunta ao lado em vez de mandar pro
-  // agente. O anexo fica onde está — a lateral é só texto.
+  // A lateral leva só a foto. Outros anexos ficam na caixa.
   async function perguntarAoLado(corpo: string): Promise<boolean> {
     if (!corpo.trim()) return false;
+    const foto = retidoAnexo?.especie === 'image' ? retidoAnexo.arquivo : undefined;
+    if (foto && anexo.estado.fase === 'enviando') return false;
     // Passou do teto, o texto fica na caixa para ser cortado — o aviso sai no painel.
     if (corpo.trim().length <= TETO_DA_PERGUNTA) {
       setTexto('');
       setOrigemDoRascunho('text');
       voz.descartarAudio();
+      if (foto) anexo.limpar();
     }
-    void perguntar(agentSlug, corpo);
+    void perguntar(agentSlug, corpo, foto);
     return true;
   }
   async function enviarDoCampo(corpo: string): Promise<boolean> {
