@@ -30,12 +30,17 @@ cockpit, no celular. Pedido do Rica em 30/09–01/10/2026.
    com tempo relativo na linha ("3h", "ontem").
 2. **Filtro**: *Todas*, *⭐ Especiais* e *⚠️ Com pendência*, mais busca por título e nota. Conversa
    com até 2 turnos fica escondida.
-3. **Estacionar**: antes de sair de uma conversa, o próprio agente escreve um título e uma nota
-   de onde parou e qual é o próximo passo. Isso vale para **Nova conversa** e para **Retomar**.
+3. **Estacionar**: antes de sair de uma conversa, título e nota de onde parou e qual é o próximo
+   passo. Isso vale para **Nova conversa** e para **Retomar**. Desde 17/12 quem escreve é o Haiku
+   lendo o fim da conversa (`services/troca_claude.py`, segredos mascarados, ~3 s); falhou ou a
+   sessão não está confirmada no processo vivo, volta a pedir ao próprio agente (~30 s no Opus).
 4. **Nova conversa** = estacionar e depois `/clear <título>`. O CC nativo dá esse nome à conversa
    que **sai**.
-5. **Retomar troca a conversa da linha**: estaciona a atual, derruba a linha (o que rodava em
-   segundo plano morre, por decisão do Rica) e sobe de novo com `--resume <id>`.
+5. **Retomar troca a conversa da linha**: estaciona a atual, para o que rodava em segundo plano
+   (decisão do Rica: morre na troca) e troca por `/resume <id>` DENTRO da sessão viva — MCPs e bot
+   do Telegram não reiniciam (17/12; antes derrubava a linha e o CC pulava o plugin que tinha
+   falhado nos últimos 15 min). Falha técnica do `/resume` ou tarefa que não dá pra parar com
+   segurança → caminho antigo: derruba e sobe com `--resume <id>`.
 6. **Briefing de retorno**: ao retomar, o agente recebe os commits que mexeram nos arquivos
    daquela conversa desde a última atividade dela, mais os arquivos que continuam sem commit.
 7. **Selos na lista**: ⚠️ conversa que deixou arquivo sem commit; 🔒 conversa aberta em outro
