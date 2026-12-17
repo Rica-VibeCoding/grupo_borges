@@ -23,6 +23,7 @@ class McpConfig:
     cwd: Path
     layers: list[tuple[str, dict[str, Any], Path | None]] = field(default_factory=list)
     servers: dict[str, tuple[dict[str, Any], str]] = field(default_factory=dict)
+    channel_plugins: set[str] = field(default_factory=set)
     strict: bool = False
     local_settings: bool = True
 
@@ -114,6 +115,9 @@ def boot_command(session_name: str, read_json: Callable[[Path, Any], Any]) -> tu
             return None
         if not all(isinstance(flag, str) for flag in flags):
             return None
+        # O lançador local acrescenta o Telegram depois das flags do cadastro.
+        if agent.get("state_dir"):
+            flags = [*flags, "--channels", "plugin:telegram@claude-plugins-official"]
         return ["claude", *flags], Path(cwd).expanduser()
     return None
 
@@ -143,12 +147,23 @@ def load_config(
     agent: dict[str, Any], claude_home: Path,
     read_json: Callable[[Path, Any], Any],
 ) -> McpConfig:
-    command = live_command(agent["tmux_session"]) or boot_command(agent["tmux_session"], read_json)
+    boot = boot_command(agent["tmux_session"], read_json)
+    command = live_command(agent["tmux_session"]) or boot
     workspace = Path(agent["workspace_path"])
     argv, cwd = command if command else ([], workspace)
     sources = _flag_values(argv, "--setting-sources")
     allowed = set(sources[-1].split(",")) if sources else {"user", "project", "local"}
     config = McpConfig(cwd=cwd, strict="--strict-mcp-config" in argv, local_settings="local" in allowed)
+    # Preserva também o canal do próximo boot se o processo atual perdeu a flag.
+    config.channel_plugins = {
+        value.removeprefix("plugin:")
+        for args in (argv, boot[0] if boot else [])
+        for flag in tmux_driver._CHANNEL_FLAGS
+        for value in _flag_values(args, flag, multiple=True)
+        if value.startswith("plugin:")
+    }
+    if command is None and agent["tmux_session"] not in tmux_driver._AGENTES_SEM_CANAL_POR_DESENHO:
+        config.channel_plugins.add(tmux_driver._CANAL_PADRAO.split("plugin:")[1])
     for scope, path in (
         ("user", claude_home / "settings.json"),
         ("project", cwd / ".claude" / "settings.json"),

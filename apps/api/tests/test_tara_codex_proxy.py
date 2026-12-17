@@ -328,7 +328,8 @@ def test_relaunch_local_usa_o_card_do_lancador(
     session_id = "11111111-1111-4111-8111-111111111111"
     resume_jsonl = tmux_driver._claude_resume_jsonl_path(workspace, session_id)
     with (
-        patch("routers.conversas._atual_da_linha", return_value=session_id),
+        patch("services.claude_runtime.read_runtime", return_value=None),
+        patch.object(app.state.db, "latest_jsonl_session_id", return_value=session_id),
         patch.object(tmux_driver, "_local_launch_sync", return_value={"attempted": True, "confirmed": True}) as launch,
     ):
         resposta = client.post("/api/agents/tara/relaunch", json={"confirm": True})

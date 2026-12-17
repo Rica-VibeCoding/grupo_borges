@@ -12,8 +12,10 @@ import os
 import sqlite3
 import time
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
+from test_conversas_briefing import ID_OBRA, obra  # noqa: F401
 from test_conversas_lista import (  # noqa: F401 — `bancada` é fixture
     ID_CUSTOM,
     ID_NOME,
@@ -23,10 +25,9 @@ from test_conversas_lista import (  # noqa: F401 — `bancada` é fixture
 from test_conversas_nova import palco  # noqa: F401 — fixture
 
 from routers import conversas as conversas_router
-from services import claude_runtime
+from services import claude_runtime, tmux_driver, troca_claude
 from services import conversas as conversas_service
 from services import operacao_conversa as operacao
-from services import tmux_driver
 
 ID_DE_FORA = "99999999-9999-4999-8999-999999999999"
 
@@ -96,6 +97,8 @@ class LinhaFalsa:
         return "pronta"
 
     async def send_named_key(self, sessao: str, tecla: str) -> bool:
+        if tecla == "C-x":
+            return False  # bancada do caminho de religar
         assert tecla == "Escape"
         self.escapes += 1
         return True
@@ -490,3 +493,151 @@ def test_deixada_que_volta_a_ser_atual_sai_da_lista_e_a_velha_vence(monkeypatch)
     agora[0] += operacao.MEMORIA_DEIXADA_S
     assert operacao.deixadas("pavan") == frozenset()
     operacao.esquecer("pavan")
+
+
+@pytest.mark.parametrize("confirmou", [True, False])
+async def test_resume_no_pane_exige_registro_e_preserva_briefing(linha, monkeypatch, confirmou, obra):
+    (obra.repo / "editado.py").write_text("mudou")
+    briefings = []
+
+    async def session_start():
+        url = f"/api/agents/pavan/conversas/{ID_OBRA}/briefing"
+        texto = (await linha.cliente.get(url)).json()["briefing"]
+        assert "editado.py" in texto
+        assert (await linha.cliente.get(url)).json()["briefing"] == ""
+        briefings.append(texto)
+
+    async def boot(*args):
+        await session_start()
+        return await linha.falsa.boot_agent(*args)
+
+    monkeypatch.setattr(tmux_driver, "boot_agent", boot)
+    rapida = AsyncMock(return_value=("Nota da saída", "Feito. Falta testar."))
+    monkeypatch.setattr(troca_claude, "nota_rapida", rapida)
+    teclas = []
+    dialogo = True
+
+    async def tecla(sessao, nome):
+        nonlocal dialogo
+        teclas.append(nome)
+        if nome == "Escape":
+            dialogo = False
+        return True
+
+    async def estado(sessao):
+        return "dialogo" if dialogo and not linha.falsa.boots else "pronta"
+
+    async def enviar(sessao, texto, **kwargs):
+        if texto.startswith("/resume"):
+            assert _retomada_em(linha.palco.bancada, ID_OBRA)
+            assert obra.processos["pavan"].session_id == ID_CUSTOM
+            await session_start()
+            linha.falsa._tocar(ID_OBRA)
+            linha.agente.conversa_no_pane(ID_OBRA if confirmou else None)
+        return await linha.agente.send_message(sessao, texto, **kwargs)
+
+    monkeypatch.setattr(claude_runtime, "_find_pane_claudes", lambda _: (123,))
+    monkeypatch.setattr(tmux_driver, "_child_pids", lambda _: set())
+    monkeypatch.setattr(tmux_driver, "send_named_key", tecla)
+    monkeypatch.setattr(tmux_driver, "estado_da_largada", estado)
+    monkeypatch.setattr(tmux_driver, "send_message", enviar)
+    r = await _retomar(linha, ID_OBRA)
+    assert r.status_code == 200, r.text
+    rapida.assert_awaited_once_with(linha.palco.bancada.pasta, ID_CUSTOM)
+    assert linha.agente.enviados == [f"/resume {ID_OBRA}"]
+    assert r.json()["nota"]
+    assert teclas == ["C-x", "C-k"] * 2 + ["Escape"]
+    assert linha.falsa.boots == ([] if confirmou else [ID_OBRA])
+    assert linha.falsa.desligamentos == int(not confirmou)
+    troca, = operacao.trocas_desde("pavan", 0)[0]
+    assert troca["session_id"] == ID_OBRA
+    assert len(briefings) == (1 if confirmou else 2)
+    assert troca["briefing"] == briefings[-1]
+
+
+@pytest.mark.parametrize("extra", [None, "python3", "bun", "bash"])
+def test_so_encerra_grupo_do_shell_da_tarefa_da_conversa(monkeypatch, tmp_path, extra):
+    mortos = []
+    monkeypatch.setattr(claude_runtime, "_find_pane_claudes", lambda _: (100,))
+    filhos = {101: ("bash", ID_CUSTOM), 103: ("bash", ID_PROMPT), 104: ("sh", None)}
+    if extra:
+        filhos[105] = (extra, ID_CUSTOM)
+    monkeypatch.setattr(tmux_driver, "_child_pids", lambda _: set(filhos))
+    monkeypatch.setattr(os, "getpgid", lambda pid: 100 if pid == 105 and extra == "bash" else pid)
+    monkeypatch.setattr(os, "killpg", lambda pid, sig: mortos.append(pid))
+    for pid, (nome, sid) in filhos.items():
+        pasta = tmp_path / str(pid)
+        (pasta / "fd").mkdir(parents=True)
+        (pasta / "exe").symlink_to(f"/bin/{nome}")
+        (pasta / "fd/1").symlink_to(f"/tmp/{sid}/tasks/b123.output" if sid else "pipe:[1]")
+    assert troca_claude.parar_shells("pavan", ID_CUSTOM, proc=tmp_path) is (extra is None)
+    assert mortos == [101]
+
+
+async def test_nao_mata_shell_se_runtime_ainda_ocupado(linha, monkeypatch):
+    linha.palco.bancada.processos["pavan"] = claude_runtime.ClaudeRuntime(ID_CUSTOM, "busy")
+    teclas = AsyncMock(return_value=False)
+    monkeypatch.setattr(tmux_driver, "send_named_key", teclas)
+    linha.agente.ocupado = True
+    r = await _retomar(linha, ID_PROMPT, forcar=True)
+    assert r.status_code == 200
+    assert linha.agente.interrupcoes == 1
+    teclas.assert_not_awaited()
+    assert linha.falsa.boots == [ID_PROMPT]
+
+
+@pytest.mark.parametrize("origem", ["banco", "processo"])
+async def test_turno_durante_nota_e_409(linha, monkeypatch, origem):
+    async def nota(*args):
+        if origem == "banco":
+            linha.agente.ocupado = True
+        else:
+            linha.palco.bancada.processos["pavan"] = claude_runtime.ClaudeRuntime(ID_CUSTOM, "busy")
+        return "Título", "nota"
+
+    monkeypatch.setattr(troca_claude, "nota_rapida", nota)
+    r = await _retomar(linha, ID_PROMPT)
+    assert r.status_code == 409 and r.json()["detail"] == "ocupado"
+    assert not linha.falsa.desligamentos and not linha.agente.interrupcoes
+    assert not linha.agente.enviados and not _retomada_em(linha.palco.bancada, ID_PROMPT)
+    assert operacao.estado("pavan").fase == "erro"
+
+
+@pytest.mark.parametrize("nova", [True, False])
+@pytest.mark.parametrize("ilegivel", [True, False])
+async def test_sem_confirmacao_pede_nota_ao_agente(linha, monkeypatch, nova, ilegivel):
+    async def nota(*args):
+        linha.agente.conversa_no_pane(ID_NOME)
+        return "Errada", "outra sessão"
+
+    rapida = AsyncMock(side_effect=nota)
+    monkeypatch.setattr(troca_claude, "nota_rapida", rapida)
+    if ilegivel:
+        linha.agente.conversa_no_pane(None)
+    linha.agente.conversa_ao_estacionar = ID_NOME
+    r = (await linha.cliente.post("/api/agents/pavan/conversas/nova", json={})
+         if nova else await _retomar(linha, ID_PROMPT))
+    assert r.status_code == 200, r.text
+    assert rapida.await_count == int(not ilegivel)
+    db = linha.palco.bancada.db
+    metas = await db.conversa_meta_do_agente("pavan")
+    assert ID_CUSTOM not in metas and metas[ID_NOME]["nota"] == "parou no teste"
+    assert await db.anterior_do_agente("pavan") == ID_NOME
+    troca, = operacao.trocas_desde("pavan", 0)[0]
+    assert troca["de"] == ID_NOME
+
+
+async def test_ocupado_no_pane_nao_e_falha_tecnica(linha, monkeypatch):
+    original = claude_runtime.runtime_for_agent
+
+    async def observar(agent):
+        op = operacao.estado("pavan")
+        if op and op.fase == "religando":
+            return claude_runtime.ClaudeRuntime(ID_CUSTOM, "busy")
+        return await original(agent)
+
+    monkeypatch.setattr(claude_runtime, "runtime_for_agent", observar)
+    r = await _retomar(linha, ID_PROMPT)
+    assert r.status_code == 409 and r.json()["detail"] == "ocupado"
+    assert not linha.falsa.desligamentos
+    assert not _retomada_em(linha.palco.bancada, ID_PROMPT)

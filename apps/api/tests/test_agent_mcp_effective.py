@@ -283,3 +283,44 @@ def test_setting_sources_without_local_rejects_plugin_writes(tmp_path, monkeypat
         _toggle(request, "plugin", "test@official", True)
     assert exc.value.status_code == 422
     assert {path: path.read_bytes() for path in paths} == before
+
+
+@pytest.mark.parametrize("source", ["live", "boot", "state_dir"])
+def test_channel_plugin_cannot_be_disabled(tmp_path, monkeypatch, source):
+    request, home, _, workspace = _build_request(tmp_path, monkeypatch)
+    plugin = "telegram@claude-plugins-official"
+    target = home / "agentes/daniel.settings.json"
+    _write_json(target, {"enabledPlugins": {plugin: True}})
+    before = target.read_bytes()
+    _write_json(home / "plugins/installed_plugins.json", {"plugins": {plugin: {}}})
+    boot = {"id": "daniel", "cwd": str(workspace), "flags": []}
+    argv = ["claude", "--settings", str(target)]
+    if source == "live":
+        argv += ["--channels", "plugin:other@official", f"plugin:{plugin}"]
+    elif source == "boot":
+        boot["flags"] = [f"--channels=plugin:{plugin}"]
+    else:
+        boot["state_dir"] = str(tmp_path / "telegram")
+    _write_json(tmp_path / "agentes.json", {"agentes": [boot]})
+    monkeypatch.setattr(config, "live_command", lambda _: (argv, workspace))
+    with pytest.raises(router.HTTPException) as exc:
+        _toggle(request, "plugin", plugin, False)
+    assert exc.value.status_code == 409
+    assert plugin in exc.value.detail and "canal" in exc.value.detail
+    assert target.read_bytes() == before
+    servers = _servers_by_key(_run(router.list_agent_mcp("daniel", request)))
+    assert servers[("plugin", plugin)]["toggleable"] == "enable_only"
+    assert _toggle(request, "plugin", plugin, True).applied
+    assert _toggle(request, "plugin", "telegram@other", False).applied
+
+
+def test_canal_vps_sem_processo_ou_cadastro(tmp_path, monkeypatch):
+    request, home, _, workspace = _build_request(tmp_path, monkeypatch)
+    plugin = "telegram@claude-plugins-official"
+    _write_json(home / "settings.json", {"enabledPlugins": {plugin: True}})
+    with pytest.raises(router.HTTPException) as exc:
+        _toggle(request, "plugin", plugin, False)
+    assert exc.value.status_code == 409
+    assert not (workspace / ".claude/settings.local.json").exists()
+    request.app.state.db.agent["tmux_session"] = "canario"
+    assert _toggle(request, "plugin", plugin, False).applied

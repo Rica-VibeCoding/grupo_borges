@@ -12,8 +12,10 @@ Mesma bancada da F2, com dois falsos:
 from __future__ import annotations
 
 import asyncio
+import json
 import sqlite3
 from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
 
 import httpx
 import pytest
@@ -24,9 +26,8 @@ from test_conversas_lista import (  # noqa: F401 — `bancada` é fixture
 )
 
 from routers import conversas as conversas_router
-from services import claude_runtime
+from services import claude_runtime, tmux_driver, troca_claude
 from services import operacao_conversa as operacao
-from services import tmux_driver
 
 ID_NOVA = "77777777-7777-4777-8777-777777777777"
 
@@ -100,6 +101,7 @@ class AgenteFalso:
 @pytest.fixture
 async def palco(bancada, monkeypatch):
     operacao.esquecer("pavan")
+    monkeypatch.setattr(troca_claude, "create_subprocess_exec", AsyncMock(side_effect=FileNotFoundError))
     relogio = SimpleNamespace(t=0.0)
 
     async def dormir(segundos: float) -> None:
@@ -384,3 +386,67 @@ async def test_aquecimento_le_a_pasta_e_deixa_o_cache_pronto(palco, monkeypatch)
     conversas_service._cache.clear()
     await conversas_router.aquecer_cache(palco.bancada.app)
     assert any(str(palco.bancada.pasta) in chave for chave in conversas_service._cache)
+
+
+@pytest.mark.parametrize("invalida", [False, True])
+async def test_nota_rapida_ou_pedido_ao_agente(palco, monkeypatch, invalida):
+    caminho = palco.bancada.pasta / f"{ID_CUSTOM}.jsonl"
+    caminho.write_text("\n".join(json.dumps(m) for m in [
+        {"type": "user", "message": {"content": "antigo" + "x" * 31000 + "pedido recente"}},
+        {"type": "user", "message": {"content": (
+            'Confira Bearer segredo1 sk-segredo2 sb_segredo3 ghp_segredo4 xoxb-segredo5 '
+            'senha="meu segredo6" password=segredo7 token = segredo8 secret: segredo9 '
+            'API_KEY=segredo10 eyJhbGciOiJIUzI1NiJ9.eyJzZWdyZWRvIjoxfQ.segredo11'
+        )}},
+        {"type": "user", "message": {"content": [{"type": "tool_result", "content": "segredo"}]}},
+        {"type": "assistant", "message": {"content": [
+            {"type": "thinking", "thinking": "segredo"}, {"type": "text", "text": "fim recente"},
+        ]}},
+    ]))
+    nota = {"titulo": "Correção do feed", "nota": "Corrigido. Falta testar."}
+    if invalida:
+        nota["nota"] = "x" * 201
+    saida = json.dumps({"result": json.dumps(nota)}).encode()
+    processo = SimpleNamespace(returncode=0, communicate=AsyncMock(return_value=(saida, None)))
+    criar = AsyncMock(return_value=processo)
+    monkeypatch.setattr(troca_claude, "create_subprocess_exec", criar)
+    r = await palco.cliente.post("/api/agents/pavan/conversas/nova", json={})
+    assert r.status_code == 200 and r.json()["nota"]
+    criar.assert_awaited_once()
+    args = criar.await_args.args
+    assert args[:3] == ("claude", "-p", "--model")
+    for flag, valor in [("--model", "haiku"), ("--setting-sources", ""), ("--tools", ""),
+                        ("--output-format", "json"), ("--mcp-config", '{"mcpServers":{}}')]:
+        assert args[args.index(flag) + 1] == valor
+    assert {"--strict-mcp-config", "--safe-mode", "--no-session-persistence"} <= set(args)
+    prompt = processo.communicate.await_args.args[0].decode()
+    assert "pedido recente" in prompt and "fim recente" in prompt
+    assert "segredo" not in prompt and "antigo" not in prompt
+    if invalida:
+        assert palco.agente.enviados[0].startswith("[cockpit]")
+        nota = palco.agente.resposta
+    else:
+        assert palco.agente.enviados[0] == "/clear"
+    assert _meta(palco.bancada, ID_CUSTOM) == (nota["titulo"], nota["nota"], 1)
+
+
+async def test_nota_lenta_encerra_haiku_e_pede_ao_agente(palco, monkeypatch):
+    async def travou(_entrada):
+        await asyncio.Event().wait()
+
+    matar = Mock()
+    monkeypatch.setattr(troca_claude.os, "killpg", matar)
+    processo = SimpleNamespace(pid=123, returncode=None, communicate=travou, kill=Mock(),
+                               wait=AsyncMock(side_effect=asyncio.Event().wait))
+    assert troca_claude.PRAZO_NOTA_S == 20
+    monkeypatch.setattr(troca_claude, "PRAZO_NOTA_S", 0.1)
+    criar = AsyncMock(return_value=processo)
+    monkeypatch.setattr(troca_claude, "create_subprocess_exec", criar)
+    async with asyncio.timeout(2):
+        r = await palco.cliente.post("/api/agents/pavan/conversas/nova", json={})
+    assert r.status_code == 200 and r.json()["nota"]
+    assert criar.await_args.kwargs["start_new_session"]
+    matar.assert_called_once_with(123, troca_claude.signal.SIGKILL)
+    assert operacao.estado("pavan").fase == "pronta"
+    processo.wait.assert_awaited_once()
+    assert palco.agente.enviados[0].startswith("[cockpit]")

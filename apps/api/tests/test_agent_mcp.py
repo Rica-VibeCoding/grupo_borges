@@ -6,7 +6,7 @@ import sys
 import asyncio
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 import pytest
 
@@ -142,6 +142,7 @@ def test_get_mcp_lists_plugin_and_project_servers_redacted(tmp_path: Path, monke
             "enabled": True,
             "transport": "stdio",
             "description": "Telegram channel",
+            "toggleable": "enable_only",
             "command_redacted": "node server.js --access-token <redacted>",
             "provides": ["mcp"],
             "origin": str(claude_home / "settings.json"),
@@ -212,7 +213,7 @@ def test_get_mcp_marks_workspace_disabled_mcp_as_disabled(tmp_path: Path, monkey
 
 def test_patch_mcp_plugin_writes_workspace_override(tmp_path: Path, monkeypatch) -> None:
     request, claude_home, _, workspace = _build_request(tmp_path, monkeypatch)
-    _write_json(claude_home / "settings.json", {"enabledPlugins": {"telegram@claude-plugins-official": True}})
+    _write_json(claude_home / "settings.json", {"enabledPlugins": {"outro@claude-plugins-official": True}})
     target = workspace / ".claude" / "settings.local.json"
     _write_json(target, {"env": {"KEEP": "yes"}, "enabledPlugins": {"other": True}})
 
@@ -220,7 +221,7 @@ def test_patch_mcp_plugin_writes_workspace_override(tmp_path: Path, monkeypatch)
         agents_router.patch_agent_mcp(
             "daniel",
             "plugin",
-            "telegram@claude-plugins-official",
+            "outro@claude-plugins-official",
             agents_router.McpToggleRequest(enabled=False),
             request,
         )
@@ -229,9 +230,9 @@ def test_patch_mcp_plugin_writes_workspace_override(tmp_path: Path, monkeypatch)
     assert response == agents_router.McpToggleResponse(applied=True, requires_reload=True)
     assert json.loads(target.read_text()) == {
         "env": {"KEEP": "yes"},
-        "enabledPlugins": {"other": True, "telegram@claude-plugins-official": False},
+        "enabledPlugins": {"other": True, "outro@claude-plugins-official": False},
     }
-    assert json.loads((claude_home / "settings.json").read_text())["enabledPlugins"]["telegram@claude-plugins-official"] is True
+    assert json.loads((claude_home / "settings.json").read_text())["enabledPlugins"]["outro@claude-plugins-official"] is True
 
 
 def test_patch_mcp_json_moves_between_enabled_and_disabled_lists(tmp_path: Path, monkeypatch) -> None:
@@ -414,13 +415,6 @@ def test_patch_agent_user_returns_422(tmp_path: Path, monkeypatch) -> None:
 
 
 def test_reload_mcp_sends_reload_plugins_to_tmux(tmp_path: Path, monkeypatch) -> None:
-    """As duas metades do envio, medidas no terminal em 09/08.
-
-    O `--force` porque o Claude Code RECUSA a recarga quando ela mexe em
-    servidor MCP, que é o único motivo desta rota existir. O Enter porque o
-    driver cola o texto e não submete — sem ele o comando fica parado no input
-    enquanto a resposta já diz `tmux_delivered=true`.
-    """
     request, _, _, _ = _build_request(tmp_path, monkeypatch)
 
     with (
@@ -430,9 +424,27 @@ def test_reload_mcp_sends_reload_plugins_to_tmux(tmp_path: Path, monkeypatch) ->
     ):
         response = _run(agents_router.reload_agent_mcp("daniel", request))
 
-    assert response == agents_router.McpReloadResponse(tmux_delivered=True)
-    send_message.assert_called_once_with("daniel", "/reload-plugins --force")
-    press_enter.assert_called_once_with("daniel")
+    assert send_message.await_args_list == [
+        call("daniel", "/reload-plugins --force"), call("daniel", "/mcp reconnect all"),
+    ]
+    press_enter.assert_not_called()
+    assert response.tmux_delivered
+    assert "/mcp" in response.detail
+
+
+def test_reload_mcp_nao_confirma_reconexao_recusada(tmp_path, monkeypatch):
+    request, _, _, _ = _build_request(tmp_path, monkeypatch)
+    with (
+        patch.object(tmux_driver, "capture_pane_excerpt", return_value="❯ "),
+        patch.object(tmux_driver, "send_message", side_effect=[
+            tmux_driver.DELIVERED, tmux_driver.DeliveryResult(outcome="refused"),
+        ]),
+        patch.object(tmux_driver, "press_enter"),
+        pytest.raises(agents_router.HTTPException) as exc,
+    ):
+        _run(agents_router.reload_agent_mcp("daniel", request))
+    assert exc.value.status_code == 409
+    assert "Reconnect" in exc.value.detail
 
 
 @pytest.mark.parametrize("abre_depois_do_envio", [False, True])
@@ -471,3 +483,39 @@ def test_reload_mcp_recusa_pergunta_motor_aberta(tmp_path: Path, monkeypatch, ab
         capture.assert_awaited_once_with("daniel")
         send_message.assert_not_called()
     press_enter.assert_not_called()
+
+
+@pytest.mark.parametrize("falha", ['MCP server "all" not found', '✘ failed — recent failure cached; retries in 15 min'])
+def test_reload_mcp_informa_falha_visivel_apos_reconectar(tmp_path, monkeypatch, falha):
+    request, _, _, _ = _build_request(tmp_path, monkeypatch)
+    with (
+        patch.object(tmux_driver, "capture_pane_excerpt", side_effect=["❯ ", "❯ ", f"❯ /mcp reconnect all\n{falha}"]),
+        patch.object(tmux_driver, "send_message", return_value=tmux_driver.DELIVERED),
+        patch("routers.agents.asyncio.sleep"),
+        pytest.raises(agents_router.HTTPException) as exc,
+    ):
+        _run(agents_router.reload_agent_mcp("daniel", request))
+    assert exc.value.status_code == 409
+    assert "/mcp" in exc.value.detail and "Reconnect" in exc.value.detail
+
+
+def test_reload_aceito_nao_confirma_conexao_nem_reusa_erro_antigo(tmp_path, monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    request, _, _, _ = _build_request(tmp_path, monkeypatch)
+    app = FastAPI()
+    app.state.db = request.app.state.db
+    app.include_router(agents_router.router, prefix="/api/agents")
+    antiga = "❯ /mcp reconnect all\n✘ failed — recent failure cached"
+    with (
+        patch.object(tmux_driver, "capture_pane_excerpt", side_effect=[
+            antiga, antiga + "\n❯ /reload-plugins --force", antiga + "\n❯ /reload-plugins --force\nReloaded",
+        ]),
+        patch.object(tmux_driver, "send_message", return_value=tmux_driver.DELIVERED),
+        patch("routers.agents.asyncio.sleep"),
+        TestClient(app) as client,
+    ):
+        response = client.post("/api/agents/daniel/mcp/reload")
+    assert response.status_code == 202
+    assert "não confirmadas" in response.json()["detail"]

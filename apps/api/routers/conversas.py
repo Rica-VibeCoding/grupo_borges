@@ -11,6 +11,7 @@ import asyncio
 import logging
 import os
 import time
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Literal
 
@@ -23,7 +24,14 @@ from config import get_settings
 from db.store import GrupoBorgesDB
 from orchestrator.jsonl_watcher import _mapear_por_encoded, encoded_cwd
 from routers.agents import _esta_ocupado, _get_agent_or_404, _modelo_de_largada
-from services import briefing_retorno, claude_runtime, conversas, desligamento_deliberado, tmux_driver
+from services import (
+    briefing_retorno,
+    claude_runtime,
+    conversas,
+    desligamento_deliberado,
+    tmux_driver,
+    troca_claude,
+)
 from services import operacao_conversa as operacao
 
 logger = logging.getLogger(__name__)
@@ -479,8 +487,20 @@ async def _interromper(db: GrupoBorgesDB, slug: str, tmux_session: str) -> None:
     await db.clear_agent_lifecycle(slug)
 
 
+async def _validar_ociosidade(
+    db: GrupoBorgesDB, agent: dict, op: operacao.Operacao,
+) -> claude_runtime.ClaudeRuntime | None:
+    ocioso = await _ocioso(db, agent["slug"])
+    runtime = await claude_runtime.read_runtime(agent["tmux_session"], agent["workspace_path"])
+    if not ocioso or (runtime and runtime.status == "busy"):
+        if not op.forcar:
+            raise _Falha("ocupado")
+        await _interromper(db, agent["slug"], agent["tmux_session"])
+    return runtime
+
+
 async def _estacionar_atual(
-    db: GrupoBorgesDB,
+    app,
     agent: dict,
     op: operacao.Operacao,
     *,
@@ -494,11 +514,23 @@ async def _estacionar_atual(
     Ocupado (só chega aqui com `forcar`): interrompe e segue sem a nota.
     """
     slug, tmux_session = agent["slug"], agent["tmux_session"]
+    db = app.state.db
     if ocupado:
         await _interromper(db, slug, tmux_session)
         return sessao_antes
     if sessao_antes is None:
         return sessao_antes
+    pasta = _pasta_no_app(app, agent)
+    runtime = await _validar_ociosidade(db, agent, op)
+    if pasta and runtime and runtime.session_id == sessao_antes:
+        rapida = await troca_claude.nota_rapida(pasta, sessao_antes)
+        runtime = await _validar_ociosidade(db, agent, op)
+        if rapida and runtime and runtime.session_id == sessao_antes:
+            titulo, nota = rapida
+            await db.estacionar_conversa(slug, sessao_antes, titulo, nota, int(time.time() * 1000))
+            op.titulo, op.estacionou = titulo, True
+            return sessao_antes
+
     op.aguardando = sessao_antes
     entrega = await tmux_driver.send_message(
         tmux_session, operacao.mensagem_de_estacionar(url_base, slug, para), limpar_campo=True,
@@ -528,7 +560,7 @@ async def _conduzir_nova(
     try:
         sessao_antes = await _atual_da_linha(app, agent)
         sessao_antes = await _estacionar_atual(
-            db, agent, op, sessao_antes=sessao_antes, ocupado=ocupado,
+            app, agent, op, sessao_antes=sessao_antes, ocupado=ocupado,
             url_base=url_base, para="nova",
         )
 
@@ -651,6 +683,7 @@ async def post_nova(request: Request, slug: str, pedido: NovaPedido | None = Non
         raise HTTPException(status_code=409, detail="ocupado")
     try:
         op = operacao.comecar(slug, pedido.operacao_id if pedido else None)
+        op.forcar = forcar
     except operacao.OperacaoEmCurso as exc:
         raise HTTPException(status_code=409, detail="operacao_em_curso") from exc
 
@@ -682,6 +715,13 @@ async def _subir_e_esperar(
     except (ValueError, libtmux_exc.LibTmuxException) as exc:
         return f"o boot falhou ({exc})"
 
+    return await _esperar_linha(agent, pasta, resume_session_id)
+
+
+async def _esperar_linha(
+    agent: dict, pasta: Path, resume_session_id: str | None, *, no_pane: bool = False
+) -> str | None:
+    tmux_session = agent["tmux_session"]
     visto: dict[str, object] = {"estado": "ausente", "escapes": 0, "desde_escape": 99}
 
     async def pronta() -> bool:
@@ -704,15 +744,53 @@ async def _subir_e_esperar(
         runtime = await claude_runtime.runtime_for_agent(agent)
         if runtime is not None and runtime.session_id is not None:
             return runtime.session_id == resume_session_id
+        if no_pane:
+            return False  # A escrita no JSONL não prova a troca no processo vivo.
         return await asyncio.to_thread(conversas.mais_recente, pasta) == resume_session_id
 
-    if await operacao.esperar(pronta, operacao.PRAZO_LARGADA_S):
+    prazo = operacao.PRAZO_CONVERSA_NOVA_S if no_pane else operacao.PRAZO_LARGADA_S
+    if await operacao.esperar(pronta, prazo):
         return None
     if visto["estado"] == "dialogo":
         return "a linha ficou parada num diálogo de retomada do Claude Code"
     if visto["estado"] == "pronta":
         return "a linha subiu, mas não na conversa pedida"
-    return f"a linha não ficou pronta em {int(operacao.PRAZO_LARGADA_S)} s"
+    return f"a linha não ficou pronta em {int(prazo)} s"
+
+
+async def _retomar_no_pane(
+    agent: dict, pasta: Path, anterior: str, alvo: str, *,
+    forcar: bool, marcar_briefing: Callable[[], Awaitable[None]],
+) -> bool:
+    sessao = agent["tmux_session"]
+    try:
+        # Até um shell em primeiro plano grava em tasks/*.output. Dê tempo
+        # para o Escape do turno forçado aparecer no registro antes de limpar.
+        async def livre() -> bool:
+            runtime = await claude_runtime.runtime_for_agent(agent)
+            if runtime and runtime.status == "busy" and not forcar:
+                raise _Falha("ocupado")
+            return bool(runtime and runtime.session_id == anterior and runtime.status != "busy")
+
+        if not await operacao.esperar(livre, 2.0):
+            return False
+        # chat:killAgents exige duas confirmações em até três segundos.
+        async with asyncio.timeout(3):
+            for tecla in ("C-x", "C-k") * 2:
+                if not await tmux_driver.send_named_key(sessao, tecla):
+                    return False
+        if not await asyncio.to_thread(troca_claude.parar_shells, sessao, anterior):
+            return False
+        await marcar_briefing()
+        entrega = await tmux_driver.send_message(sessao, f"/resume {alvo}", limpar_campo=True)
+        if entrega.safe_to_resend:
+            return False
+        return await _esperar_linha(agent, pasta, alvo, no_pane=True) is None
+    except _Falha:
+        raise
+    except Exception as exc:  # noqa: BLE001 — falha no pane ainda permite o boot
+        logger.warning("conversas: /resume em %s falhou (%s)", sessao, exc)
+        return False
 
 
 async def _conduzir_retomar(
@@ -725,7 +803,7 @@ async def _conduzir_retomar(
     ocupado: bool,
     url_base: str,
 ) -> None:
-    """Fluxo da F6: estacionar → desligar → `--resume <alvo>` → linha pronta.
+    """Estaciona e tenta /resume na linha viva. Se preciso, religa com --resume.
 
     Falhou a subida, a linha volta na conversa de antes (`--continue`, com o
     JSONL dela tocado para ser o mais recente) e a resposta é erro legível —
@@ -740,41 +818,49 @@ async def _conduzir_retomar(
         sessao_antes = await _atual_da_linha(app, agent)
         if viva:
             sessao_antes = await _estacionar_atual(
-                db, agent, op, sessao_antes=sessao_antes, ocupado=ocupado,
+                app, agent, op, sessao_antes=sessao_antes, ocupado=ocupado,
                 url_base=url_base, para="retomar",
             )
 
         operacao.avancar(op, "religando")
-        # Desligar de propósito: o vigia não conta como morte no meio da troca.
-        await asyncio.to_thread(desligamento_deliberado.marcar, tmux_session)
-        try:
-            desligado = await tmux_driver.shutdown_agent(tmux_session)
-            if desligado.get("scopes_resistiram"):
-                logger.warning(
-                    "conversas: retomar em %s com scopes que resistiram: %s",
-                    slug, desligado["scopes_resistiram"],
-                )
-            # Antes do boot: o gancho do briefing (F7) roda na largada e lê esta
-            # marca. A última atividade sai do mtime de agora: o `--resume` mexe nele.
-            achada = conversas.localizar(pasta, alvo)
-            atividade_ms = achada[1].st_mtime_ns // 1_000_000 if achada else None
-            operacao.tirar_briefing(slug, alvo)  # sobra de uma largada antiga
+        # O gancho pode chegar antes da mudança do registro. Preserve o mtime
+        # original inclusive se o /resume tocar o JSONL e for preciso religar.
+        achada = await asyncio.to_thread(conversas.localizar, pasta, alvo)
+        atividade_ms = achada[1].st_mtime_ns // 1_000_000 if achada else None
+
+        async def marcar_briefing() -> None:
+            operacao.tirar_briefing(slug, alvo)
             await db.marcar_retomada(slug, alvo, int(time.time() * 1000), atividade_ms)
-            motivo = await _subir_e_esperar(agent, pasta, alvo, _modelo_de_largada(agent))
-            if motivo is None:
-                operacao.registrar_troca(slug, sessao_antes, alvo)
-                if sessao_antes != alvo:
-                    await _gravar_anterior(db, slug, sessao_antes)
-                await _publicar_troca(
-                    app, agent, op, de=sessao_antes, entrou=alvo, motivo="retomar"
-                )
-                operacao.avancar(op, "pronta")
-                return
-            logger.warning("conversas: retomar %s em %s falhou: %s", alvo, slug, motivo)
-            raise _Falha(f"não consegui retomar a conversa: {motivo}; "
-                         + await _voltar_para_a_anterior(agent, pasta, sessao_antes))
-        finally:
-            await asyncio.to_thread(desligamento_deliberado.desmarcar, tmux_session)
+
+        retomou = False
+        if viva and sessao_antes:
+            retomou = await _retomar_no_pane(
+                agent, pasta, sessao_antes, alvo, forcar=op.forcar, marcar_briefing=marcar_briefing,
+            )
+        if not retomou:
+            if viva and not op.forcar:
+                await _validar_ociosidade(db, agent, op)
+            await asyncio.to_thread(desligamento_deliberado.marcar, tmux_session)
+            try:
+                desligado = await tmux_driver.shutdown_agent(tmux_session)
+                if desligado.get("scopes_resistiram"):
+                    logger.warning(
+                        "conversas: retomar em %s com scopes que resistiram: %s",
+                        slug, desligado["scopes_resistiram"],
+                    )
+                await marcar_briefing()
+                motivo = await _subir_e_esperar(agent, pasta, alvo, _modelo_de_largada(agent))
+                if motivo is not None:
+                    logger.warning("conversas: retomar %s em %s falhou: %s", alvo, slug, motivo)
+                    raise _Falha(f"não consegui retomar a conversa: {motivo}; "
+                                 + await _voltar_para_a_anterior(agent, pasta, sessao_antes))
+            finally:
+                await asyncio.to_thread(desligamento_deliberado.desmarcar, tmux_session)
+        operacao.registrar_troca(slug, sessao_antes, alvo)
+        if sessao_antes != alvo:
+            await _gravar_anterior(db, slug, sessao_antes)
+        await _publicar_troca(app, agent, op, de=sessao_antes, entrou=alvo, motivo="retomar")
+        operacao.avancar(op, "pronta")
     except _Falha as exc:
         operacao.avancar(op, "erro", str(exc))
     except Exception as exc:  # noqa: BLE001 — a fase nunca pode ficar presa em curso
@@ -874,7 +960,7 @@ async def _voltar_para_a_anterior(
 async def post_retomar(
     request: Request, slug: str, session_id: str, pedido: NovaPedido | None = None
 ):
-    """Troca a conversa da linha por `session_id`: estaciona, derruba e sobe com `--resume`.
+    """Troca a conversa da linha por `session_id`: tenta /resume antes de religar.
 
     - 404: a conversa não é deste agente.
     - 409 `É a conversa atual…` / `Conversa aberta…` (🔒); `ocupado` (com
@@ -903,6 +989,7 @@ async def post_retomar(
         raise HTTPException(status_code=409, detail="ocupado")
     try:
         op = operacao.comecar(slug, pedido.operacao_id if pedido else None)
+        op.forcar = forcar
     except operacao.OperacaoEmCurso as exc:
         raise HTTPException(status_code=409, detail="operacao_em_curso") from exc
 
@@ -931,6 +1018,8 @@ async def _responder(slug: str, op: operacao.Operacao, tarefa: asyncio.Task):
         **_operacao_resposta(slug, op).model_dump(), titulo=op.titulo, nota=op.estacionou
     )
     if op.fase == "erro":
+        if op.detalhe == "ocupado":
+            raise HTTPException(status_code=409, detail="ocupado")
         return JSONResponse(status_code=502, content=corpo.model_dump())
     if op.fase in operacao.EM_CURSO:
         return JSONResponse(status_code=202, content=corpo.model_dump())

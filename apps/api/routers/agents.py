@@ -1147,6 +1147,7 @@ class McpToggleResponse(BaseModel):
 
 class McpReloadResponse(BaseModel):
     tmux_delivered: bool
+    detail: str
 
 
 def _read_json_file(path: Path, default: Any) -> Any:
@@ -2357,6 +2358,8 @@ async def list_agent_mcp(slug: str, request: Request) -> dict[str, Any]:
             entry["origin"] = origin or str(_CLAUDE_HOME / "plugins" / "installed_plugins.json")
             if not toggleable or config.strict:
                 entry["toggleable"] = False
+            elif plugin_id in config.channel_plugins:
+                entry["toggleable"] = "enable_only"
             if config.strict and "mcp" in entry.get("provides", []):
                 entry["enabled"] = False
             servers.append(entry)
@@ -2539,6 +2542,11 @@ async def patch_agent_mcp(
         raise HTTPException(status_code=422, detail="MCP definido por --mcp-config não suporta toggle seguro")
 
     if kind == "plugin":
+        if not payload.enabled and id in config.channel_plugins:
+            raise HTTPException(
+                status_code=409,
+                detail=f"{slug} usa {id} como canal. Não é possível desligar esse plugin pelo painel.",
+            )
         target = config.plugin_target()
         if target is None or config.strict:
             raise HTTPException(status_code=422, detail="override de sessão não suporta toggle seguro")
@@ -2557,7 +2565,7 @@ async def patch_agent_mcp(
     )
 
 
-@router.post("/{slug}/mcp/reload", response_model=McpReloadResponse)
+@router.post("/{slug}/mcp/reload", response_model=McpReloadResponse, status_code=202)
 async def reload_agent_mcp(slug: str, request: Request) -> McpReloadResponse:
     agent = await _get_agent_or_404(request, slug)
     session = agent["tmux_session"]
@@ -2565,24 +2573,35 @@ async def reload_agent_mcp(slug: str, request: Request) -> McpReloadResponse:
     if aberta is not None:
         raise _recusa_pergunta_de_outro_destino(aberta)
 
-    # `--force` não é zelo: sem ele o Claude Code RECUSA a recarga justamente
-    # quando ela mexe em servidor MCP — "This reload changes MCP tools (2 MCP
-    # servers) ... Run /reload-plugins --force to apply" — que é o único caso
-    # em que esta rota é chamada. O preço é o próximo turno reler a conversa
-    # em vez de usar o cache; sem o `--force` o botão não aplicaria nada.
-    delivered = await _send_tmux_or_409(session, "/reload-plugins --force")
-    if delivered:
-        # Enter separado, igual ao /effort e ao /model: o driver COLA o texto e
-        # não submete. Sem esta linha o `/reload-plugins` fica parado no input
-        # do agente enquanto a resposta diz `tmux_delivered=true` — o Rica
-        # clicou "Recarregar" duas vezes em 09/08 e viu os dois comandos
-        # empilhados no terminal, sem nada ter recarregado.
-        await asyncio.sleep(0.3)
-        _, aberta = await _le_pergunta_motor(session)
-        if aberta is not None:
-            raise _recusa_pergunta_de_outro_destino(aberta)
-        await tmux_driver.press_enter(session)
-    return McpReloadResponse(tmux_delivered=delivered)
+    # --force aplica mudanças de ferramentas. Só /mcp tenta de novo os
+    # servidores em falha. send_message já submete cada comando com Enter.
+    if not await _send_tmux_or_409(session, "/reload-plugins --force"):
+        raise HTTPException(status_code=409, detail="Envio da recarga não confirmado. Reconexão não solicitada.")
+    await asyncio.sleep(0.3)
+    antes, aberta = await _le_pergunta_motor(session)
+    if aberta is not None:
+        raise _recusa_pergunta_de_outro_destino(aberta)
+    comando = "/mcp reconnect all"
+    if not await _send_tmux_or_409(session, comando):
+        raise HTTPException(
+            status_code=409,
+            detail="Recarga enviada, mas o envio da reconexão falhou. Abra /mcp e escolha Reconnect no servidor em falha.",
+        )
+    # Antes da 2.1.284, "all" é interpretado como nome de servidor.
+    # Não atribuir ao envio atual mensagens antigas no histórico do pane.
+    await asyncio.sleep(0.3)
+    depois = await tmux_driver.capture_pane_excerpt(session)
+    if depois and depois.count(comando) > (antes or "").count(comando):
+        saida = depois.rpartition(comando)[2]
+        if 'MCP server "all" not found' in saida or "recent failure cached" in saida:
+            raise HTTPException(
+                status_code=409,
+                detail="A reconexão automática falhou. Abra /mcp e escolha Reconnect no servidor em falha.",
+            )
+    return McpReloadResponse(
+        tmux_delivered=True,
+        detail="Comandos enviados. Recarga e reconexão não confirmadas. Confira /mcp e use Reconnect se ainda houver falha.",
+    )
 
 
 # ----- Chat / Pane endpoints (DS-2) ---------------------------------------
@@ -4960,9 +4979,17 @@ async def post_agent_relaunch(
     if not _relanca_com_resume(agent):
         raise HTTPException(status_code=409, detail="relaunch_requer_backend_anthropic_nativo")
 
-    from routers.conversas import _atual_da_linha
+    if _operacao_em_curso(slug) or slug in operacao_conversa.relancando:
+        raise HTTPException(status_code=409, detail="operacao_em_curso")
+    operacao_conversa.relancando.add(slug)
+    try:
+        return await _relancar(request, agent)
+    finally:
+        operacao_conversa.relancando.discard(slug)
 
-    session_id = await _atual_da_linha(request.app, agent)
+
+async def _relancar(request: Request, agent: dict) -> dict[str, Any]:
+    session_id = await claude_runtime.current_session_id(request.app.state.db, agent, relaunch=True)
     if session_id is None:
         raise HTTPException(status_code=409, detail="resume_session_not_found")
 

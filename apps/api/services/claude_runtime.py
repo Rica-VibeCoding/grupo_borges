@@ -141,9 +141,14 @@ async def session_from_db(db: GrupoBorgesDB, slug: str) -> str | None:
     return operacao_conversa.corrigir_atual(slug, await db.latest_jsonl_session_id(slug))
 
 
-async def current_session_id(db: GrupoBorgesDB, agent: dict) -> str | None:
-    runtime = await runtime_for_agent(agent)
-    if runtime is not None and runtime.session_id is not None:
+async def current_session_id(db: GrupoBorgesDB, agent: dict, *, relaunch: bool = False) -> str | None:
+    if relaunch:
+        # Um PID em cache pode ter saído. Só a ausência confirmada do Claude
+        # permite retomar pelo banco antes de destruir o processo.
+        runtime = await read_runtime(agent["tmux_session"], agent["workspace_path"])
+    else:
+        runtime = await runtime_for_agent(agent)
+    if runtime is not None and (relaunch or runtime.session_id is not None):
         return runtime.session_id
     return await session_from_db(db, agent["slug"])
 

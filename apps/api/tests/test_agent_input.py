@@ -847,7 +847,7 @@ def test_relaunch_allows_opencode_model_family_past_the_guard(tmp_path: Path) ->
         new=AsyncMock(return_value={"confirmed": True, "attempted": True}),
     ) as restart, patch.object(
         claude_runtime, "read_runtime",
-        new=AsyncMock(return_value=claude_runtime.ClaudeRuntime(None, None)),
+        new=AsyncMock(return_value=None),
     ):
         with TestClient(app) as client:
             response = client.post("/api/agents/canarinho/relaunch", json={"confirm": True})
@@ -878,7 +878,7 @@ def test_relaunch_resumes_exact_session_and_reports_confirmation(tmp_path: Path)
     app = _build_app(tmp_path)
     session_id = "019e9077-ccf1-7ee1-b8bb-25202f1ed3e2"
     app.state.db.latest_jsonl_session_id = AsyncMock(return_value=session_id)
-    with patch(
+    with patch.object(claude_runtime, "read_runtime", return_value=None), patch(
         "routers.agents.tmux_driver.restart_claude_with_resume",
         new=AsyncMock(return_value={"attempted": True, "confirmed": True}),
     ) as restart:
@@ -912,7 +912,7 @@ def test_relaunch_de_cliente_velho_com_resume_false_preserva_a_conversa(
     session_id = "019e9077-ccf1-7ee1-b8bb-25202f1ed3e2"
     app.state.db.latest_jsonl_session_id = AsyncMock(return_value=session_id)
     app.state.db.delete_jsonl_events = AsyncMock()
-    with patch(
+    with patch.object(claude_runtime, "read_runtime", return_value=None), patch(
         "routers.agents.tmux_driver.restart_claude_with_resume",
         new=AsyncMock(return_value={"attempted": True, "confirmed": True}),
     ) as restart:
@@ -932,7 +932,7 @@ def test_relaunch_resume_defaults_to_true_when_field_omitted(tmp_path: Path) -> 
     app = _build_app(tmp_path)
     session_id = "019e9077-ccf1-7ee1-b8bb-25202f1ed3e2"
     app.state.db.latest_jsonl_session_id = AsyncMock(return_value=session_id)
-    with patch(
+    with patch.object(claude_runtime, "read_runtime", return_value=None), patch(
         "routers.agents.tmux_driver.restart_claude_with_resume",
         new=AsyncMock(return_value={"attempted": True, "confirmed": True}),
     ) as restart:
@@ -1168,3 +1168,67 @@ def test_interromper_que_limpou_o_pedido_fecha_o_turno_no_stream(
     with db._connect() as conn:
         row = conn.execute("SELECT lifecycle_status FROM agent_state WHERE slug = 'daniel'").fetchone()
     assert (row["lifecycle_status"] is None) is pedido_limpo
+
+
+@pytest.mark.parametrize("registro", [True, False])
+def test_relaunch_apos_resume_exige_registro_do_pid_atual(tmp_path, monkeypatch, registro):
+    app = _build_app(tmp_path)
+    viva = "bb7f4169-1111-4111-8111-111111111111"
+    parada = "e9f0e1f6-1111-4111-8111-111111111111"
+    app.state.db.latest_jsonl_session_id = AsyncMock(return_value=parada)
+    pasta = tmp_path / ".claude/sessions"
+    pasta.mkdir(parents=True)
+    if registro:
+        (pasta / "321.json").write_text(json.dumps({
+            "pid": 321, "kind": "interactive", "cwd": "/tmp/daniel", "sessionId": viva,
+        }))
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    monkeypatch.setattr(claude_runtime, "_pane_cache", {"daniel": ("daniel", time.monotonic() + 1.5, ())})
+    with (
+        patch.object(claude_runtime, "_find_pane_claudes", return_value=(321,)),
+        patch.object(Path, "read_bytes", return_value=b""),
+        patch.object(tmux_driver, "restart_claude_with_resume",
+                     return_value={"attempted": True, "confirmed": True}) as restart,
+        TestClient(app) as client,
+    ):
+        response = client.post("/api/agents/daniel/relaunch", json={"confirm": True})
+    if registro:
+        assert response.json()["session_id"] == viva
+        restart.assert_awaited_once_with("daniel", "/tmp/daniel", "opus", viva)
+    else:
+        assert response.status_code == 409
+        restart.assert_not_awaited()
+    app.state.db.latest_jsonl_session_id.assert_not_awaited()
+
+
+@pytest.mark.parametrize("fase", ["estacionando", "religando"])
+def test_relaunch_recusa_troca_em_curso(tmp_path, fase):
+    app = _build_app(tmp_path)
+    with patch("routers.agents.operacao_conversa.estado", return_value=SimpleNamespace(fase=fase)), \
+         patch("routers.agents.claude_runtime.current_session_id", return_value=None) as ler, \
+         TestClient(app) as client:
+        r = client.post("/api/agents/daniel/relaunch", json={"confirm": True})
+    assert r.status_code == 409 and r.json()["detail"] == "operacao_em_curso"
+    ler.assert_not_awaited()
+
+
+def test_relaunch_reserva_agente_ate_confirmacao(tmp_path):
+    op = agents_router.operacao_conversa
+
+    bloqueado = False
+
+    async def ler(*args, **kwargs):
+        nonlocal bloqueado
+        try:
+            op.comecar("daniel")
+        except op.OperacaoEmCurso:
+            bloqueado = True
+        return None
+
+    with patch("routers.agents.claude_runtime.current_session_id", ler), TestClient(_build_app(tmp_path)) as client:
+        try:
+            r = client.post("/api/agents/daniel/relaunch", json={"confirm": True})
+            assert bloqueado and r.json()["detail"] == "resume_session_not_found"
+            op.comecar("daniel")
+        finally:
+            op.esquecer("daniel")

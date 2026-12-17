@@ -60,11 +60,13 @@ class Operacao:
     detalhe: str | None = None
     #: Sessão que esperava o `/estacionar`; `None` fora da espera.
     aguardando: str | None = None
+    forcar: bool = False
     estacionou: bool = False
     titulo: str | None = None
 
 
 _operacoes: dict[str, Operacao] = {}
+relancando: set[str] = set()
 
 
 class OperacaoEmCurso(RuntimeError):
@@ -81,6 +83,8 @@ def estado(slug: str) -> Operacao | None:
 
 def comecar(slug: str, operacao_id: str | None = None) -> Operacao:
     """Abre a operação na fase `estacionando`. Sem `await` no meio: é atômico."""
+    if slug in relancando:
+        raise OperacaoEmCurso("relaunch")
     atual = _operacoes.get(slug)
     if atual is not None and atual.fase in EM_CURSO:
         raise OperacaoEmCurso(atual.fase)
