@@ -1,13 +1,62 @@
 import { afterEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { alternar, ler, perguntar, prepararConclusaoPraPrincipal, TETO_DA_PERGUNTA, textoPraPrincipal, veioDaLateral } from './lateral.ts';
+import * as lateral from './lateral.ts';
+const { alternar, ler, perguntar, prepararConclusaoPraPrincipal, TETO_DA_PERGUNTA, textoPraPrincipal, veioDaLateral } = lateral;
 
 const json = (corpo: unknown, status = 200) =>
   new Response(JSON.stringify(corpo), { status, headers: { 'Content-Type': 'application/json' } });
 const fetchOriginal = globalThis.fetch;
 
 afterEach(() => { globalThis.fetch = fetchOriginal; });
+
+test('histórico de todas as portas substitui a espera, preserva o envio e troca de sid', async () => {
+  const slug = 'historico';
+  const telegram = { pergunta: 'Que foto?', resposta: '**Uma foto.**', foto: true, origem: 'telegram', quando: '2026-12-17T04:00:00.000Z' };
+  const cockpit = { pergunta: 'E agora?', resposta: 'Arquivo novo.', foto: false, origem: 'cockpit', quando: '2026-12-17T04:00:01.000Z' };
+  let historico = { sid: 'sessao-1', historico: [telegram] };
+  globalThis.fetch = (async (url: string, init?: RequestInit) => {
+    assert.equal(url, `/api/agents/${slug}/lateral`);
+    return json(init?.method === 'POST'
+      ? { estado: 'respondida', ok: true, texto: cockpit.resposta, quando: cockpit.quando }
+      : historico);
+  }) as typeof fetch;
+
+  alternar(slug, true);
+  assert.equal(typeof lateral.atualizarHistorico, 'function');
+  const signal = new AbortController().signal;
+  await lateral.atualizarHistorico(slug, signal);
+  assert.equal(ler(slug).trocas[0].origem, 'telegram');
+  assert.equal(ler(slug).trocas[0].resposta, telegram.resposta);
+  assert.equal(ler(slug).trocas[0].foto, true);
+  await perguntar(slug, cockpit.pergunta);
+  assert.equal(ler(slug).trocas[0].resposta, cockpit.resposta);
+  historico = { ...historico, historico: [telegram, cockpit] };
+  await lateral.atualizarHistorico(slug, signal);
+  assert.deepEqual(ler(slug).trocas.map(t => t.pergunta), [cockpit.pergunta, telegram.pergunta]);
+  assert.equal(ler(slug).trocas[0].resposta, cockpit.resposta);
+  prepararConclusaoPraPrincipal(slug, ler(slug).trocas[0].id)(true);
+  alternar(slug, true);
+  await lateral.atualizarHistorico(slug, signal);
+  assert.equal(ler(slug).trocas[0].enviada, true);
+  historico = { sid: 'sessao-2', historico: [] };
+  await lateral.atualizarHistorico(slug, signal);
+  assert.deepEqual(ler(slug).trocas, []);
+});
+
+test('se o histórico chega antes do POST, a confirmação não duplica a troca', async () => {
+  const slug = 'ordem';
+  const troca = { pergunta: 'E agora?', resposta: 'Pronto.', foto: false, origem: 'cockpit', quando: '2026-12-17T04:00:00.000Z' };
+  let confirmar!: (resposta: Response) => void;
+  const post = new Promise<Response>(resolve => { confirmar = resolve; });
+  globalThis.fetch = (async (_url, init) => init?.method === 'POST'
+    ? post : json({ sid: 'sessao', historico: [troca] })) as typeof fetch;
+  const envio = perguntar(slug, troca.pergunta);
+  await lateral.atualizarHistorico(slug, new AbortController().signal);
+  confirmar(json({ estado: 'respondida', ok: true, texto: troca.resposta, quando: troca.quando }));
+  await envio;
+  assert.deepEqual(ler(slug).trocas.map(t => t.resposta), [troca.resposta]);
+});
 
 test('sobe uma foto pela lateral e manda só o caminho gravado na pergunta', async () => {
   const foto = new File(['foto'], 'foto.heic', { type: 'image/heic' });

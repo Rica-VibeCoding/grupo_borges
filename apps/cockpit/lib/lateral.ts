@@ -9,25 +9,35 @@
  * POST `/api/agents/{slug}/lateral` responde na hora ou com `pensando`, e o
  * GET do mesmo id é consultado até sair dali.
  *
- * As trocas ficam na memória da aba, por agente, como no terminal: fechar o
- * painel não apaga, recarregar a página apaga. Teto de 5, a mais nova em cima.
+ * O GET sem id lê as seis trocas da sessão que o mod gravou, de qualquer porta.
  */
 import { useSyncExternalStore } from 'react';
 import { enviaAnexo, ErroAnexo } from './anexo.ts';
 
+type Registro = {
+  pergunta: string;
+  resposta: string;
+  foto: boolean;
+  origem: 'cockpit' | 'telegram' | 'terminal';
+  quando: string;
+};
+
 export type Troca = {
   id: string;
   pergunta: string;
-  foto?: string;
+  foto?: string | boolean;
+  origem?: Registro['origem'];
+  quando?: string;
+  doHistorico?: boolean;
   /** `null` enquanto o mod pensa. */
   resposta: string | null;
   falhou: boolean;
   enviada: boolean;
 };
 
-type EstadoLateral = { aberta: boolean; abertura: number; trocas: Troca[] };
+type EstadoLateral = { aberta: boolean; abertura: number; sid?: string | null; trocas: Troca[] };
 
-const TETO_DE_TROCAS = 5;
+const TETO_DE_TROCAS_LOCAIS = 6;
 const INTERVALO_DA_CONSULTA_MS = 1500;
 /** O prazo do servidor (90 s) e folga: até ali uma consulta que caiu se repete. */
 const DESISTE_DA_CONSULTA_MS = 100_000;
@@ -58,7 +68,28 @@ export function motivoDaRecusa(status: number, detalhe: string): string {
   return `Sem resposta (${status}${detalhe ? ` ${detalhe}` : ''}).`;
 }
 
-type Corpo = { estado?: string; ok?: boolean; texto?: string; detail?: string };
+type Corpo = { estado?: string; ok?: boolean; texto?: string; detail?: string; quando?: string };
+
+export async function atualizarHistorico(slug: string, signal: AbortSignal): Promise<void> {
+  const resposta = await fetch(`/api/agents/${encodeURIComponent(slug)}/lateral`, { cache: 'no-store', signal });
+  if (!resposta.ok) return;
+  const { sid, historico }: { sid: string | null; historico: Registro[] } = await resposta.json();
+  if (signal.aborted) return;
+  gravar(slug, (e) => {
+    const anteriores = e.sid === undefined || e.sid === sid ? e.trocas : [];
+    const porData = new Map(anteriores.map(t => [t.quando, t]));
+    const datas = new Set(historico.map(t => t.quando));
+    const maisAntiga = historico[0]?.quando;
+    const locais = anteriores.filter(t => !t.doHistorico &&
+      (!t.quando || (!datas.has(t.quando) && (!maisAntiga || t.quando >= maisAntiga))));
+    const gravadas: Troca[] = historico.slice().reverse().map(t => {
+      const anterior = porData.get(t.quando);
+      return { ...t, id: anterior?.id ?? `${sid}:${t.quando}`, foto: anterior?.foto || t.foto,
+        falhou: false, enviada: anterior?.enviada ?? false, doHistorico: true };
+    });
+    return { ...e, sid, trocas: [...locais, ...gravadas] };
+  });
+}
 
 async function consultar(slug: string, id: string, resposta: Response): Promise<void> {
   let atual = resposta;
@@ -71,6 +102,13 @@ async function consultar(slug: string, id: string, resposta: Response): Promise<
     }
     if (corpo.estado !== 'pensando') {
       const ok = corpo.estado === 'respondida' && corpo.ok !== false;
+      if (ok && corpo.quando) {
+        // O mod publica a troca antes da resposta. O GET pode ter chegado primeiro.
+        gravar(slug, (e) => ({ ...e, trocas: e.trocas.some(t => t.doHistorico && t.quando === corpo.quando)
+          ? e.trocas.filter(t => t.id !== id)
+          : e.trocas.map(t => t.id === id ? { ...t, quando: corpo.quando, resposta: (corpo.texto ?? '').trim() } : t) }));
+        return;
+      }
       mudaTroca(slug, id, { resposta: (corpo.texto ?? '').trim() || 'Resposta vazia.', falhou: !ok });
       return;
     }
@@ -106,8 +144,9 @@ export async function perguntar(slug: string, texto: string, foto?: File): Promi
       grande
         ? { id, pergunta: `${pergunta.slice(0, 120)}…`, resposta: `Grande demais: o limite é ${TETO_DA_PERGUNTA} caracteres. O texto continua na caixa.`, falhou: true, enviada: false }
         : { id, pergunta, foto: foto?.name, resposta: null, falhou: false, enviada: false },
-      ...e.trocas,
-    ].slice(0, TETO_DE_TROCAS),
+      ...e.trocas.filter(t => !t.doHistorico).slice(0, TETO_DE_TROCAS_LOCAIS - 1),
+      ...e.trocas.filter(t => t.doHistorico),
+    ],
   }));
   if (grande) return;
   try {

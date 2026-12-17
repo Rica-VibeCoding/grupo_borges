@@ -84,6 +84,16 @@ def iniciar(caixa: Path, sid: str, id: UUID, pergunta: str, imagem: str | None =
     return None
 
 
+def ler_historico(caixa: Path, sid: str) -> list[dict[str, str | bool]]:
+    arquivo = caixa / f"{sid}.historico.json"
+    if _mtime(arquivo) is None:
+        return []
+    try:
+        return json.loads(arquivo.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return []
+
+
 def consultar(caixa: Path, sid: str, id: UUID) -> dict[str, str | bool] | None:
     if not caixa.is_dir():
         return None
@@ -115,6 +125,8 @@ def consultar(caixa: Path, sid: str, id: UUID) -> dict[str, str | bool] | None:
                 ):
                     raise ValueError("resposta inválida")
                 resultado = {"estado": "respondida", "ok": dados["ok"], "texto": dados["texto"]}
+                if isinstance(dados.get("quando"), str):
+                    resultado["quando"] = dados["quando"]
             except FileNotFoundError:
                 return None
             except ValueError:
@@ -143,6 +155,11 @@ def faxinar(caixa: Path) -> None:
                     arquivo.with_suffix(".pergunta").unlink(missing_ok=True)
                     arquivo.with_suffix(".resposta").unlink(missing_ok=True)
                     arquivo.unlink(missing_ok=True)
+            elif arquivo.name == "fotos" and not arquivo.is_symlink() and arquivo.is_dir():
+                for foto in arquivo.glob("*.jpg"):
+                    mtime = _mtime(foto)
+                    if mtime is not None and agora - mtime > _RETENCAO_S:
+                        foto.unlink(missing_ok=True)
             elif arquivo.suffix in {".pergunta", ".resposta", ".vivo", ".tmp"}:
                 mtime = _mtime(arquivo)
                 if mtime is not None and agora - mtime > _RETENCAO_S:

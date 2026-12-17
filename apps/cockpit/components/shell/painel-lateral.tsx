@@ -7,12 +7,14 @@
  * aparecem as respostas e o "Mandar pro principal", que entrega pergunta e
  * resposta pelo envio normal — fila, compact e tudo que já protege o campo.
  */
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { AssistantMarkdown } from '@/components/renderers/markdown';
-import { alternar, prepararConclusaoPraPrincipal, textoPraPrincipal, usaLateral, type Troca } from '../../lib/lateral';
+import { alternar, atualizarHistorico, prepararConclusaoPraPrincipal, textoPraPrincipal, usaLateral, type Troca } from '../../lib/lateral';
 import faixa from './faixa-do-composer.module.css';
 import { IconeDescartar } from './icones';
 import styles from './painel-lateral.module.css';
+
+const ORIGENS = { cockpit: 'Cockpit', telegram: 'Telegram', terminal: 'Terminal' };
 
 export function PainelLateral({
   agentSlug,
@@ -26,6 +28,20 @@ export function PainelLateral({
   const { trocas } = usaLateral(agentSlug);
   // O envio pela retomada não tem a trava de toque duplo do campo: a trava é esta.
   const [mandando, setMandando] = useState<string | null>(null);
+
+  useEffect(() => {
+    const controle = new AbortController();
+    let proxima: ReturnType<typeof setTimeout>;
+    async function consultar() {
+      await atualizarHistorico(agentSlug, controle.signal).catch(() => {});
+      if (!controle.signal.aborted) proxima = setTimeout(consultar, 3000);
+    }
+    void consultar();
+    return () => {
+      controle.abort();
+      clearTimeout(proxima);
+    };
+  }, [agentSlug]);
 
   async function mandar(troca: Troca) {
     if (mandando || enviando) return;
@@ -67,7 +83,8 @@ export function PainelLateral({
               <div key={troca.id} className={styles.troca}>
                 <span className={styles.pergunta}>
                   {troca.pergunta}
-                  {troca.foto && <small className="block">Foto anexada · {troca.foto}</small>}
+                  {troca.origem && <small className="block">{ORIGENS[troca.origem]}</small>}
+                  {troca.foto && <small className="block">Foto anexada{typeof troca.foto === 'string' && ` · ${troca.foto}`}</small>}
                 </span>
                 <div className={styles.resposta} data-fase={fase}>
                   {fase === 'respondida' && troca.resposta !== null

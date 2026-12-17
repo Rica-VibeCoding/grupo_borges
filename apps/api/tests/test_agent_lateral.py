@@ -71,10 +71,10 @@ def _pergunta(caixa, pedido):
     return caixa / f"{SID}.{pedido['id']}.pergunta"
 
 
-def _responder(pergunta, *, ok=True, texto="Era o README."):
+def _responder(pergunta, *, ok=True, texto="Era o README.", **extras):
     resposta = pergunta.with_suffix(".resposta")
     temporario = resposta.with_suffix(".resposta.tmp")
-    temporario.write_text(json.dumps({"ok": ok, "texto": texto}), encoding="utf-8")
+    temporario.write_text(json.dumps({"ok": ok, "texto": texto, **extras}), encoding="utf-8")
     temporario.replace(resposta)
     return resposta
 
@@ -82,6 +82,19 @@ def _responder(pergunta, *, ok=True, texto="Era o README."):
 def _envelhecer(arquivo, segundos):
     antes = time.time() - segundos
     os.utime(arquivo, (antes, antes))
+
+
+async def test_historico_le_so_a_sessao_atual_sem_exigir_sinal_de_vida(client, caixa):
+    troca = {"pergunta": "O que aparece?", "resposta": "**Uma foto.**", "foto": True,
+             "origem": "telegram", "quando": "2026-12-17T04:00:00.000Z"}
+    (caixa / f"{SID}.historico.json").write_text(json.dumps([troca]), encoding="utf-8")
+    atual = await client.get(URL)
+    assert atual.status_code == 200
+    assert atual.json() == {"sid": SID, "historico": [troca]}
+    claude_runtime.runtime_for_agent.return_value = claude_runtime.ClaudeRuntime(OUTRO_SID, "busy")
+    assert (await client.get(URL)).json() == {"sid": OUTRO_SID, "historico": []}
+    claude_runtime.runtime_for_agent.return_value = None
+    assert (await client.get(URL)).json() == {"sid": None, "historico": []}
 
 
 async def test_post_aguarda_resposta_e_limpa_a_caixa(client, caixa, monkeypatch):
@@ -95,11 +108,13 @@ async def test_post_aguarda_resposta_e_limpa_a_caixa(client, caixa, monkeypatch)
             while not pergunta.exists():  # noqa: ASYNC110 - simula a varredura do mod
                 await asyncio.sleep(0.01)
         assert json.loads(pergunta.read_text()) == {"pergunta": pedido["pergunta"]}
-        return _responder(pergunta)
+        return _responder(pergunta, quando="2026-12-17T04:00:00.000Z")
 
     resultado, resposta = await asyncio.gather(client.post(URL, json=pedido), mod())
     assert resultado.status_code == 200
-    assert resultado.json() == {"estado": "respondida", "ok": True, "texto": "Era o README."}
+    assert resultado.json() == {
+        "estado": "respondida", "ok": True, "texto": "Era o README.", "quando": "2026-12-17T04:00:00.000Z",
+    }
     assert not pergunta.exists() and not resposta.exists()
     repetida = await client.get(f"{URL}/{pedido['id']}")
     assert repetida.status_code == 200
@@ -375,6 +390,8 @@ async def test_valida_pergunta_e_uuid(client, pedido):
 def test_faxina_remove_so_arquivos_antigos_da_caixa(caixa):
     pergunta = _pergunta(caixa, _pedido())
     antigos = [pergunta, pergunta.with_suffix(".resposta"), caixa / f"{SID}.vivo", caixa / "temp.tmp"]
+    (caixa / "fotos").mkdir()
+    antigos.append(caixa / "fotos" / "antiga.jpg")
     recente = caixa / f"{OUTRO_SID}.vivo"
     recente.touch()
     for arquivo in antigos:

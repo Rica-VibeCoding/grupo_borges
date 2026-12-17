@@ -5527,6 +5527,19 @@ class LateralPedido(BaseModel):
     imagem: str | None = None
 
 
+class LateralTroca(BaseModel):
+    pergunta: str
+    resposta: str
+    foto: bool
+    origem: Literal["cockpit", "telegram", "terminal"]
+    quando: str
+
+
+class LateralHistorico(BaseModel):
+    sid: str | None
+    historico: list[LateralTroca]
+
+
 def _validar_imagem_lateral(slug: str, imagem: str) -> str:
     try:
         caminho = Path(imagem)
@@ -5585,6 +5598,16 @@ async def post_agent_lateral(slug: str, body: LateralPedido, request: Request) -
 async def get_agent_lateral(slug: str, id: uuid.UUID, request: Request) -> JSONResponse:
     caixa, sid = await _caixa_lateral(request, slug)
     return await _consultar_lateral(caixa, sid, id, 0)
+
+
+@router.get("/{slug}/lateral", response_model=LateralHistorico)
+async def get_agent_lateral_historico(slug: str, request: Request, response: Response) -> dict[str, Any]:
+    agent = await _get_agent_or_404(request, slug)
+    runtime = await claude_runtime.runtime_for_agent(agent)
+    sid = runtime.session_id if runtime else None
+    caixa = Path(request.app.state.settings.lateral_dir)
+    response.headers["Cache-Control"] = "no-store"
+    return {"sid": sid, "historico": await asyncio.to_thread(lateral.ler_historico, caixa, sid) if sid else []}
 
 
 class RewindPedido(BaseModel):
