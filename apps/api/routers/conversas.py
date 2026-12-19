@@ -598,24 +598,8 @@ async def _conduzir_nova(
                 nova = novas.pop()
             return nova is not None
 
-        if tmux_driver.local_launcher_enabled():
-            resultado = await tmux_driver.new_local_conversation(tmux_session)
-            if not resultado["confirmed"]:
-                raise _Falha("o lançador local não confirmou a conversa nova")
-            # O rename materializa o JSONL, mesmo antes do primeiro turno.
-            entrega = await tmux_driver.send_message(
-                tmux_session, f"/rename {agent['name']}", limpar_campo=True,
-            )
-            if entrega.safe_to_resend:
-                raise _Falha("a conversa nova abriu, mas o /rename não chegou")
-
-            if not await operacao.esperar(nasceu, operacao.PRAZO_CONVERSA_NOVA_S) or nova is None:
-                raise _Falha("a conversa nova não apareceu no pane")
-            operacao.registrar_troca(slug, sessao_antes, nova)
-            await _gravar_anterior(db, slug, sessao_antes)
-            await _publicar_troca(app, agent, op, de=sessao_antes, entrou=nova, motivo="nova")
-            operacao.avancar(op, "pronta")
-            return
+        # Também no lançador local (notebook/Arsenal): religar o agente a cada Nova
+        # conversa caía na falha de arranque do Telegram do CC (19/12).
         # `/clear` puro. Com argumento (`/clear <título>`), o CC grava o comando
         # como primeira mensagem da conversa NOVA e o modelo lê o título velho
         # como se fosse pedido (F11). O título da que sai já mora na

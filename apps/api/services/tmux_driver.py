@@ -2107,11 +2107,6 @@ def _local_launch_sync(session_name: str, action: str, resume: str | None = None
         lock.release()
 
 
-async def new_local_conversation(session_name: str) -> dict[str, bool]:
-    return await _run_tmux_operation(
-        functools.partial(_local_launch_sync, session_name, "relancar", new=True)
-    )
-
 #: Quanto esperar a unit do boot ANTERIOR sair do registro do systemd. Com o
 #: `KillMode=process` abaixo ela sobrevive ao script segurando o servidor tmux no
 #: cgroup, e só é descarregada depois que o desligar mata esse servidor — ~50ms

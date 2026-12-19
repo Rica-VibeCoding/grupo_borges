@@ -58,13 +58,9 @@ async def test_post_e_get_identificam_a_mesma_operacao(linha, monkeypatch, acao,
 @pytest.mark.parametrize("local", [False, True])
 @pytest.mark.parametrize("outcome", ["refused", "uncertain"])
 async def test_rename_falha_mas_troca_real_chega_ao_stream(palco, monkeypatch, local, outcome):
+    # Com ou sem lançador local, a Nova conversa é `/clear` no mesmo processo (19/12).
     monkeypatch.setattr(tmux_driver, "local_launcher_enabled", lambda: local)
     enviar = palco.agente.send_message
-
-    async def abrir(_):
-        palco.agente.conversa_no_pane(ID_NOVA)
-        (palco.bancada.pasta / f"{ID_NOVA}.jsonl").write_text("")
-        return {"confirmed": True}
 
     async def rename_falha(sessao, texto, *, limpar_campo=False):
         if texto.startswith("/rename"):
@@ -72,25 +68,13 @@ async def test_rename_falha_mas_troca_real_chega_ao_stream(palco, monkeypatch, l
             return tmux_driver.DeliveryResult(outcome=outcome, reason="pane_incompativel")
         return await enviar(sessao, texto, limpar_campo=limpar_campo)
 
-    monkeypatch.setattr(tmux_driver, "new_local_conversation", abrir)
     monkeypatch.setattr(tmux_driver, "send_message", rename_falha)
     r = await palco.cliente.post("/api/agents/pavan/conversas/nova", json={})
     eventos, _ = operacao.trocas_desde("pavan", 0)
-    if local and outcome == "refused":
-        assert r.status_code == 502
-        assert "/rename" in r.json()["detalhe"]
-        assert eventos == []
-        assert operacao.corrigir_atual("pavan", ID_CUSTOM) == ID_CUSTOM
-        assert await palco.bancada.db.anterior_do_agente("pavan") is None
-        return
     assert len(eventos) == 1, "a troca real precisa chegar ao chat mesmo sem rename"
     assert eventos[0]["session_id"] == ID_NOVA
     assert operacao.corrigir_atual("pavan", ID_CUSTOM) == ID_NOVA
     assert await palco.bancada.db.anterior_do_agente("pavan") == ID_CUSTOM
-    if local and outcome == "uncertain":
-        # No lançador local, entrega incerta do /rename segue como antes: o rename costuma ter chegado.
-        assert r.status_code == 200
-        return
     assert r.status_code == 502
     assert "/rename" in r.json()["detalhe"]
 
