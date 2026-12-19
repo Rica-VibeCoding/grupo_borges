@@ -50,7 +50,7 @@ def idade(ts):
 
 
 def tela(a):
-    r = ag.tmux(a, "capture-pane", "-p", "-e", "-t", ag.alvo(a))
+    r = ag.tmux(a, "capture-pane", "-p", "-e", "-t", ag.alvo(a) + ":")
     return r.stdout if r.returncode == 0 else ""
 
 
@@ -59,7 +59,7 @@ def andou(caminho, tamanho):
 
 
 def cuidar(a):
-    r = ag.tmux(a, "display-message", "-p", "-t", ag.alvo(a), "#{pane_pid}")
+    r = ag.tmux(a, "display-message", "-p", "-t", ag.alvo(a) + ":", "#{pane_pid}")
     if r.returncode or not r.stdout.strip().isdigit():
         return
     _, dados = ag.processo_claude(int(r.stdout.strip()))
@@ -79,7 +79,7 @@ def cuidar(a):
 
     passos, tamanho = [], caminho.stat().st_size
     with ag.trava(a):
-        ag.tmux(a, "send-keys", "-t", ag.alvo(a), "Escape")
+        ag.tmux(a, "send-keys", "-t", ag.alvo(a) + ":", "Escape")
     passos.append("Escape")
     time.sleep(8)
     resultado = "destravou" if andou(caminho, tamanho) else "continua presa"

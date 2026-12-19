@@ -525,3 +525,23 @@ def test_telegram_parado(g, monkeypatch, depois, resultado):
     assert teclas == [comando, "Enter"]
     tg.cuidar(a, lambda token: 0)
     assert not marca.exists()
+
+
+def test_fila_presa_enxerga_a_tela_do_agente(g, monkeypatch):
+    # "=sessao" serve a has-session, mas capture-pane/send-keys pedem pane: com ele a
+    # fila_presa lia tela vazia e nunca agia (achado em 19/12).
+    if not shutil.which("tmux"):
+        pytest.skip("sem tmux")
+    a = g.AGENTES["canario"]
+    subprocess.run(["tmux", "-L", a["socket"], "new-session", "-d", "-s", a["sessao"],
+                    "printf 'ola-fila'; sleep 30"], check=True)
+    try:
+        spec = importlib.util.spec_from_file_location("fila_presa_teste", PASTA / "fila_presa.py")
+        fila = importlib.util.module_from_spec(spec)
+        monkeypatch.setitem(__import__("sys").modules, "agentes", g)
+        spec.loader.exec_module(fila)
+        import time
+        time.sleep(0.3)
+        assert "ola-fila" in fila.tela(a)
+    finally:
+        subprocess.run(["tmux", "-L", a["socket"], "kill-server"])
