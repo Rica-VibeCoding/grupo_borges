@@ -22,10 +22,12 @@ sincronizar_maquina() {
     for arquivo in "$REPO"/maquina/*.{py,sh,html}; do
         nome=${arquivo##*/}
         [[ -f "$arquivo" && "$nome" != reserva.sh ]] || continue
-        cmp -s "$arquivo" "$destino/$nome" && continue
-        cp -p "$arquivo" "$destino/"
-        diz "sincronizado $nome"
-        case "$nome" in painel.py|painel.html) painel=1 ;; esac
+        if ! cmp -s "$arquivo" "$destino/$nome"; then
+            cp -p "$arquivo" "$destino/"
+            diz "sincronizado $nome"
+            case "$nome" in painel.py|painel.html) painel=1 ;; esac
+        fi
+        if [[ "$nome" == *.sh ]]; then chmod 755 "$destino/$nome"; fi
     done
     for arquivo in "$REPO"/maquina/*.{service,timer}; do
         nome=${arquivo##*/}

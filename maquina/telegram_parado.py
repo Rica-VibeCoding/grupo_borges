@@ -32,8 +32,14 @@ def cuidar(a, consulta=consultar):
     if agora - float(marca.read_text()) < 60:
         return
 
-    pane = ag.pane_vigia(a)
-    if not pane or not ag.vigiar_telegram(a, *pane, forcar=True):
+    pane = ag.pane_vigia(a, silencioso=True)
+    if not pane:
+        return
+    pendentes = consulta(token)
+    if pendentes == 0:
+        marca.unlink(missing_ok=True)
+        return
+    if not ag.vigiar_telegram(a, *pane, forcar=True):
         return
     time.sleep(20)
     resultado = "continua parado"
@@ -46,7 +52,7 @@ def cuidar(a, consulta=consultar):
 def main():
     for a in ag.AGENTES.values():
         try:
-            if a.get("state_dir") and ag.ligado(a):
+            if a.get("state_dir") and ag.do_cockpit(a) is True:
                 cuidar(a)
         except Exception as exc:
             # Exceções do urllib podem incluir a URL com o token.

@@ -409,17 +409,18 @@ def iniciar_vigia(a):
         reconnect_log(a, "erro ao destacar vigia")
 
 
-def pane_vigia(a):
+def pane_vigia(a, silencioso=False):
     # O PID do Claude é fixado no vigia, para nunca operar uma sessão substituta.
     r = tmux(a, "list-panes", "-s", "-t", alvo(a), "-F", "#{pane_id}\t#{pane_pid}")
     if r.returncode or len(r.stdout.splitlines()) != 1:
-        reconnect_log(a, "parado pane ambíguo")
+        if not silencioso:
+            reconnect_log(a, "parado pane ambíguo")
         return
     return r.stdout.strip().split("\t")
 
 
 ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
-ESMAECIDO = re.compile(r"\x1b\[2(?:;[0-9;]+)?m.*?(?:\x1b\[(?:0|22)?m|$)")
+ESMAECIDO = re.compile(r"\x1b\[2(?:;[0-9;]+)?m.*?(?:\x1b\[(?:(?:0|22)(?:;[0-9;:]*)?)?m|$)")
 
 
 def prompt_texto(tela):
@@ -450,6 +451,8 @@ def vigiar_telegram(a, pane, pane_pid, forcar=False):
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 break
             except BlockingIOError:
+                if forcar:
+                    return
                 if time.monotonic() >= limite:
                     reconnect_log(a, "parado vigia já ativo")
                     return
@@ -500,7 +503,8 @@ def vigiar_telegram(a, pane, pane_pid, forcar=False):
             raise ValueError("tempo esgotado aguardando prompt vazio e ocioso")
 
         try:
-            aguardar_prompt(time.monotonic() + 180)
+            if not forcar:
+                aguardar_prompt(time.monotonic() + 180)
             # O prompt fica ocioso antes de o plugin gravar o bot.pid (medido: 0,2 s
             # depois). Digitar /mcp nessa janela disputa o teclado com o /rename da
             # Nova conversa e deixava o menu aberto, com a linha surda (15/11).
@@ -511,7 +515,12 @@ def vigiar_telegram(a, pane, pane_pid, forcar=False):
                 reconnect_log(a, f"ok pid={telegram_pid(a)} teclas=0")
                 return
             for tentativa in range(1, 3):
-                tela = aguardar_prompt(time.monotonic() + 15)
+                if forcar:
+                    tela, status = capturar()
+                    if status != "idle" or prompt_texto(tela) != "":
+                        return
+                else:
+                    tela = aguardar_prompt(time.monotonic() + 15)
                 if not forcar and telegram_pid(a):
                     reconnect_log(a, f"ok pid={telegram_pid(a)} teclas={teclas}")
                     return
@@ -537,7 +546,8 @@ def vigiar_telegram(a, pane, pane_pid, forcar=False):
                 reconnect_log(a, f"sem poller tentativa={tentativa} teclas={teclas}")
             reconnect_log(a, f"falhou após 2 tentativas teclas={teclas}")
         except (ValueError, OSError, subprocess.SubprocessError) as exc:
-            reconnect_log(a, f"parado {exc} teclas={teclas}")
+            if not forcar or teclas:
+                reconnect_log(a, f"parado {exc} teclas={teclas}")
 
 
 def ler_card(a):

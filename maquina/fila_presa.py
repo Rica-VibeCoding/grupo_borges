@@ -58,27 +58,44 @@ def andou(caminho, tamanho):
     return caminho.stat().st_size != tamanho
 
 
-def cuidar(a):
+def claude_ocioso(a):
     r = ag.tmux(a, "display-message", "-p", "-t", ag.alvo(a) + ":", "#{pane_pid}")
     if r.returncode or not r.stdout.strip().isdigit():
         return
-    _, dados = ag.processo_claude(int(r.stdout.strip()))
-    caminho = ag.arquivo_sessao(dados.get("sessionId"))
+    pane_pid = int(r.stdout.strip())
+    pid, dados = ag.processo_claude(pane_pid)
+    if pid is None or dados.get("status") != "idle":
+        return
+    return pane_pid, pid, dados.get("sessionId")
+
+
+def cuidar(a):
+    inicial = claude_ocioso(a)
+    if not inicial:
+        return
+    sessao = inicial[2]
+    caminho = ag.arquivo_sessao(sessao)
     if caminho is None or time.time() - caminho.stat().st_mtime < PARADA_S:
         return
     presos = fila_parada(caminho)
     if not presos or min(idade(p["timestamp"]) for p in presos) < PARADA_S:
         return
     # Um caso por fila parada: preso de vez, não repete o Esc a cada 30 s.
-    marca = PROVAS / f".{dados.get('sessionId')}-{presos[-1]['timestamp'].replace(':', '')}"
+    marca = PROVAS / f".{sessao}-{presos[-1]['timestamp'].replace(':', '')}"
     if marca.exists():
         return
-    antes = tela(a)
-    if ag.prompt_texto(antes) != "":
+    if ag.prompt_texto(tela(a)) != "":
         return  # alguém digitando ou diálogo aberto: não mexer
 
     passos, tamanho = [], caminho.stat().st_size
     with ag.trava(a):
+        if claude_ocioso(a) != inicial:
+            return
+        antes = tela(a)
+        if ag.prompt_texto(antes) != "" or marca.exists():
+            return
+        if time.time() - caminho.stat().st_mtime < PARADA_S or fila_parada(caminho) != presos:
+            return
         ag.tmux(a, "send-keys", "-t", ag.alvo(a) + ":", "Escape")
     passos.append("Escape")
     time.sleep(8)
@@ -89,8 +106,8 @@ def cuidar(a):
     agora = datetime.now().strftime("%Y%m%dT%H%M%S")
     (PROVAS / f"{agora}-{a['id']}.json").write_text(json.dumps({
         "agente": a["id"],
-        "sessao": dados.get("sessionId"),
-        "status_cc": dados.get("status"),
+        "sessao": sessao,
+        "status_cc": "idle",
         "presos": presos,
         "passos": passos,
         "resultado": resultado,
@@ -102,7 +119,7 @@ def cuidar(a):
 def main():
     for a in ag.AGENTES.values():
         try:
-            if ag.ligado(a):
+            if ag.do_cockpit(a) is True:
                 cuidar(a)
         except Exception as exc:  # um agente com problema não para os outros
             print(f"{a['id']}: {exc}", file=sys.stderr)

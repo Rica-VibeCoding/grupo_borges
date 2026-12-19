@@ -461,6 +461,9 @@ def test_tmux_real_aberto_a_mao_e_de_fora(g, monkeypatch):
     ("\x1b[2m\x1b[37msugestão\x1b[22mdigitado", "digitado"),
     ("\x1b[32mtexto\x1b[0m\x1b[2m sugerido", "texto"),
     ("\x1b[38;2;0;22;2mtexto\x1b[0m", "texto"),
+    ("\x1b[2m \x1b[0;7mx\x1b[0m", "x"),
+    ("\x1b[2m \x1b[22;1mx", "x"),
+    ("\x1b[2m \x1b[mx", "x"),
     ("\ncontinuação", None),
 ])
 def test_prompt_texto_esmaecido(g, texto, esperado):
@@ -468,12 +471,17 @@ def test_prompt_texto_esmaecido(g, texto, esperado):
     assert g.prompt_texto(f"{regua}\n\x1b[35m❯\x1b[0m {texto}\n{regua}") == esperado
 
 
+def vigia(g, nome):
+    spec = importlib.util.spec_from_file_location(nome, PASTA / f"{nome}.py")
+    modulo = importlib.util.module_from_spec(spec)
+    with patch.dict("sys.modules", agentes=g):
+        spec.loader.exec_module(modulo)
+    return modulo
+
+
 @pytest.mark.parametrize("depois, resultado", [(0, "reconectado"), (1, "continua parado")])
 def test_telegram_parado(g, monkeypatch, depois, resultado):
-    spec = importlib.util.spec_from_file_location("telegram_parado", PASTA / "telegram_parado.py")
-    tg = importlib.util.module_from_spec(spec)
-    with patch.dict("sys.modules", agentes=g):
-        spec.loader.exec_module(tg)
+    tg = vigia(g, "telegram_parado")
     a = g.AGENTES["canario"]
     env = Path(a["state_dir"]) / ".env"
     env.parent.mkdir()
@@ -501,7 +509,7 @@ def test_telegram_parado(g, monkeypatch, depois, resultado):
     inicio = tg.time.time()
     agora = Mock(return_value=inicio)
     monkeypatch.setattr(tg.time, "time", agora)
-    consulta = Mock(side_effect=[1, 2, 3, depois])
+    consulta = Mock(side_effect=[1, 2, 3, 4, depois])
     tg.cuidar(a, consulta)
     agora.return_value = inicio + 59
     tg.cuidar(a, consulta)
@@ -509,11 +517,11 @@ def test_telegram_parado(g, monkeypatch, depois, resultado):
     assert not teclas
     agora.return_value = inicio + 60
     tg.cuidar(a, consulta)
-    assert consulta.call_args_list == [call("teste")] * 4
+    assert consulta.call_args_list == [call("teste")] * 5
     assert teclas == [comando, "Enter"]
     dormir.assert_called_with(20)
     assert marca.exists() == bool(depois)
-    assert f"telegram parado pendentes=3 → {resultado}" in (g.ESTADO / "reconnect.log").read_text()
+    assert f"telegram parado pendentes=4 → {resultado}" in (g.ESTADO / "reconnect.log").read_text()
     tg.cuidar(a, lambda token: 1)
     ultima = (g.ESTADO / "canario.tg-reconnect").stat().st_mtime
     agora.return_value = ultima + 299
@@ -545,3 +553,69 @@ def test_fila_presa_enxerga_a_tela_do_agente(g, monkeypatch):
         assert "ola-fila" in fila.tela(a)
     finally:
         subprocess.run(["tmux", "-L", a["socket"], "kill-server"])
+
+
+@pytest.mark.parametrize("nome", ["telegram_parado", "fila_presa"])
+def test_timer_ignora_sessao_de_fora(g, monkeypatch, nome):
+    modulo = vigia(g, nome)
+    monkeypatch.setattr(g, "tmux", Tmux(123))
+    with patch.object(modulo, "cuidar") as cuidar:
+        modulo.main()
+        cuidar.assert_not_called()
+        monkeypatch.setattr(g, "do_cockpit", lambda a: True)
+        modulo.main()
+        cuidar.assert_called_once_with(g.AGENTES["canario"])
+
+
+@pytest.mark.parametrize("caso", ["ocupado", "texto", "trava", "ambiguo", "zerou"])
+def test_telegram_desiste_sem_espera_tecla_ou_log(g, monkeypatch, caso):
+    tg = vigia(g, "telegram_parado")
+    g.ESTADO.mkdir()
+    marca = g.ESTADO / "canario.tg-parado"
+    marca.write_text("0")
+    monkeypatch.setattr(g, "ler_env_arquivo", lambda _: {"TELEGRAM_BOT_TOKEN": "teste"})
+    status = "busy" if caso == "ocupado" else "idle"
+    monkeypatch.setattr(g, "processo_claude", lambda pid: (pid, {"status": status}))
+    if caso == "trava":
+        monkeypatch.setattr(g.fcntl, "flock", Mock(side_effect=BlockingIOError))
+    pane = "" if caso == "ambiguo" else "%0\t123"
+    texto = "x" if caso == "texto" else ""
+    saidas = {"list-panes": pane, "display-message": "123", "capture-pane": f"────\n❯ {texto}\n────"}
+    monkeypatch.setattr(g, "tmux", lambda a, op, *args: subprocess.CompletedProcess(args, 0, saidas[op]))
+    monkeypatch.setattr(tg.time, "sleep", Mock(side_effect=AssertionError))
+    tg.cuidar(g.AGENTES["canario"], Mock(side_effect=[1, int(caso != "zerou")]))
+    assert marca.exists() == (caso != "zerou")
+    assert not (g.ESTADO / "reconnect.log").exists()
+
+
+@pytest.mark.parametrize("caso", ["ocupado", "pane", "claude", "sessao", "turno", "texto", "fila", "ok"])
+def test_fila_revalida_antes_do_escape(g, monkeypatch, tmp_path, caso):
+    fila = vigia(g, "fila_presa")
+    arquivo = tmp_path / "fila.jsonl"
+    arquivo.write_text('{"type":"queue-operation","operation":"enqueue","timestamp":"2020-01-01T00:00:00Z"}\n')
+    os.utime(arquivo, (1, 1))
+    monkeypatch.setattr(g, "arquivo_sessao", lambda sid: arquivo)
+    monkeypatch.setattr(fila.time, "sleep", lambda _: None)
+    teclas = []
+
+    def tmux(a, op, *args):
+        dentro = (g.ESTADO / "canario.lock").exists()
+        if op == "display-message":
+            if dentro and caso == "fila":
+                arquivo.write_text("{}\n")
+            saida = "124" if dentro and caso == "pane" else "123"
+        elif op == "capture-pane":
+            texto = "x" if dentro and caso == "texto" else ""
+            saida = f"────\n❯ {texto}\n────"
+        else:
+            assert op == "send-keys" and dentro
+            teclas.append(args[-1])
+            saida = ""
+        return subprocess.CompletedProcess(args, 0, saida)
+
+    monkeypatch.setattr(g, "tmux", tmux)
+    inicial = {"sessionId": "a", "status": "busy" if caso == "ocupado" else "idle"}
+    atual = {"sessionId": "b" if caso == "sessao" else "a", "status": "busy" if caso == "turno" else "idle"}
+    monkeypatch.setattr(g, "processo_claude", Mock(side_effect=[(10, inicial), (11 if caso == "claude" else 10, atual)]))
+    fila.cuidar(g.AGENTES["canario"])
+    assert teclas == (["Escape"] if caso == "ok" else [])
