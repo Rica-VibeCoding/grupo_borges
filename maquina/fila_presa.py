@@ -50,7 +50,7 @@ def idade(ts):
 
 
 def tela(a):
-    r = ag.tmux(a, "capture-pane", "-p", "-t", ag.alvo(a))
+    r = ag.tmux(a, "capture-pane", "-p", "-e", "-t", ag.alvo(a))
     return r.stdout if r.returncode == 0 else ""
 
 

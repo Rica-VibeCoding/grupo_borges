@@ -396,13 +396,11 @@ def reconnect_log(a, resultado):
 def iniciar_vigia(a):
     if not a.get("state_dir"):
         return
-    # Serviço transitório independente: não herda o cgroup nem a vida do boot/API.
-    # O PID do Claude é fixado no vigia, para nunca operar uma sessão substituta.
-    r = tmux(a, "list-panes", "-s", "-t", alvo(a), "-F", "#{pane_id}\t#{pane_pid}")
-    if r.returncode or len(r.stdout.splitlines()) != 1:
-        reconnect_log(a, "parado pane ambíguo")
+    alvo_vigia = pane_vigia(a)
+    if not alvo_vigia:
         return
-    pane, pane_pid = r.stdout.strip().split("\t")
+    pane, pane_pid = alvo_vigia
+    # Serviço transitório independente: não herda o cgroup nem a vida do boot/API.
     r = rodar(["systemd-run", "--user", "--quiet", "--collect", "--expand-environment=no",
                "--unit=cockpit-reconnect-" + a["id"] + "-" + uuid.uuid4().hex,
                "--property=RuntimeMaxSec=300", "/usr/bin/python3", str(PASTA / "agentes.py"),
@@ -411,19 +409,36 @@ def iniciar_vigia(a):
         reconnect_log(a, "erro ao destacar vigia")
 
 
+def pane_vigia(a):
+    # O PID do Claude é fixado no vigia, para nunca operar uma sessão substituta.
+    r = tmux(a, "list-panes", "-s", "-t", alvo(a), "-F", "#{pane_id}\t#{pane_pid}")
+    if r.returncode or len(r.stdout.splitlines()) != 1:
+        reconnect_log(a, "parado pane ambíguo")
+        return
+    return r.stdout.strip().split("\t")
+
+
+ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
+ESMAECIDO = re.compile(r"\x1b\[2(?:;[0-9;]+)?m.*?(?:\x1b\[(?:0|22)?m|$)")
+
+
 def prompt_texto(tela):
     # Só reconhece o editor atual, entre as duas réguas. Ignora prompts históricos
     # e rejeita texto em continuação de linha (inclusive quando a primeira é vazia).
-    linhas = tela.splitlines()
+    # As réguas também podem ser esmaecidas. Descarte a sugestão só no editor.
+    brutas = tela.splitlines()
+    linhas = [ANSI.sub("", linha) for linha in brutas]
     for i in range(len(linhas) - 2, 0, -1):
         if linhas[i].lstrip().startswith("❯") and re.fullmatch(r"\s*─{4,}.*", linhas[i - 1]):
             if re.fullmatch(r"\s*─{4,}.*", linhas[i + 1]):
-                return linhas[i].lstrip()[1:].strip()
+                editor = ANSI.sub("", ESMAECIDO.sub("", brutas[i]))
+                if editor.lstrip().startswith("❯"):
+                    return editor.lstrip()[1:].strip()
             return None
     return None
 
 
-def vigiar_telegram(a, pane, pane_pid):
+def vigiar_telegram(a, pane, pane_pid, forcar=False):
     ESTADO.mkdir(parents=True, exist_ok=True, mode=0o700)
     with (ESTADO / (a["id"] + ".reconnect.lock")).open("a") as lock:
         # Dois religamentos seguidos (Nova conversa e troca de motor em 30 s, 17/12):
@@ -439,6 +454,9 @@ def vigiar_telegram(a, pane, pane_pid):
                     reconnect_log(a, "parado vigia já ativo")
                     return
                 time.sleep(0.5)
+        ultima = ESTADO / (a["id"] + ".tg-reconnect")
+        if forcar and ultima.exists() and time.time() - ultima.stat().st_mtime < 300:
+            return
         teclas, pid_claude = 0, None
 
         def capturar():
@@ -451,7 +469,7 @@ def vigiar_telegram(a, pane, pane_pid):
                 raise ValueError("Claude encerrado ou substituído")
             if pid is not None:
                 pid_claude = pid
-            r = tmux(a, "capture-pane", "-p", "-t", pane)
+            r = tmux(a, "capture-pane", "-p", "-e", "-t", pane)
             if r.returncode:
                 raise ValueError("pane indisponível")
             return r.stdout, dados.get("status")
@@ -487,14 +505,14 @@ def vigiar_telegram(a, pane, pane_pid):
             # depois). Digitar /mcp nessa janela disputa o teclado com o /rename da
             # Nova conversa e deixava o menu aberto, com a linha surda (15/11).
             limite = time.monotonic() + 30
-            while not telegram_pid(a) and time.monotonic() < limite:
+            while not forcar and not telegram_pid(a) and time.monotonic() < limite:
                 time.sleep(0.5)
-            if telegram_pid(a):
+            if not forcar and telegram_pid(a):
                 reconnect_log(a, f"ok pid={telegram_pid(a)} teclas=0")
                 return
             for tentativa in range(1, 3):
                 tela = aguardar_prompt(time.monotonic() + 15)
-                if telegram_pid(a):
+                if not forcar and telegram_pid(a):
                     reconnect_log(a, f"ok pid={telegram_pid(a)} teclas={teclas}")
                     return
                 # Comando direto, sem navegar o menu: o layout do /mcp mudou no CC
@@ -505,6 +523,9 @@ def vigiar_telegram(a, pane, pane_pid):
                 if prompt_texto(tela) != comando:
                     raise ValueError("prompt mudou; comando não enviado")
                 enviar_tecla(tela, "Enter")
+                ultima.touch()
+                if forcar:
+                    return True
                 limite = time.monotonic() + 20
                 while time.monotonic() < limite:
                     if telegram_pid(a):

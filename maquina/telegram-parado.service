@@ -1,0 +1,6 @@
+[Unit]
+Description=Reconecta o Telegram dos agentes com entregas paradas
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 %h/.local/share/cockpit-maquina/telegram_parado.py

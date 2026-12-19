@@ -14,6 +14,38 @@ APP="$REPO/apps/cockpit"
 PORTA_PROVA=3013
 diz() { printf '[%s] %s\n' "$(date +%T)" "$*"; }
 
+sincronizar_maquina() {
+    local destino="$HOME/.local/share/cockpit-maquina" units="$HOME/.config/systemd/user"
+    local arquivo nome painel=0 recarregar=0
+    local -a timers=()
+    mkdir -p "$destino" "$units"
+    for arquivo in "$REPO"/maquina/*.{py,sh,html}; do
+        nome=${arquivo##*/}
+        [[ -f "$arquivo" && "$nome" != reserva.sh ]] || continue
+        cmp -s "$arquivo" "$destino/$nome" && continue
+        cp -p "$arquivo" "$destino/"
+        diz "sincronizado $nome"
+        case "$nome" in painel.py|painel.html) painel=1 ;; esac
+    done
+    for arquivo in "$REPO"/maquina/*.{service,timer}; do
+        nome=${arquivo##*/}
+        [[ -f "$arquivo" && ! -e "$units/$nome" && ! -L "$units/$nome" ]] || continue
+        cp -p "$arquivo" "$units/"
+        diz "instalado $nome"
+        recarregar=1
+        [[ "$nome" == *.timer ]] && timers+=("$nome")
+    done
+    if (( recarregar )); then systemctl --user daemon-reload; fi
+    if (( ${#timers[@]} )); then
+        systemctl --user enable --now "${timers[@]}"
+        diz "timers ativados: ${timers[*]}"
+    fi
+    if (( painel )); then
+        systemctl --user restart cockpit-maquina
+        diz "painel cockpit-maquina reiniciado"
+    fi
+}
+
 [[ "$(git -C "$REPO" branch --show-current)" == notebook-local ]] || { diz "o clone não está no ramo notebook-local"; exit 1; }
 git -C "$REPO" diff --quiet && git -C "$REPO" diff --cached --quiet || { diz "há alteração não salva no clone — nada feito"; exit 1; }
 
@@ -25,6 +57,7 @@ git -C "$REPO" fetch -q origin main
 ANTES_DA_JUNCAO="$(git -C "$REPO" rev-parse HEAD)"
 if [[ -z "$(git -C "$REPO" rev-list HEAD..origin/main)" ]]; then
     diz "já está com tudo da VPS ($(git -C "$REPO" rev-parse --short origin/main))"
+    sincronizar_maquina
     exit 0
 fi
 diz "testando o front antes da junção"
@@ -99,4 +132,5 @@ if ! espera 3008; then
     exit 1
 fi
 ls -dt .next-antes-* 2>/dev/null | tail -n +3 | xargs -r rm -rf
+sincronizar_maquina
 diz "✅ cockpit do notebook com $(git -C "$REPO" rev-parse --short origin/main) da VPS"
