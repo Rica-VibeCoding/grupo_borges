@@ -1,0 +1,9 @@
+[Unit]
+Description=Vigia as sessões da frota
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 %h/.local/share/cockpit-maquina/vigia.py
+UMask=0077
+# O diagnóstico destacado continua depois do fim da ronda.
+KillMode=process
