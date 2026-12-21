@@ -380,12 +380,12 @@ async def test_motor_nao_cc_nao_tem_nova(palco) -> None:
 # ---------- aquecimento ----------
 
 
-async def test_aquecimento_le_a_pasta_e_deixa_o_cache_pronto(palco, monkeypatch) -> None:
-    from services import conversas as conversas_service
-
-    conversas_service._cache.clear()
-    await conversas_router.aquecer_cache(palco.bancada.app)
-    assert any(str(palco.bancada.pasta) in chave for chave in conversas_service._cache)
+async def test_aquecimento_persiste_catalogo(palco) -> None:
+    catalogo = palco.bancada.app.state.conversas_catalogo
+    await catalogo.reconciliar("pavan", palco.bancada.pasta)
+    assert not catalogo.indexando("pavan", palco.bancada.pasta)
+    with catalogo.db._connect() as conn:
+        assert conn.execute("SELECT count(*) FROM conversa_catalogo WHERE slug='pavan' AND pronto=1").fetchone()[0] == 6
 
 
 @pytest.mark.parametrize("invalida", [False, True])

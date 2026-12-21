@@ -357,3 +357,23 @@ CREATE TABLE IF NOT EXISTS conversa_anterior (
     session_id  TEXT NOT NULL,
     deixada_em  INTEGER NOT NULL                        -- epoch ms
 );
+
+-- Resumo derivado do JSONL. Offset e resumo avançam na mesma transação.
+CREATE TABLE IF NOT EXISTS conversa_catalogo (
+    slug TEXT NOT NULL,
+    session_id TEXT NOT NULL,
+    pasta TEXT NOT NULL,
+    device INTEGER NOT NULL,
+    inode INTEGER NOT NULL,
+    mtime_ns INTEGER NOT NULL,
+    ctime_ns INTEGER NOT NULL,
+    atualizada_em INTEGER NOT NULL,
+    tamanho INTEGER NOT NULL,
+    lido_ate INTEGER NOT NULL,
+    marca TEXT NOT NULL,
+    resumo TEXT NOT NULL,
+    pronto INTEGER NOT NULL,
+    PRIMARY KEY (slug, session_id)
+);
+CREATE INDEX IF NOT EXISTS idx_conversa_catalogo_ordem
+    ON conversa_catalogo(slug, pasta, atualizada_em DESC, session_id DESC);

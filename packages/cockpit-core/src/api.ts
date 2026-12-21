@@ -1015,10 +1015,74 @@ export type ConversasResponse = {
   escondidas_curtas: number;
   /** A conversa que a linha deixou na última troca (F14), para o "Voltar pra anterior". */
   anterior?: string | null;
+  /** Paginação (lotes de 20): cursor opaco da próxima página; `null` é o fim.
+   *  Ausente = API antiga, que manda a lista inteira numa ida. */
+  proximo_cursor?: string | null;
+  /** O servidor ainda está montando o índice inicial: a página pode vir incompleta. */
+  indexando?: boolean;
+  /** A conversa em uso agora, à parte da página (não conta no limite nem no
+   *  cursor): vem mesmo fora da 1ª página ou durante a indexação. Ausente = API antiga. */
+  conversa_atual?: Conversa | null;
 };
 
+/** Para quem lê a lista inteira e procura `atual` nela (o "Em uso" do chat, a
+ *  conferência da troca): põe a `conversa_atual` na lista quando ela não está,
+ *  sem duplicar e na ordem de `atualizada_em`. */
+export function mesclaConversaAtual(r: ConversasResponse): ConversasResponse {
+  const atual = r.conversa_atual;
+  if (!atual) return r;
+  const marcada = { ...atual, atual: true };
+  if (r.conversas.some((c) => c.id === atual.id)) return { ...r, conversas: r.conversas.map((c) => (c.id === atual.id ? { ...c, atual: true } : c)) };
+  const depois = r.conversas.findIndex((c) => c.atualizada_em < atual.atualizada_em);
+  const conversas = depois < 0 ? [...r.conversas, marcada] : [...r.conversas.slice(0, depois), marcada, ...r.conversas.slice(depois)];
+  return { ...r, conversas };
+}
+
 /** `todas` não traz as concluídas; elas vêm só em `concluidas` (F14). */
-export type FiltroDaApi = 'todas' | 'concluidas';
+export type FiltroDaApi = 'todas' | 'estrela' | 'concluidas' | 'pendencia';
+
+/** Tamanho do lote do histórico, na lista e nas mensagens da leitura. */
+export const PAGINA_DO_HISTORICO = 20;
+
+/** O cursor mandado não vale mais: a leitura tem de recomeçar do início.
+ *  Nas rotas paginadas: 409 (lista ou conversa mudou: "A lista mudou; reinicie a
+ *  paginação", "Conversa indisponível; reinicie a leitura"), 410, ou 400/422
+ *  num pedido que levou cursor (cursor inválido ou expirado). */
+export class ErroDeCursor extends Error {
+  constructor(mensagem: string) {
+    super(mensagem);
+    this.name = 'ErroDeCursor';
+  }
+}
+
+async function erroDaPagina(res: Response, fallback: string, comCursor: boolean): Promise<Error> {
+  const detalhe = await errorDetail(res, fallback);
+  const recusou = res.status === 409 || res.status === 410 || ((res.status === 400 || res.status === 422) && (comCursor || /cursor/i.test(detalhe)));
+  return recusou ? new ErroDeCursor(detalhe) : new Error(detalhe);
+}
+
+function consulta(campos: Record<string, string | number | null | undefined>): string {
+  const params = new URLSearchParams();
+  for (const [k, v] of Object.entries(campos)) if (v !== undefined && v !== null && v !== '') params.set(k, String(v));
+  const texto = params.toString();
+  return texto ? `?${texto}` : '';
+}
+
+export type PedidoDePagina = { limite?: number; cursor?: string | null };
+export type PedidoDeConversas = PedidoDePagina & { filtro?: FiltroDaApi; q?: string };
+
+/** Uma página da lista; busca e filtro rodam no servidor. Cursor inicial omitido. */
+export async function fetchConversasPagina(slug: string, pedido: PedidoDeConversas, signal?: AbortSignal): Promise<ConversasResponse> {
+  const params = consulta({
+    limite: pedido.limite ?? PAGINA_DO_HISTORICO,
+    cursor: pedido.cursor,
+    filtro: pedido.filtro ?? 'todas',
+    q: pedido.q?.trim(),
+  });
+  const res = await fetch(`/api/agents/${encodeURIComponent(slug)}/conversas${params}`, { cache: 'no-store', signal });
+  if (!res.ok) throw await erroDaPagina(res, `fetchConversasPagina failed: ${res.status}`, Boolean(pedido.cursor));
+  return res.json();
+}
 
 export async function fetchConversas(
   slug: string,
@@ -1028,7 +1092,7 @@ export async function fetchConversas(
   const busca = filtro === 'todas' ? '' : `?filtro=${filtro}`;
   const res = await fetch(`/api/agents/${encodeURIComponent(slug)}/conversas${busca}`, { cache: 'no-store', signal });
   if (!res.ok) throw new Error(await errorDetail(res, `fetchConversas failed: ${res.status}`));
-  return res.json();
+  return mesclaConversaAtual(await res.json());
 }
 
 export async function postConversaEstrela(
@@ -1049,7 +1113,13 @@ export async function postConversaEstrela(
 }
 
 // A leitura da conversa (F14): olhar não é trocar — lê o JSONL, não toca na linha.
-export type MensagemDaLeitura = { papel: 'rica' | 'agente'; texto: string; em: number | null };
+export type MensagemDaLeitura = {
+  papel: 'rica' | 'agente';
+  texto: string;
+  em: number | null;
+  /** Identidade estável (uuid da linha do JSONL), quando a API manda: junta páginas sem repetir. */
+  id?: string;
+};
 
 export type LeituraDaConversa = {
   id: string;
@@ -1065,14 +1135,20 @@ export type LeituraDaConversa = {
   mensagens: MensagemDaLeitura[];
   /** Ficou conversa antes das mensagens devolvidas. */
   mais_antigas: boolean;
+  /** Cursor da página de mensagens ANTERIORES a estas; `null` chegou ao começo.
+   *  Ausente = API antiga, sem como pedir as anteriores. */
+  proximo_cursor?: string | null;
 };
 
-export async function fetchConversaLeitura(slug: string, id: string, signal?: AbortSignal): Promise<LeituraDaConversa> {
+/** Sem `pagina`, o pedido antigo (sem limite). Com ela, o lote das mais novas
+ *  (cursor omitido) ou o das anteriores ao cursor, sempre em ordem cronológica. */
+export async function fetchConversaLeitura(slug: string, id: string, signal?: AbortSignal, pagina?: PedidoDePagina): Promise<LeituraDaConversa> {
+  const params = pagina ? consulta({ limite: pagina.limite ?? PAGINA_DO_HISTORICO, cursor: pagina.cursor }) : '';
   const res = await fetch(
-    `/api/agents/${encodeURIComponent(slug)}/conversas/${encodeURIComponent(id)}/leitura`,
+    `/api/agents/${encodeURIComponent(slug)}/conversas/${encodeURIComponent(id)}/leitura${params}`,
     { cache: 'no-store', signal },
   );
-  if (!res.ok) throw new Error(await errorDetail(res, `fetchConversaLeitura failed: ${res.status}`));
+  if (!res.ok) throw await erroDaPagina(res, `fetchConversaLeitura failed: ${res.status}`, Boolean(pagina?.cursor));
   return res.json();
 }
 

@@ -28,11 +28,13 @@ from services import (
     briefing_retorno,
     claude_runtime,
     conversas,
+    conversas_leitura,
     desligamento_deliberado,
     tmux_driver,
     troca_claude,
 )
 from services import operacao_conversa as operacao
+from services.conversas_cursor import CursorDesatualizado, CursorInvalido
 
 logger = logging.getLogger(__name__)
 
@@ -67,6 +69,10 @@ class ConversasResposta(BaseModel):
     #: o "Voltar pra anterior". `None` sem troca gravada, se ela foi excluída
     #: ou se voltou a ser a atual.
     anterior: str | None = None
+    proximo_cursor: str | None = None
+    indexando: bool = False
+    erros_indexacao: int = 0  # falhas detectadas na reconciliação
+    conversa_atual: ConversaItem | None = None
 
 
 _VAZIA_SUPORTADA = ConversasResposta(suportado=True, conversas=[], escondidas_curtas=0)
@@ -89,7 +95,7 @@ async def _atuais_de_outras_linhas_vivas(app, slug: str) -> dict[str, str]:
     return {sid: a["slug"] for a, sid in zip(outras, atuais, strict=True) if sid}
 
 
-async def _atual_e_deixadas(app, agent: dict) -> tuple[str | None, frozenset[str]]:
+async def _atual_e_deixadas(app, agent: dict) -> tuple[str | None, frozenset[str], bool]:
     slug = agent["slug"]
     db = app.state.db
     runtime, do_banco, anterior = await asyncio.gather(
@@ -110,7 +116,7 @@ async def _atual_e_deixadas(app, agent: dict) -> tuple[str | None, frozenset[str
         # Se houve escrita depois da troca, volta a valer a regra de trava.
         if achada is not None and achada[1].st_mtime_ns // 1_000_000 <= deixada_em:
             deixadas |= {sid}
-    return atual, deixadas
+    return atual, deixadas, confirmada is not None
 
 
 async def _atual_da_linha(app, agent: dict) -> str | None:
@@ -158,19 +164,24 @@ async def get_conversas(
     filtro: Literal["todas", "estrela", "pendencia", "concluidas"] = "todas",
     q: str | None = Query(default=None, max_length=200),
     curtas: int = Query(default=0, ge=0, le=1),
+    limite: int = Query(default=20, ge=1, le=100),
+    cursor: str | None = Query(default=None, max_length=4096),
 ) -> ConversasResposta:
     agent = await _get_agent_or_404(request, slug)
     if not _eh_cc(agent):
+        if cursor is not None:
+            raise HTTPException(status_code=400, detail="Cursor inválido para este agente")
         return ConversasResposta(suportado=False, conversas=[], escondidas_curtas=0)
     pasta = _pasta_do_agente(request, agent)
     if pasta is None:
+        if cursor is not None:
+            raise HTTPException(status_code=400, detail="Cursor inválido para esta pasta")
         return _VAZIA_SUPORTADA
 
     db: GrupoBorgesDB = request.app.state.db
-    metas, (atual, deixadas), atuais_de_outras, anterior = await asyncio.gather(
+    metas, (atual, deixadas, confirmada), anterior = await asyncio.gather(
         db.conversa_meta_do_agente(slug),
         _atual_e_deixadas(request.app, agent),
-        _atuais_de_outras_linhas_vivas(request.app, slug),
         db.anterior_do_agente(slug),
     )
     # Excluída por fora do cockpit também some (o `DELETE` já apaga a linha).
@@ -178,24 +189,61 @@ async def get_conversas(
         anterior == atual or conversas.localizar(pasta, anterior) is None
     ):
         anterior = None
-    lista = await asyncio.to_thread(
-        conversas.listar,
-        pasta,
-        nomes=conversas.nomes_do_agente(agent),
-        metas=metas,
-        atual=atual,
-        atuais_de_outras=atuais_de_outras,
-        agora=time.time(),
-        deixadas=deixadas,
-        cwd_padrao=agent.get("workspace_path"),
-        anterior=anterior,
-    )
-    visiveis, escondidas = conversas.filtrar(lista, filtro=filtro, q=q, curtas=bool(curtas))
+    catalogo = request.app.state.conversas_catalogo
+    indexando = catalogo.indexando(slug, pasta)
+    agora = time.time()
+    nomes = conversas.nomes_do_agente(agent)
+    try:
+        pagina, escondidas, proximo = await asyncio.to_thread(
+            catalogo.pagina, slug, pasta, nomes=nomes,
+            metas=metas, atual=atual, anterior=anterior, agora=agora, filtro=filtro,
+            q=q, curtas=bool(curtas), limite=limite, cursor=cursor,
+            cwd_padrao=agent.get("workspace_path"),
+        )
+    except CursorInvalido as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except CursorDesatualizado as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    atuais_de_outras = await _atuais_de_outras_linhas_vivas(request.app, slug) if pagina or atual else {}
+    for item in pagina:
+        achada = conversas.localizar(pasta, item["id"])
+        if achada is None:
+            catalogo.notificar(slug, pasta)
+            raise HTTPException(status_code=409, detail="A lista mudou; reinicie a paginação")
+        st = achada[1]
+        dev, ino, tamanho, mtime, ctime = item.pop("_identidade")
+        if (st.st_dev, st.st_ino) != (dev, ino) or st.st_size < tamanho or (
+            st.st_size == tamanho and (st.st_mtime_ns, st.st_ctime_ns) != (mtime, ctime)
+        ):
+            catalogo.notificar(slug, pasta)
+            raise HTTPException(status_code=409, detail="A lista mudou; reinicie a paginação")
+        if st.st_size > tamanho:
+            catalogo.notificar(slug, pasta)
+            indexando = True
+        item["bloqueada"], item["bloqueada_por"] = conversas.trava(
+            item["id"], achada[1], atual=atual, atuais_de_outras=atuais_de_outras,
+            agora=agora, deixadas=deixadas,
+        )
+    conversa_atual = next((item for item in pagina if item["atual"]), None)
+    if conversa_atual is None and atual and tmux_driver._SESSION_ID_PATTERN.fullmatch(atual):
+        achada = conversas.localizar(pasta, atual)
+        # Sessão confirmada pode anteceder a criação do JSONL após /clear.
+        # Um ID antigo vindo do banco, sem arquivo, não vira uma conversa fantasma.
+        if achada is not None or confirmada:
+            st = achada[1] if achada is not None else None
+            conversa_atual = await asyncio.to_thread(
+                catalogo.item_atual, slug, pasta, atual, meta=metas.get(atual, {}),
+                nomes=nomes, cwd_padrao=agent.get("workspace_path"), agora=agora, st=st,
+            )
+            dono = atuais_de_outras.get(atual)
+            conversa_atual["bloqueada"] = bool(dono)
+            conversa_atual["bloqueada_por"] = dono
     return ConversasResposta(
-        suportado=True,
-        conversas=[ConversaItem(**c) for c in visiveis],
-        escondidas_curtas=escondidas,
-        anterior=anterior,
+        suportado=True, conversas=[ConversaItem(**c) for c in pagina],
+        escondidas_curtas=escondidas, anterior=anterior, proximo_cursor=proximo,
+        indexando=indexando or catalogo.indexando(slug, pasta),
+        erros_indexacao=catalogo.erros_indexacao(slug, pasta),
+        conversa_atual=ConversaItem(**conversa_atual) if conversa_atual is not None else None,
     )
 
 
@@ -213,9 +261,10 @@ async def post_estrela(
     request: Request, slug: str, session_id: str, pedido: EstrelaPedido
 ) -> EstrelaResposta:
     """Marca ou tira a ⭐. Vale também para a atual e a 🔒: guardar não mexe no arquivo."""
-    await _conversa_ou_404(request, slug, session_id)
+    _, pasta, _, _ = await _conversa_ou_404(request, slug, session_id)
     db: GrupoBorgesDB = request.app.state.db
     await db.marcar_estrela(slug, session_id, pedido.valor)
+    request.app.state.conversas_catalogo.notificar(slug, pasta)
     return EstrelaResposta(id=session_id, estrela=pedido.valor)
 
 
@@ -277,6 +326,7 @@ async def post_titulo(
 
 
 class MensagemLeitura(BaseModel):
+    id: str | None = None  # identidade opaca do registro/grupo no JSONL
     papel: Literal["rica", "agente"]
     texto: str
     em: int | None  # epoch ms
@@ -294,6 +344,8 @@ class LeituraResposta(BaseModel):
     iniciada_em: int | None  # epoch ms do primeiro registro com timestamp
     mensagens: list[MensagemLeitura]  # da mais antiga para a mais nova
     mais_antigas: bool  # ficou conversa antes das mensagens devolvidas
+    proximo_cursor: str | None = None
+    indexando: bool = False
 
 
 @router.get("/{slug}/conversas/{session_id}/leitura", response_model=LeituraResposta)
@@ -302,22 +354,32 @@ async def get_leitura(
     slug: str,
     session_id: str,
     limite: int = Query(default=conversas.LEITURA_PADRAO, ge=1, le=conversas.LEITURA_MAX),
+    cursor: str | None = Query(default=None, max_length=4096),
 ) -> LeituraResposta:
     """As últimas mensagens da conversa (fala do Rica e texto do agente), só do JSONL.
 
     Não toca no tmux nem na linha: olhar não é trocar. Sem ferramenta, sem
     pensamento e sem o rastro do `/clear` — a mesma régua do feed.
     """
-    agent, _, caminho, st = await _conversa_ou_404(request, slug, session_id)
+    try:
+        agent, pasta, caminho, st = await _conversa_ou_404(request, slug, session_id)
+    except HTTPException as exc:
+        if cursor is not None and exc.status_code == 404:
+            raise HTTPException(status_code=409, detail="Conversa indisponível; reinicie a leitura") from exc
+        raise
     db: GrupoBorgesDB = request.app.state.db
     meta = (await db.conversa_meta_do_agente(slug)).get(session_id) or {}
-    ficha, (mensagens, mais_antigas) = await asyncio.gather(
-        asyncio.to_thread(
-            conversas.ficha, caminho, st, session_id,
-            meta=meta, nomes=conversas.nomes_do_agente(agent),
-        ),
-        asyncio.to_thread(conversas.ler_fim, caminho, st, limite),
-    )
+    catalogo = request.app.state.conversas_catalogo
+    try:
+        ficha, (mensagens, proximo) = await asyncio.gather(
+            asyncio.to_thread(catalogo.ficha, slug, pasta, session_id, meta, conversas.nomes_do_agente(agent), caminho, st),
+            asyncio.to_thread(conversas_leitura.ler_pagina, caminho, st, limite,
+                              slug=slug, session_id=session_id, cursor=cursor),
+        )
+    except CursorInvalido as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except CursorDesatualizado as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     return LeituraResposta(
         id=session_id,
         **ficha,
@@ -326,7 +388,8 @@ async def get_leitura(
         concluida=bool(meta.get("concluida")),
         atualizada_em=st.st_mtime_ns // 1_000_000,
         mensagens=[MensagemLeitura(**m) for m in mensagens],
-        mais_antigas=mais_antigas,
+        mais_antigas=proximo is not None,
+        proximo_cursor=proximo,
     )
 
 
@@ -337,9 +400,14 @@ class ExcluirResposta(BaseModel):
 
 async def _livre_ou_409(app, agent: dict, session_id: str, st: os.stat_result) -> None:
     """409 se a conversa é a atual desta linha ou está 🔒 (régua do excluir e do retomar)."""
-    (atual, deixadas), atuais_de_outras = await asyncio.gather(
+    (atual, deixadas, _), atuais_de_outras = await asyncio.gather(
         _atual_e_deixadas(app, agent), _atuais_de_outras_linhas_vivas(app, agent["slug"])
     )
+    pasta = _pasta_no_app(app, agent)
+    achada = conversas.localizar(pasta, session_id) if pasta is not None else None
+    if achada is None or (achada[1].st_dev, achada[1].st_ino) != (st.st_dev, st.st_ino):
+        raise HTTPException(status_code=409, detail="O JSONL mudou; tente novamente")
+    st = achada[1]
     if session_id == atual:
         raise HTTPException(status_code=409, detail="É a conversa atual desta linha")
     bloqueada, dono = conversas.trava(
@@ -367,6 +435,7 @@ async def delete_conversa(request: Request, slug: str, session_id: str) -> Exclu
     except conversas.LixeiraFalhou as exc:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
     await request.app.state.db.apagar_conversa_meta(slug, session_id)
+    request.app.state.conversas_catalogo.notificar(slug, pasta)
     return ExcluirResposta(**feito)
 
 
@@ -783,6 +852,7 @@ async def _conduzir_retomar(
     op: operacao.Operacao,
     *,
     alvo: str,
+    st_alvo: os.stat_result,
     viva: bool,
     ocupado: bool,
     url_base: str,
@@ -806,6 +876,11 @@ async def _conduzir_retomar(
                 url_base=url_base, para="retomar",
             )
 
+        # Estacionar pode levar vários segundos: o alvo precisa continuar livre.
+        try:
+            await _livre_ou_409(app, agent, alvo, st_alvo)
+        except HTTPException as exc:
+            raise _Falha(str(exc.detail)) from exc
         operacao.avancar(op, "religando")
         # O gancho pode chegar antes da mudança do registro. Preserve o mtime
         # original inclusive se o /resume tocar o JSONL e for preciso religar.
@@ -979,7 +1054,7 @@ async def post_retomar(
 
     tarefa = asyncio.create_task(
         _conduzir_retomar(
-            request.app, agent, op, alvo=session_id, viva=viva, ocupado=ocupado,
+            request.app, agent, op, alvo=session_id, st_alvo=st, viva=viva, ocupado=ocupado,
             url_base=_url_da_api(request),
         )
     )
@@ -1070,42 +1145,14 @@ async def get_briefing(request: Request, slug: str, session_id: str) -> Briefing
 # ---------- aquecimento do cache da lista ----------
 
 
-async def aquecer_cache(app) -> None:
-    """Lê as conversas de todos os agentes uma vez, logo depois da subida da API.
-
-    Medido na VPS (F3): a primeira lista do Pavan depois de um restart levou
-    9,7 s com 171 arquivos; com o cache, 0,36 s. Roda em segundo plano, um
-    agente por vez, sem segurar o startup — quem abrir a lista no meio espera
-    a trava do parser, não paga a leitura duas vezes.
-    """
-    db: GrupoBorgesDB = app.state.db
-    inicio = time.monotonic()
-    total = 0
-    for agent in await db.list_agents():
-        if not _eh_cc(agent) or not agent.get("workspace_path"):
-            continue
-        pasta = _pasta_no_app(app, agent)
-        if pasta is None:
-            continue
-        try:
-            metas = await db.conversa_meta_do_agente(agent["slug"])
-            lista = await asyncio.to_thread(
-                conversas.listar,
-                pasta,
-                nomes=conversas.nomes_do_agente(agent),
-                metas=metas,
-                atual=None,
-                atuais_de_outras={},
-                agora=time.time(),
-                cwd_padrao=agent.get("workspace_path"),
-                com_pendencia=False,
-            )
-            total += len(lista)
-        except Exception as exc:  # noqa: BLE001 — aquecer é bônus, nunca derruba
-            logger.warning("conversas: aquecimento de %s falhou (%s)", agent["slug"], exc)
-    logger.info(
-        "conversas: cache aquecido, %d conversas em %.1fs", total, time.monotonic() - inicio
-    )
+async def pastas_do_catalogo(app):
+    pastas = []
+    for agent in await app.state.db.list_agents():
+        if _eh_cc(agent) and agent.get("workspace_path"):
+            pasta = _pasta_no_app(app, agent)
+            if pasta is not None:
+                pastas.append((agent["slug"], pasta))
+    return pastas
 
 
 async def voltar_por_copia(app, agent: dict, caminho: Path, ponto_id: str, corte: str) -> str:

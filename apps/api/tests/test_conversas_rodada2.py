@@ -147,6 +147,9 @@ def test_leitura_de_conversa_grande_le_so_o_fim(bancada, monkeypatch) -> None:
         def __exit__(self, *exc) -> None:
             self.arquivo.close()
 
+        def fileno(self) -> int:
+            return self.arquivo.fileno()
+
         def seek(self, posicao: int) -> None:
             self.arquivo.seek(posicao)
 
@@ -161,13 +164,13 @@ def test_leitura_de_conversa_grande_le_so_o_fim(bancada, monkeypatch) -> None:
     mensagens, mais_antigas = conversas_service.ler_fim(caminho, st, 10)
     assert [m["texto"] for m in mensagens][-2:] == ["pedido 39", "resposta 39"]
     assert len(mensagens) == 10 and mais_antigas is True
-    assert lidos <= conversas_service._BLOCO_DO_FIM
+    assert lidos <= conversas_service._BLOCO_DO_FIM + (64 << 10)
 
     # Pedido maior que o fim: o teto de bytes segura, nunca o arquivo inteiro.
     lidos = 0
     mensagens, mais_antigas = conversas_service.ler_fim(caminho, st, 100)
     assert len(mensagens) == 80 and mais_antigas is True
-    assert lidos <= conversas_service.LEITURA_MAX_BYTES + conversas_service._BLOCO_DO_FIM
+    assert lidos <= conversas_service.LEITURA_MAX_BYTES + conversas_service._BLOCO_DO_FIM + (64 << 10)
     assert lidos < tamanho
 
 

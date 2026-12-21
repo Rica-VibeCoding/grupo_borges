@@ -53,6 +53,7 @@ from routers import tts as tts_router
 from routers import tasks as tasks_router
 from routers import vps as vps_router
 from services import lateral
+from services.conversas_catalogo import CatalogoConversas
 from services.compressao import GZipCorpoInteiro
 
 
@@ -76,11 +77,14 @@ async def lifespan(app: FastAPI):
 
     app.state.tmux = TmuxDriver()
 
+    catalogo = CatalogoConversas(db)
+    app.state.conversas_catalogo = catalogo
     watcher = JsonlWatcher(
         claude_projects_dir=settings.claude_projects_dir,
         agents=config["agents"],
         db=db,
         backfill_current=settings.jsonl_backfill_current,
+        ao_mudar_jsonl=catalogo.notificar,
     )
     await watcher.start()
     app.state.watcher = watcher
@@ -134,9 +138,7 @@ async def lifespan(app: FastAPI):
         await uploads_sweeper.start()
     app.state.uploads_sweeper = uploads_sweeper
 
-    # Primeira lista de conversas depois do restart custava 9,7 s na VPS (F3):
-    # o cache do parser esquenta aqui, em segundo plano, sem segurar a subida.
-    aquecimento = asyncio.create_task(conversas_router.aquecer_cache(app))
+    catalogo.iniciar(lambda: conversas_router.pastas_do_catalogo(app))
     faxina_lateral = asyncio.create_task(
         lateral.faxinar_periodicamente(Path(settings.lateral_dir))
     )
@@ -146,7 +148,7 @@ async def lifespan(app: FastAPI):
     await agents_router.concluir_trocas_de_motor(app)
     await tela_agente_router.tela.servico.shutdown()
     await tela_agente_router.tela.pedidos.shutdown()
-    aquecimento.cancel()
+    await catalogo.parar()
     faxina_lateral.cancel()
     await asyncio.gather(faxina_lateral, return_exceptions=True)
     if uploads_sweeper is not None:

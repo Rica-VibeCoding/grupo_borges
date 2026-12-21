@@ -28,6 +28,7 @@ export const LinhaDeConversa = forwardRef<
       ref={ref}
       type="button"
       onClick={aoAbrir}
+      data-conversa={conversa.id}
       layout="position"
       layoutDependency={ordem}
       initial={{ opacity: 0 }}

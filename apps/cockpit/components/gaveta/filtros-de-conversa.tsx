@@ -10,6 +10,7 @@ import { motion } from 'motion/react';
 
 import { IconeBusca, IconeEstrela } from '../shell/icones';
 import type { FiltroDeConversa } from './conversas';
+import { PontoPendente } from './esqueleto';
 import { CALMA } from './ritmo-do-historico';
 
 const ITENS: { id: FiltroDeConversa; rotulo: string }[] = [
@@ -53,11 +54,14 @@ export function Busca({
   muda,
   dica = 'Buscar',
   descricao = 'Buscar no título ou na nota',
+  ocupado = false,
 }: {
   valor: string;
   muda: (v: string) => void;
   dica?: string;
   descricao?: string;
+  /** A busca foi ao servidor e ainda não voltou. */
+  ocupado?: boolean;
 }) {
   return (
     <label className="flex shrink-0 items-center" style={{ gap: 'var(--ck-space-2)', minHeight: 'var(--ck-touch-min)', padding: '0 var(--ck-space-4)', borderRadius: 'var(--ck-radius-pill)', background: 'var(--ck-gv-bloco)', color: 'var(--ck-text-secondary)' }}>
@@ -68,9 +72,11 @@ export function Busca({
         onChange={(e) => muda(e.target.value)}
         placeholder={dica}
         aria-label={descricao}
+        aria-busy={ocupado || undefined}
         className="min-w-0 flex-1 bg-transparent outline-none"
         style={{ fontSize: 'var(--ck-text-md)', color: 'var(--ck-text-primary)' }}
       />
+      {ocupado ? <PontoPendente /> : null}
     </label>
   );
 }

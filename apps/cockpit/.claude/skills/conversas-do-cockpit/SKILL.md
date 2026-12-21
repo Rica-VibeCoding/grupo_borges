@@ -1,6 +1,6 @@
 ---
 name: conversas-do-cockpit
-description: Lista de conversas do agente no cockpit — Nova conversa, Retomar ("Continuar esta"), estacionar (título + nota), briefing de retorno, trava 🔒 "Em uso em outro lugar", estrela/concluída/excluir. Usar quando o Rica falar de puxar conversa antiga, botão de continuar sumido, troca de conversa lenta, agente que voltou na conversa errada, ou Telegram/MCP que caiu depois de trocar de conversa.
+description: Histórico paginado do agente no cockpit — lista lenta, carregar conversas e mensagens anteriores, busca/favoritas, catálogo SQLite, Nova conversa, Retomar, estacionar, briefing e trava de uso. Usar quando o Rica falar de puxar conversa antiga, carregamento lento, botão de continuar sumido, troca de conversa ou Telegram/MCP que caiu após trocar.
 ---
 
 # conversas-do-cockpit
@@ -10,7 +10,7 @@ Desenho completo e histórico das fases: `docs/conversas/PLANO.md` (ler só quan
 ## Mapa
 
 - API: `apps/api/routers/conversas.py` — lista `GET /{slug}/conversas`, leitura `/{id}/leitura`, `POST /nova`, `POST /{id}/retomar`, `POST /estacionar` (o `scripts/estacionar.sh` chama), `GET /operacao` (fase da troca, a tela consulta a cada 2 s), `GET /{id}/briefing` (gancho SessionStart).
-- `services/conversas.py` (lista, trava), `services/operacao_conversa.py` (fases e prazos), `services/troca_claude.py` (nota pelo Haiku, `/resume` na sessão, limpeza de tarefas em segundo plano).
+- `services/conversas.py` (resumos, filtros e trava), `services/conversas_catalogo.py` (catálogo persistente), `services/conversas_cursor.py` (cursores), `services/conversas_leitura.py` (mensagens por página), `services/operacao_conversa.py` (fases e prazos), `services/troca_claude.py` (nota pelo Haiku, `/resume` na sessão, limpeza de tarefas em segundo plano).
 - Sessão viva: `services/claude_runtime.py` lê o `~/.claude/sessions/<pid>.json` do processo no pane (formato interno do CC: pode mudar de versão).
 
 ## Como a troca funciona (desde 17/12/2026)
@@ -26,8 +26,22 @@ Desenho completo e histórico das fases: `docs/conversas/PLANO.md` (ler só quan
 - **Mensagem chega e não vira turno depois da troca:** o CC às vezes deixa a fila parada (`enqueue` sem `dequeue` no fim do JSONL, agente ocioso; Bambu, 17/12). No Arsenal e no notebook, `maquina/fila_presa.py` (timer `fila-presa.timer`, 30 s) manda Esc, só com o agente ocioso, e grava a prova em `~/.local/state/cockpit-maquina/fila-presa/`; até 19/12 ele mirava `=sessao` em vez do pane e nunca agiu. A VPS recolhe só a do Arsenal, a cada 10 min (`daniel/scripts/fila-presa/recolher.sh`, timer de usuário `fila-presa-recolher.timer`) e avisa o Daniel. Up/Enter não entram: com a fila vazia, reenviariam a mensagem velha do histórico. Detalhe: `ze-shared/memory/shared_mensagem_no_meio_do_turno_nao_vira_turno.md`.
 - **`NO_COLOR=1` no ambiente do agente** pode impedir o driver de ver a caixa vazia e empurrar o Retomar para o caminho de religar (os agentes do Arsenal tiram a variável).
 
+## Histórico paginado
+
+- Lista e leitura: `limite=20` por padrão (máximo 100), `cursor` opaco, `proximo_cursor=null` no fim. A lista mantém **30 dias + favoritas**, não 30 conversas; busca por todas as palavras, sem distinguir caixa/acento, sobre título e nota do conjunto permitido.
+- `conversa_catalogo` no SQLite guarda resumo e posição lida do JSONL. O observador de arquivos avisa mudanças; reconciliação a cada 15 s recupera alterações perdidas. Importação inicial em lotes, sem bloquear a resposta. JSONL é a fonte; `conversa_meta` continua guardando escolhas do usuário.
+- `indexando` indica catálogo incompleto; `erros_indexacao` conta arquivos que falharam. Arquivo ilegível não impede os saudáveis. Conferir o registro `Catálogo de conversas` e permissões do arquivo antes de reiniciar ou apagar qualquer coisa. A reconciliação tenta recuperá-lo.
+- A resposta traz `conversa_atual` separada: não ocupa a página. O cliente antigo `fetchConversas` a mescla para os consumidores de “Em uso”; não é mais uma consulta à lista inteira.
+- Cursores são temporários: reiniciar a API os invalida. 400 = cursor inválido/expirado; 409 = lista ou arquivo mudou. A tela recomeça de modo limitado, sem perder de imediato as linhas já abertas. Acrescentar conteúdo ao fim mantém a posição da leitura; substituição/truncamento invalida o cursor.
+- Página de mensagens vazia **com cursor** não é fim: pode ser trecho só de ferramentas. A tela atravessa até 5 trechos e oferece “Continuar procurando”. IDs estáveis distinguem falas iguais.
+- Cliente: `components/gaveta/loja-do-historico.ts`, `loja-da-leitura.ts`, `paginas-do-historico.ts` e `usa-rolagem-do-historico.ts`. Dados e posição ficam separados por agente/filtro/busca; reabrir revalida sem esvaziar a tela.
+- Consultar somente a primeira página não precisa analisar todos os históricos. Pendências usam os resumos da página; o filtro explícito de pendências é a exceção. Retomar/excluir continuam conferindo a sessão viva no momento da ação.
+
+Referências: [SQLite — paginação por posição](https://www.sqlite.org/rowvalue.html) · [React — busca e armazenamento temporário de dados](https://react.dev/reference/react/useEffect#what-are-good-alternatives-to-data-fetching-in-effects).
+
 ## Testar e publicar
 
 - `cd apps/api && .venv/bin/python -m pytest -q tests/test_conversas_*.py`
-- Na tela: Canário no Arsenal, agente pouco usado (Fluyt Pós), cronometrar do clique ao cartão "Conversa retomada" e conferir que o PID do claude não mudou.
-- Publicar: restart do `cockpit-api` na VPS (porta 8002) e, no Arsenal, `bash ~/ars-build.sh` + restart do `cockpit-api` de lá.
+- Interface: `cd apps/cockpit && node --test components/gaveta/*.test.ts` e `pnpm exec tsc --noEmit`; cliente: `cd packages/cockpit-core && node --test src/*.test.ts`.
+- Na tela, Canário com `browser-harness`: lista em 3 páginas sem repetição, busca além da primeira página, favoritas/concluídas, mensagens anteriores sem salto e reabertura preservando posição. Confirmar o cartão atual enquanto a indexação acontece. Não retomar/excluir conversa real para testar; usar cenário descartável autorizado.
+- Publicação VPS: `cockpit-api` (8002) antes do front, depois `scripts/publicar-cockpit.sh`. Não compilar sobre `.next` em uso. Outros computadores têm publicação própria; não presumir que receberam a versão da VPS.

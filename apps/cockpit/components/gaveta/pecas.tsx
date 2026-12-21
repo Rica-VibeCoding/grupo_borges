@@ -179,7 +179,7 @@ export function Pilula({
       onClick={aoTocar}
       aria-label={descricao}
       aria-busy={ocupado}
-      className="ck-gv-pilula ck-veil flex flex-1 items-center justify-center overflow-hidden"
+      className="ck-gv-pilula ck-veil ck-foco-fio flex flex-1 items-center justify-center overflow-hidden"
       style={{
         gap: 'var(--ck-space-2)',
         minHeight: 'var(--ck-touch-min)',

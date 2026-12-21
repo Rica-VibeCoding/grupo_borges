@@ -1,11 +1,12 @@
 /**
  * A RÉGUA DO HISTÓRICO — sem React, sem DOM, sem rede (F9 das conversas).
  *
- * A lista vem inteira numa ida só (`GET /conversas`, filtro `todas`) e filtro e
- * busca rodam aqui, no aparelho. As concluídas são a exceção: a API não as
- * manda em `todas` (F14), e o filtro delas faz a sua própria ida. A frio o servidor leva ~10 s para ler os JSONL
- * do Pavan (relato da F3); voltar a ele a cada letra digitada seria esperar de
- * novo por um dado que já está na mão.
+ * Desde a paginação (lotes de 20), filtro e busca rodam no SERVIDOR: a lista
+ * inteira não está mais na mão (eram 137 conversas numa ida). O cache por
+ * filtro e busca e as páginas moram em `loja-do-historico.ts`; aqui ficam a
+ * régua de tempo, os textos e `casaBusca`, que decide se uma conversa mudada
+ * no aparelho entra numa busca já lida. `filtraConversas` segue como régua
+ * local para quem tem a lista inteira.
  */
 import type { Conversa } from '@grupo_borges/cockpit-core/api';
 

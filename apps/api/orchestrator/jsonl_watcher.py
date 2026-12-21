@@ -789,12 +789,14 @@ class JsonlWatcher:
         agents: list[dict],
         db,  # GrupoBorgesDB — não importamos pra evitar ciclo
         backfill_current: bool = False,
+        ao_mudar_jsonl=None,
     ) -> None:
         self._root = Path(claude_projects_dir)
         self._root_resolved = self._root.resolve() if self._root.exists() else self._root
         self._db = db
         self._agents = {agent["slug"]: agent for agent in agents}
         self._backfill_current = backfill_current
+        self._ao_mudar_jsonl = ao_mudar_jsonl
         self._catchup_paths: set[Path] = set()
         self._slug_by_encoded: dict[str, str] = _mapear_por_encoded(agents)
         self._offsets: dict[str, int] = {}
@@ -1002,6 +1004,12 @@ class JsonlWatcher:
                 await self._process_jsonl(path)
                 self._catchup_paths.discard(path)
             for change_type, raw_path in changes:
+                if self._ao_mudar_jsonl is not None:
+                    path = Path(raw_path)
+                    slug = self._slug_for_path(raw_path)
+                    if (slug is not None and path.parent.parent.resolve() == self._root_resolved
+                            and tmux_driver._SESSION_ID_PATTERN.fullmatch(path.stem)):
+                        self._ao_mudar_jsonl(slug, self._root / path.parent.name)
                 if change_type != Change.modified and not (self._backfill_current and change_type == Change.added):
                     continue
                 await self._process_jsonl(Path(raw_path))

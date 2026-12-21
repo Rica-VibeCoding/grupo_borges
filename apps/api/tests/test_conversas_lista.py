@@ -29,6 +29,7 @@ from routers import agents as agents_router
 from routers import conversas as conversas_router
 from services import claude_runtime
 from services import conversas as conversas_service
+from services.conversas_catalogo import CatalogoConversas
 
 FIXTURES = Path(__file__).parent / "fixtures" / "conversas"
 
@@ -103,6 +104,15 @@ def bancada(tmp_path: Path, monkeypatch):
     app.state.db = db
     app.state.agents_config = {"agents": agentes}
     app.state.settings = SimpleNamespace(claude_projects_dir=str(projects))
+    app.state.conversas_catalogo = CatalogoConversas(db)
+    app.state.indexar_nos_testes = True
+
+    @app.middleware("http")
+    async def catalogo_pronto(request, call_next):
+        if app.state.indexar_nos_testes and request.method == "GET" and "/conversas" in request.url.path:
+            for slug, pasta_agente in await conversas_router.pastas_do_catalogo(app):
+                await app.state.conversas_catalogo.reconciliar(slug, pasta_agente)
+        return await call_next(request)
     app.include_router(agents_router.router, prefix="/api/agents")
     app.include_router(conversas_router.router, prefix="/api/agents")
     return SimpleNamespace(
@@ -229,7 +239,7 @@ def test_sem_arquivo_mexido_pendencia_zero_e_filtro_pendencia_vem_vazio(bancada)
 
 def test_busca_no_titulo_e_na_nota_sem_acento(bancada) -> None:
     _meta(bancada, ID_PROMPT, nota="Faltou a migração do banco")
-    assert [c["id"] for c in _get(bancada, q="palavra senha")["conversas"]] == []
+    assert {c["id"] for c in _get(bancada, q="palavra senha")["conversas"]} == {ID_NOME, ID_PRIMEIRA}
     # ai-title de uma, primeira mensagem da outra.
     assert {c["id"] for c in _get(bancada, q="PALAVRA-SENHA")["conversas"]} == {
         ID_NOME, ID_PRIMEIRA,
@@ -269,7 +279,7 @@ def test_inventario_do_tmux_que_falha_trava_a_mais(bancada, monkeypatch) -> None
 
 def test_motor_que_nao_e_cc_devolve_suportado_false(bancada) -> None:
     corpo = _get(bancada, slug="hiro")
-    assert corpo == {"suportado": False, "conversas": [], "escondidas_curtas": 0, "anterior": None}
+    assert corpo == {"suportado": False, "conversas": [], "escondidas_curtas": 0, "anterior": None, "proximo_cursor": None, "indexando": False, "erros_indexacao": 0, "conversa_atual": None}
 
 
 def test_pasta_dividida_entre_agentes_nao_lista_para_nenhum(bancada) -> None:
@@ -284,7 +294,7 @@ def test_pasta_dividida_entre_agentes_nao_lista_para_nenhum(bancada) -> None:
 
 def test_agente_sem_pasta_devolve_lista_vazia(bancada) -> None:
     corpo = _get(bancada, slug="daniel")
-    assert corpo == {"suportado": True, "conversas": [], "escondidas_curtas": 0, "anterior": None}
+    assert corpo == {"suportado": True, "conversas": [], "escondidas_curtas": 0, "anterior": None, "proximo_cursor": None, "indexando": False, "erros_indexacao": 0, "conversa_atual": None}
 
 
 def test_slug_desconhecido_404(bancada) -> None:

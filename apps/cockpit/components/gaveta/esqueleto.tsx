@@ -66,3 +66,19 @@ export function MensagensEsqueleto() {
     </div>
   );
 }
+
+/** O ponto que respira ao lado do rótulo enquanto o lote pedido não chega: o
+ *  rótulo fica (botão ocupado não troca de nome); parado com movimento reduzido. */
+export function PontoPendente() {
+  const parado = useReducedMotion();
+  return (
+    <motion.span
+      aria-hidden
+      className="inline-block shrink-0"
+      style={{ width: '6px', height: '6px', borderRadius: 'var(--ck-radius-pill)', background: 'currentColor' }}
+      initial={{ opacity: 1 }}
+      animate={parado ? { opacity: 0.7 } : { opacity: [1, 0.35, 1] }}
+      transition={parado ? { duration: 0 } : RESPIRO_DO_ESQUELETO}
+    />
+  );
+}
