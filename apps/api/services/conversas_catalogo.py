@@ -304,7 +304,10 @@ class CatalogoConversas:
         limite,
         cursor,
         cwd_padrao,
+        prazo_pendencia=None,
     ):
+        if prazo_pendencia is None:
+            prazo_pendencia = time.monotonic() + briefing_retorno.ORCAMENTO_PENDENCIA_S
         contexto = ["lista", slug, str(pasta), filtro, conversas._normalizar(q or ""), curtas]
         estado = decodificar(cursor, contexto) if cursor is not None else None
         with self.db._connect() as conn:
@@ -364,7 +367,11 @@ class CatalogoConversas:
                 # sobre os candidatos do catálogo, antes da paginação.
                 candidatos, _ = conversas.filtrar(itens, filtro="todas", q=q, curtas=True)
                 resumos = self._resumos_para(conn, slug, pasta, candidatos)
-                self._enriquecer_pendencias(candidatos, resumos, cwd_padrao, agora)
+                self._enriquecer_pendencias(candidatos, resumos, cwd_padrao, agora, prazo_pendencia)
+                if any(item["pendencia"] is None for item in candidatos):
+                    raise briefing_retorno.PendenciasIndisponiveis(
+                        "Não foi possível verificar todas as pendências no Git; tente novamente"
+                    )
             visiveis, escondidas = conversas.filtrar(itens, filtro=filtro, q=q, curtas=curtas)
             chaves = [(c["atualizada_em"], c["id"]) for c in visiveis]
             if estado:
@@ -397,7 +404,9 @@ class CatalogoConversas:
             fronteira = (ultimo["atualizada_em"], ultimo["id"])
             restantes = [chave for chave in chaves if chave < fronteira]
             proximo = codificar(contexto, dict(revisao=_revisao(restantes), chave=fronteira))
-        self._enriquecer_pendencias(sem_pendencia, resumos_pagina, cwd_padrao, agora)
+        self._enriquecer_pendencias(
+            sem_pendencia, resumos_pagina, cwd_padrao, agora, prazo_pendencia
+        )
         return pagina, escondidas, proximo
 
     @staticmethod
@@ -414,14 +423,16 @@ class CatalogoConversas:
         }
 
     @staticmethod
-    def _enriquecer_pendencias(itens, resumos, cwd_padrao, agora):
+    def _enriquecer_pendencias(itens, resumos, cwd_padrao, agora, prazo):
         for item in itens:
             resumo, ate = resumos[item["id"]]
             item["pendencia"] = briefing_retorno.pendencia(
-                conversas._absolutos(resumo, cwd_padrao), ate=ate, agora=agora
+                conversas._absolutos(resumo, cwd_padrao), ate=ate, agora=agora, prazo=prazo
             )
 
-    def item_atual(self, slug, pasta, session_id, *, meta, nomes, cwd_padrao, agora, st):
+    def item_atual(
+        self, slug, pasta, session_id, *, meta, nomes, cwd_padrao, agora, st, prazo_pendencia=None
+    ):
         """Ficha rápida da atual, mesmo fora da janela ou ainda sem JSONL pronto."""
         with self.db._connect() as conn:
             row = conn.execute(
@@ -438,8 +449,13 @@ class CatalogoConversas:
         titulo, origem = conversas._titulo(session_id, resumo, meta, nomes)
         pendencia = None
         if valido and row["pronto"]:
+            if prazo_pendencia is None:
+                prazo_pendencia = time.monotonic() + briefing_retorno.ORCAMENTO_PENDENCIA_S
             pendencia = briefing_retorno.pendencia(
-                conversas._absolutos(resumo, cwd_padrao), ate=st.st_mtime, agora=agora
+                conversas._absolutos(resumo, cwd_padrao),
+                ate=st.st_mtime,
+                agora=agora,
+                prazo=prazo_pendencia,
             )
         return dict(
             id=session_id,

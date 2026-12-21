@@ -271,7 +271,7 @@ def test_pendencias_so_pagina_exceto_filtro(bancada, monkeypatch):
         _criar(bancada.pasta, i, texto="Pendências")
     chamadas = []
 
-    def pendencia(arquivos, *, ate, agora):
+    def pendencia(arquivos, *, ate, agora, prazo=None):
         chamadas.append(ate)
         return 1
 
@@ -469,3 +469,138 @@ def test_ids_de_mensagens_iguais_e_grupo_estaveis_em_paginas(bancada):
         nova = client.get(url, params={"limite": 1}).json()["mensagens"][0]
         assert nova["id"] == mensagens[-1]["id"]
         assert nova["texto"] == "igual\n\ncontinuação"
+
+
+def test_git_lento_nao_segura_lista_nem_atual_e_cache_recupera(bancada, tmp_path, monkeypatch):
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    from services import briefing_retorno
+
+    # Três repos diferentes, como no Bambu. Dois na página e o terceiro na
+    # conversa atual fora da página. Nenhum comando git real nesta regressão.
+    raizes = [tmp_path / f"repo-{i}" for i in range(3)]
+    caminhos = []
+    for raiz in raizes:
+        raiz.mkdir()
+        (raiz / ".git").mkdir()
+        arquivo = raiz / "editado.txt"
+        arquivo.write_text("pendente")
+        caminhos.append(str(arquivo))
+
+    def conversa(i, arquivos, quando):
+        caminho = _criar(bancada.pasta, i, texto="Git lento", quando=quando)
+        with caminho.open("a") as f:
+            f.write(
+                _linha(
+                    {
+                        "type": "file-history-snapshot",
+                        "snapshot": {
+                            "trackedFileBackups": {arquivo: {} for arquivo in arquivos},
+                        },
+                    }
+                )
+            )
+        os.utime(caminho, (quando, quando))
+        return caminho
+
+    agora = time.time()
+    pagina = conversa(800, caminhos[:2], agora)
+    atual = conversa(801, caminhos[2:], agora - 10)
+    bancada.atuais["pavan"] = atual.stem
+    asyncio.run(bancada.app.state.conversas_catalogo.reconciliar("pavan", bancada.pasta))
+    bancada.app.state.indexar_nos_testes = False
+    liberar = threading.Event()
+    chamadas = []
+    prazos = []
+    original = briefing_retorno.pendencia
+
+    def ler_status(raiz):
+        chamadas.append(raiz)
+        assert liberar.wait(timeout=3), "a regressão não deve aguardar Git na rota"
+        return briefing_retorno._Status({"editado.txt": " M"}, ())
+
+    def pendencia(*args, **kwargs):
+        prazos.append(kwargs["prazo"])
+        return original(*args, **kwargs)
+
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        monkeypatch.setattr(briefing_retorno, "_executor_status", executor)
+        monkeypatch.setattr(briefing_retorno, "_status", {})
+        monkeypatch.setattr(briefing_retorno, "_em_consulta", {})
+        monkeypatch.setattr(briefing_retorno, "_ler_status", ler_status)
+        monkeypatch.setattr(briefing_retorno, "pendencia", pendencia)
+        monkeypatch.setattr(briefing_retorno, "ORCAMENTO_PENDENCIA_S", 0.1)
+        try:
+            with TestClient(bancada.app) as client:
+                inicio = time.monotonic()
+                resposta = _lista(client, limite=1, q="git lento")
+                assert time.monotonic() - inicio < 1.0
+                assert resposta.status_code == 200
+                corpo = resposta.json()
+                assert _ids(corpo) == [pagina.stem]
+                assert corpo["conversas"][0]["pendencia"] is None
+                assert corpo["conversa_atual"]["id"] == atual.stem
+                assert corpo["conversa_atual"]["pendencia"] is None
+                assert len(prazos) == 2 and prazos[0] == prazos[1]
+                with briefing_retorno._trava:
+                    futuros = dict(briefing_retorno._em_consulta)
+                assert set(futuros) == {str(raiz) for raiz in raizes}
+                # Outra requisição e o filtro não duplicam processos Git.
+                assert _lista(client, limite=1, q="git lento").status_code == 200
+                filtro = _lista(client, filtro="pendencia", q="git lento")
+                assert filtro.status_code == 503 and "Git" in filtro.json()["detail"]
+                with briefing_retorno._trava:
+                    assert briefing_retorno._em_consulta == futuros
+                liberar.set()
+                for futuro in futuros.values():
+                    futuro.result(timeout=3)
+                assert set(chamadas) == set(raizes) and len(chamadas) == 3
+                pronta = _lista(client, limite=1, q="git lento").json()
+                assert pronta["conversas"][0]["pendencia"] == 2
+                assert pronta["conversa_atual"]["pendencia"] == 1
+                filtro = _lista(client, filtro="pendencia", q="git lento")
+                assert filtro.status_code == 200 and _ids(filtro.json()) == [
+                    pagina.stem,
+                    atual.stem,
+                ]
+        finally:
+            liberar.set()
+
+
+def test_git_indisponivel_nao_e_pendencia_zero(bancada, tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+
+    from services import briefing_retorno
+
+    raiz = tmp_path / "repo-indisponivel"
+    raiz.mkdir()
+    (raiz / ".git").mkdir()
+    caminho = _criar(bancada.pasta, 802, texto="Git indisponível")
+    with caminho.open("a") as f:
+        f.write(
+            _linha(
+                {
+                    "type": "file-history-snapshot",
+                    "snapshot": {
+                        "trackedFileBackups": {str(raiz / "arquivo.txt"): {}},
+                    },
+                }
+            )
+        )
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        monkeypatch.setattr(briefing_retorno, "_executor_status", executor)
+        monkeypatch.setattr(briefing_retorno, "_status", {})
+        monkeypatch.setattr(briefing_retorno, "_em_consulta", {})
+        monkeypatch.setattr(briefing_retorno, "_ler_status", lambda raiz: None)
+        with TestClient(bancada.app) as client:
+            resposta = _lista(client, q="git indisponivel")
+            assert resposta.status_code == 200
+            assert resposta.json()["conversas"][0]["pendencia"] is None
+            assert _lista(client, filtro="pendencia", q="git indisponivel").status_code == 503
+        # O briefing força a leitura até quando a sonda terminou após o instante
+        # usado pelo chamador, portanto o cache pode ter uma data mais recente.
+        monkeypatch.setattr(
+            briefing_retorno, "_ler_status", lambda raiz: briefing_retorno._Status({}, ())
+        )
+        assert briefing_retorno.status_do_repo(raiz, time.time() - 1, ttl=0) is not None

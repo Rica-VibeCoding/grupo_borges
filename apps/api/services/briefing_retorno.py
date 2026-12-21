@@ -9,8 +9,9 @@ viram repositório por repositório, e o git responde duas perguntas:
 - **briefing**: os commits que tocaram esses arquivos desde a última atividade
   da conversa, mais os que seguem sem commit. No máximo 25 linhas.
 
-O `git status` de cada repositório fica em cache por 30 s: a lista conta a
-pendência de todas as conversas da janela com um `git status` por repo.
+O `git status` de cada repositório fica em cache por 30 s. A lista tem um
+orçamento compartilhado de espera pelo cache; consultas lentas prosseguem
+em segundo plano, com uma sonda por repo. O briefing pode forçar nova leitura.
 """
 from __future__ import annotations
 
@@ -18,6 +19,8 @@ import logging
 import os
 import subprocess
 import threading
+import time
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -26,6 +29,9 @@ from zoneinfo import ZoneInfo
 logger = logging.getLogger(__name__)
 
 TTL_STATUS_S = 30.0
+#: Orçamento único de espera pelo Git em uma resposta de histórico.
+ORCAMENTO_PENDENCIA_S = 0.25
+_MAX_STATUS_PENDENTES = 4
 #: Folga entre a última escrita do arquivo e a do JSONL: o CC grava a linha da
 #: ferramenta um instante depois de escrever o arquivo.
 FOLGA_AUTORIA_S = 60.0
@@ -40,7 +46,7 @@ FUSO = "America/Sao_Paulo"
 _ZONA = ZoneInfo(FUSO)
 #: `format-local` + `TZ` no ambiente: o `git log` data no fuso de Brasília, não
 #: no fuso de quem fez o commit.
-_GIT_ENV = {**os.environ, "TZ": FUSO}
+_GIT_ENV = {**os.environ, "TZ": FUSO, "GIT_OPTIONAL_LOCKS": "0"}
 
 
 @dataclass(frozen=True)
@@ -61,6 +67,12 @@ class _Status:
 _raizes: dict[str, Path | None] = {}
 _status: dict[str, tuple[float, _Status | None]] = {}
 _trava = threading.Lock()
+_executor_status = ThreadPoolExecutor(max_workers=1, thread_name_prefix="conversas-git")
+_em_consulta: dict[str, Future[_Status | None]] = {}
+
+
+class PendenciasIndisponiveis(RuntimeError):
+    """O filtro de pendências precisa de dados completos do Git."""
 
 
 def _git(raiz: Path, *args: str) -> str | None:
@@ -129,12 +141,42 @@ def _ler_status(raiz: Path) -> _Status | None:
     return _Status(sujos=sujos, pastas_novas=tuple(pastas))
 
 
-def status_do_repo(raiz: Path, agora: float, *, ttl: float = TTL_STATUS_S) -> _Status | None:
+def _atualizar_status(raiz: Path) -> _Status | None:
+    chave = str(raiz)
+    try:
+        lido = _ler_status(raiz)
+    except Exception:
+        logger.exception("briefing: falha ao consultar status de %s", raiz)
+        lido = None
+    with _trava:
+        _status[chave] = (time.time(), lido)
+        _em_consulta.pop(chave, None)
+    return lido
+
+
+def status_do_repo(
+    raiz: Path, agora: float, *, ttl: float = TTL_STATUS_S, prazo: float | None = None,
+) -> _Status | None:
     chave = str(raiz)
     with _trava:
         guardado = _status.get(chave)
-    if guardado is not None and agora - guardado[0] < ttl:
-        return guardado[1]
+        if ttl > 0 and guardado is not None and agora - guardado[0] < ttl:
+            return guardado[1]
+        if prazo is not None:
+            futuro = _em_consulta.get(chave)
+            if futuro is None:
+                # Um Git lento por vez, com fila limitada e a mesma consulta
+                # compartilhada pelas conversas/requisições do repositório.
+                if len(_em_consulta) >= _MAX_STATUS_PENDENTES:
+                    return None
+                futuro = _executor_status.submit(_atualizar_status, raiz)
+                _em_consulta[chave] = futuro
+    if prazo is not None:
+        try:
+            return futuro.result(timeout=max(0.0, prazo - time.monotonic()))
+        except TimeoutError:
+            # A sonda continua no executor e preenche o cache ao terminar.
+            return None
     lido = _ler_status(raiz)
     with _trava:
         _status[chave] = (agora, lido)
@@ -148,16 +190,18 @@ def _mtime(caminho: Path) -> float | None:
         return None
 
 
-def pendencia(arquivos: list[str], *, ate: float, agora: float) -> int:
+def pendencia(arquivos: list[str], *, ate: float, agora: float, prazo: float | None = None) -> int | None:
     """Arquivos da conversa sem commit cuja última escrita é dela.
 
     `ate` é o mtime do JSONL. Arquivo apagado (sem mtime) conta: sumir também
-    é mudança sem commit.
+    é mudança sem commit. None indica que algum status ainda é desconhecido.
     """
     total = 0
+    incompleto = False
     for raiz, relativos in por_repo(arquivos).items():
-        status = status_do_repo(raiz, agora)
+        status = status_do_repo(raiz, agora, prazo=prazo)
         if status is None:
+            incompleto = True
             continue
         for relativo in relativos:
             if status.codigo(relativo) is None:
@@ -165,7 +209,7 @@ def pendencia(arquivos: list[str], *, ate: float, agora: float) -> int:
             escrito = _mtime(raiz / relativo)
             if escrito is None or escrito <= ate + FOLGA_AUTORIA_S:
                 total += 1
-    return total
+    return None if incompleto else total
 
 
 def _quando(epoch: float, agora: float) -> str:

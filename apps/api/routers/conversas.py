@@ -193,17 +193,20 @@ async def get_conversas(
     indexando = catalogo.indexando(slug, pasta)
     agora = time.time()
     nomes = conversas.nomes_do_agente(agent)
+    prazo_pendencia = time.monotonic() + briefing_retorno.ORCAMENTO_PENDENCIA_S
     try:
         pagina, escondidas, proximo = await asyncio.to_thread(
             catalogo.pagina, slug, pasta, nomes=nomes,
             metas=metas, atual=atual, anterior=anterior, agora=agora, filtro=filtro,
             q=q, curtas=bool(curtas), limite=limite, cursor=cursor,
-            cwd_padrao=agent.get("workspace_path"),
+            cwd_padrao=agent.get("workspace_path"), prazo_pendencia=prazo_pendencia,
         )
     except CursorInvalido as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except CursorDesatualizado as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except briefing_retorno.PendenciasIndisponiveis as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
     atuais_de_outras = await _atuais_de_outras_linhas_vivas(request.app, slug) if pagina or atual else {}
     for item in pagina:
         achada = conversas.localizar(pasta, item["id"])
@@ -234,6 +237,7 @@ async def get_conversas(
             conversa_atual = await asyncio.to_thread(
                 catalogo.item_atual, slug, pasta, atual, meta=metas.get(atual, {}),
                 nomes=nomes, cwd_padrao=agent.get("workspace_path"), agora=agora, st=st,
+                prazo_pendencia=prazo_pendencia,
             )
             dono = atuais_de_outras.get(atual)
             conversa_atual["bloqueada"] = bool(dono)
