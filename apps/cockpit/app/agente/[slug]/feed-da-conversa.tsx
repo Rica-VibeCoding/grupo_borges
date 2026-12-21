@@ -12,7 +12,7 @@
 // `components/feed/**` é território do Hiro (cockpit-v2-ownership.md §2) —
 // este arquivo só CONSOME o que já é público de lá, nunca edita.
 
-import { memo, useEffect, useMemo, useReducer, useRef } from 'react';
+import { memo, useEffect, useMemo, useReducer, useRef, useSyncExternalStore } from 'react';
 
 import { ehMensagemResumoCompact } from '@grupo_borges/cockpit-core/chat-payload-classifier';
 import type { AgentStatus } from '@grupo_borges/cockpit-core/cockpit-types';
@@ -29,7 +29,7 @@ import { topoDoFeed } from '@/components/feed/topo-do-feed';
 import { decideVazio } from '@/lib/decide-vazio.ts';
 import { usaCompact } from '@/lib/compact';
 import { usaPaneDoCompact } from '@/lib/usa-pane-do-compact';
-import { publicaTurnoVivo, turnoVivoDe } from '@/lib/turno-vivo.ts';
+import { assinaTurnoVivo, esqueceTurno, leTurno, publicaFeed, turnoVivoDe } from '@/lib/turno-vivo.ts';
 import {
   publicaEscritaViva,
   saindoOutputNoFim,
@@ -161,35 +161,22 @@ const FeedClaudeCode = memo(function FeedClaudeCode({
   // duas fontes mora em `linha-viva-da-conversa.ts`.
   const desdeMs = useMemo(() => desdeDaLinhaViva(messages), [messages]);
   const vencida = usaLinhaVivaVencida(desdeMs);
-  // O GRUPO NUNCA PRESO EM "RODANDO": ferramenta sem resultado de turno que
-  // já acabou vira interrompida (`orfas-do-turno.ts`). Mesmas guardas do turno
-  // vivo abaixo — prazo e desligamento visto pela frota.
-  const turnoAcabou = !(isRunning && !vencida && statusDaFrota !== 'offline');
+  const assina = useMemo(() => (fn: () => void) => assinaTurnoVivo(agentSlug, fn), [agentSlug]);
+  const turno = useSyncExternalStore(assina, () => leTurno(agentSlug), () => undefined);
+  // Publica só a leitura local. O Stop global fecha o feed sem virar
+  // um falso fim no JSONL que impediria a chegada do próximo turno.
+  const local = { isRunning, vencida, statusDaFrota };
+  const vivoNoLog = turnoVivoDe(local);
+  const turnoVivo = turnoVivoDe({ ...local, turno });
   const lookupDoFeed = useMemo(
-    () => encerraOrfas(messages, lookup, turnoAcabou),
-    [messages, lookup, turnoAcabou],
+    () => encerraOrfas(messages, lookup, !turnoVivo),
+    [messages, lookup, turnoVivo],
   );
 
-  // O FREIO BEBE DA MESMA ÁGUA QUE O "PENSANDO", e a terceira rodada de 15/08
-  // foi aprender que "mesma fonte" não bastava: eu publicava `isRunning` CRU,
-  // enquanto a linha viva o consome com prazo e com corte por frota. Resultado
-  // medido pelo Daniel no canarinho — `Pensando=False` e `■=True` na mesma tela,
-  // com o agente `status=ocioso`. Duas afirmações contraditórias a três
-  // centímetros uma da outra, que é exatamente o que este módulo veio consertar.
-  //
-  // `isRunning` conta o que o log conta, e turno que morre sem despedida não
-  // escreve o fim: fica de pé para sempre. As mesmas duas guardas da linha viva
-  // resolvem — o prazo (`vencida`) e o desligamento visto pela frota.
-  //
-  // O que NÃO entra aqui, e é a única diferença entre as duas réguas, é o
-  // `trabalhoEmVooNoFim`: ele silencia a linha viva quando o último item do feed
-  // já está no gerúndio, para não dizer "pensando" duas vezes. Ali é redundância
-  // de texto; aqui seria apagar o freio no instante em que o agente mais está
-  // trabalhando.
+  useEffect(() => () => esqueceTurno(agentSlug), [agentSlug, geracao]);
   useEffect(() => {
-    publicaTurnoVivo(agentSlug, isRunning && !vencida && statusDaFrota !== 'offline');
-    return () => publicaTurnoVivo(agentSlug, false);
-  }, [agentSlug, isRunning, vencida, statusDaFrota]);
+    publicaFeed(agentSlug, sessaoResolvida ?? '', messages, vivoNoLog);
+  }, [agentSlug, geracao, sessaoResolvida, messages, vivoNoLog]);
 
   // PENSAR E EXECUTAR SÃO CARAS DIFERENTES. O freio acima só quer saber se há
   // turno em voo; a bolinha do composer precisa da distinção, porque é ela que
@@ -198,10 +185,10 @@ const FeedClaudeCode = memo(function FeedClaudeCode({
   // output: a MESMA que escolhe entre a linha "Executando" e a "Pensando".
   useEffect(() => {
     const produzindo =
-      isRunning && !vencida && statusDaFrota !== 'offline' && saindoOutputNoFim(itensBase, lookupDoFeed);
+      turnoVivo && saindoOutputNoFim(itensBase, lookupDoFeed);
     publicaEscritaViva(agentSlug, produzindo);
     return () => publicaEscritaViva(agentSlug, false);
-  }, [agentSlug, isRunning, vencida, statusDaFrota, itensBase, lookupDoFeed]);
+  }, [agentSlug, turnoVivo, itensBase, lookupDoFeed]);
 
   // A TROCA DE CONVERSA (F13): o turno do cockpit vira uma linha, o marco
   // costura as duas conversas, e durante a troca a lista fecha com "trocando".
@@ -227,13 +214,12 @@ const FeedClaudeCode = memo(function FeedClaudeCode({
   // A LINHA DO AGORA substitui a linha viva (02/10): a esfera fica sempre no
   // fim do feed, e a frase ao lado diz o que ele faz. As guardas são as do
   // turno vivo acima — prazo e desligamento visto pela frota.
-  const turnoVivo = turnoVivoDe({ isRunning, vencida, statusDaFrota });
   const estadoAgora = estadoDoAgora({
     status: statusDaFrota ?? undefined,
-    turnoVivo,
-    produzindo: turnoVivo && saindoOutputNoFim(itensBase, lookupDoFeed),
+    turnoVivo: turno?.vivo,
+    produzindo: turno?.vivo === true && turnoVivo && saindoOutputNoFim(itensBase, lookupDoFeed),
     // Sem o prazo de 5 min: esperar o Rica não vence (`orfas-do-turno.ts`).
-    esperandoRica: isRunning && pedeAoRicaNoFim(itensBase, lookupDoFeed),
+    esperandoRica: isRunning && (turno?.vivo !== false || turno.expirou) && pedeAoRicaNoFim(itensBase, lookupDoFeed),
   });
   // O lookup do FEED, com a régua das órfãs: passo que o feed já mostra
   // interrompido não pode seguir "em voo" na linha do agora.

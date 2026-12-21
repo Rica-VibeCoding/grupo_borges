@@ -90,7 +90,10 @@ def projeta_atividade(evento: dict) -> dict:
     if kind in ("jsonl:user", "jsonl:assistant"):
         dados["activity"] = _atividade_mensagem(payload)
     elif kind == "jsonl:system":
-        dados["activity"] = "ocioso" if payload.get("subtype") == "turn_duration" else None
+        sidechain = payload.get("isSidechain") is True or payload.get("is_sidechain") is True
+        dados["activity"] = (
+            "ocioso" if payload.get("subtype") == "turn_duration" and not sidechain else None
+        )
 
     body = payload["body"] if isinstance(payload.get("body"), dict) else payload
     item = body["item"] if isinstance(body.get("item"), dict) else {}

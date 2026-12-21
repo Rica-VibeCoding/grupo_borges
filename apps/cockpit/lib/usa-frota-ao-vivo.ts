@@ -3,8 +3,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { AgentActivityOverride, FleetResponse } from '@grupo_borges/cockpit-core/cockpit-types';
+import { publicaTurnoVivo } from './turno-vivo';
 import {
-  ACTIVE_STATES,
   ACTIVITY_MIN_VISIBLE_MS,
   activityFromTaskEvent,
   applyActivityOverrides,
@@ -60,6 +60,7 @@ export function useFrotaAoVivo(initialFleet: FleetResponse): FleetResponse {
     let pollTimer: ReturnType<typeof setTimeout> | null = null;
     let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
     let reconnectAttempt = 0;
+    let cursor = 0;
     let ultimaReleituraPorEvento: number | null = null;
     let assentouTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -100,17 +101,22 @@ export function useFrotaAoVivo(initialFleet: FleetResponse): FleetResponse {
       let event: EventoFrota;
       try { event = JSON.parse(raw); } catch { return false; }
       if (typeof event?.id !== 'number' || !event.agent_slug) return false;
+      if (event.id <= cursor) return false;
+      cursor = event.id;
       if (typeof event.kind !== 'string') event.kind = fallbackKind;
       const slug = event.agent_slug;
       const activity = activityFromTaskEvent(event);
       if (!activity) return false;
       const statusNoSnapshot = fleetRef.current.agents
         .find((agent) => agent.slug === slug)?.status;
+      const inicio = ['hook:UserPromptSubmit', 'UserPromptSubmit', 'tara.exec.started'].includes(event.kind);
+      if (activity === 'ocioso' || (activity === 'trabalhando' &&
+        (inicio || event.kind.startsWith('jsonl:') || event.kind === 'hook:PreToolUse'))) {
+        publicaTurnoVivo(slug, activity === 'trabalhando', event.id, undefined, inicio);
+      }
       setOverrides((current) => {
         const now = Date.now();
         const existing = current[slug];
-        const downgrade = existing && ACTIVE_STATES.includes(existing.state) && activity === 'ocioso';
-        if (existing && existing.visible_until_ms > now && downgrade) return current;
         return {
           ...pruneActivityOverrides(current, now),
           [slug]: {
@@ -128,7 +134,7 @@ export function useFrotaAoVivo(initialFleet: FleetResponse): FleetResponse {
     const handlers: Array<[string, EventListener]> = FLEET_SSE_EVENT_KINDS.map((kind) => [
       kind,
       ((event: MessageEvent) => {
-        if (ingest(event.data, kind)) refetchPorEvento();
+        if (event.currentTarget === source && ingest(event.data, kind)) refetchPorEvento();
       }) as EventListener,
     ]);
     const closeSource = () => {
@@ -138,7 +144,9 @@ export function useFrotaAoVivo(initialFleet: FleetResponse): FleetResponse {
     const connect = () => {
       if (!alive) return;
       closeSource();
-      const nextSource = new EventSource('/api/stream?projecao=atividade');
+      // O back aceita since_id. Um EventSource novo perde o Last-Event-ID.
+      const desde = cursor ? `&since_id=${cursor}` : '';
+      const nextSource = new EventSource('/api/stream?projecao=atividade' + desde);
       source = nextSource;
       nextSource.addEventListener('open', () => {
         if (source !== nextSource) return;

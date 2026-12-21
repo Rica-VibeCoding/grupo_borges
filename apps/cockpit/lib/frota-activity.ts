@@ -122,6 +122,7 @@ export function activityFromTaskEvent(event: EventoFrota): AgentActivityState | 
     return efeito ? 'trabalhando' : 'ocioso';
   }
   if (event.kind === 'jsonl:system' && event.payload?.subtype === 'turn_duration') {
+    if (event.payload.isSidechain === true || event.payload.is_sidechain === true) return null;
     return 'ocioso';
   }
   return activityFromNamedEvent(event.kind);

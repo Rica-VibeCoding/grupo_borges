@@ -32,7 +32,7 @@ describe('estadoDaBolinha', () => {
   });
 
   it('a frota sozinha também acende, quando o stream ainda não abriu', () => {
-    assert.equal(estadoDaBolinha({ ...PARADO, status: 'trabalhando' }), 'pensando');
+    assert.equal(estadoDaBolinha({ ...PARADO, status: 'trabalhando', turnoVivo: undefined }), 'pensando');
   });
 
   it('executar é caso particular de estar em turno, e ganha do pensar', () => {

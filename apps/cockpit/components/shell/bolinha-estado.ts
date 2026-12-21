@@ -29,7 +29,7 @@ export type EntradaDaBolinha = {
   /** `status` do agente em `/api/fleet`; `undefined` = a frota ainda não respondeu. */
   status: AgentStatus | undefined;
   /** `isRunning` do stream, publicado pelo feed. */
-  turnoVivo: boolean;
+  turnoVivo: boolean | undefined;
   /** Tem output saindo no fim do feed — ferramenta em voo OU texto crescendo
    *  (`lib/escrita-viva.ts`). É a mesma régua que escolhe entre a linha
    *  "Executando <cmd>" e a "Pensando há 12 s". */
@@ -67,6 +67,6 @@ export function estadoDaBolinha({
   // está rodando ferramenta ou escrevendo não pode ficar com cara de quem
   // ainda pensa — e é aí que o turno passa quase todo o tempo.
   if (produzindo) return 'executando';
-  if (turnoVivo || status === 'trabalhando') return 'pensando';
+  if (turnoVivo ?? status === 'trabalhando') return 'pensando';
   return ouvindo ? 'ouvindo' : 'parado';
 }

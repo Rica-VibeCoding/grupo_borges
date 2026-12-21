@@ -6,7 +6,7 @@
  * escrita viva da bolinha e o estado do toque de parar.
  */
 import { useMemo, useState, useSyncExternalStore } from 'react';
-import { assinaTurnoVivo, leTurnoVivo } from '../../lib/turno-vivo';
+import { assinaTurnoVivo, leTurno, reservaTurno } from '../../lib/turno-vivo';
 import { assinaEscritaViva, leEscritaViva } from '../../lib/escrita-viva';
 import { usaFrota } from './frota-provider';
 
@@ -47,37 +47,43 @@ export function usaTurnoDoAgente(agentSlug: string) {
   const vivo = daFrota !== undefined && daFrota.status !== 'offline';
   const trabalhando = vivo && daFrota.status === 'trabalhando';
   const assinaTurno = useMemo(() => (fn: () => void) => assinaTurnoVivo(agentSlug, fn), [agentSlug]);
-  const leTurno = useMemo(() => () => leTurnoVivo(agentSlug), [agentSlug]);
+  const snapshot = useMemo(() => () => leTurno(agentSlug), [agentSlug]);
   // No servidor não há turno nenhum: o valor nasce de um stream do browser.
-  const turnoVivo = useSyncExternalStore(assinaTurno, leTurno, () => false);
+  const turno = useSyncExternalStore(assinaTurno, snapshot, () => undefined);
+  const turnoVivo = turno?.vivo ?? trabalhando;
+  const chave = turno?.chave ?? agentSlug;
   // O segundo sinal do feed, só para a bolinha: pensar e responder têm caras
   // diferentes, e é a troca de cara que a faz valer sozinha.
   const assinaEscrita = useMemo(() => (fn: () => void) => assinaEscritaViva(agentSlug, fn), [agentSlug]);
   const leEscrita = useMemo(() => () => leEscritaViva(agentSlug), [agentSlug]);
   const escrevendo = useSyncExternalStore(assinaEscrita, leEscrita, () => false);
-  const [parando, setParando] = useState(false);
-  // O ■ SOME NO TOQUE, não quando o painel concorda. `lifecycle_status` é
-  // alimentado por evento (JSONL) e chega atrasado. Botão que continua
-  // oferecendo uma ação já executada é a mentira de UI da §9, e aqui ela
-  // convida a um segundo toque num agente que já parou.
-  const [interrompido, setInterrompido] = useState(false);
-  const gerando = !interrompido && vivo && (trabalhando || turnoVivo);
+  const [pedido, setPedido] = useState<{ chave: string | symbol; pendente: boolean }>();
+  const parando = pedido?.chave === chave && pedido.pendente;
+  const gerando = vivo && turnoVivo && (pedido?.chave !== chave || parando);
+  const setInterrompido = (_valor: false) => setPedido(undefined);
 
   /** O `■`. Não pede confirmação: interromper é reversível — o texto continua no
    *  feed e mandar de novo recomeça — e um modal entre o dedo e o botão, no meio
    *  de uma geração que já desandou, é obstáculo, não proteção. */
   async function interromper(): Promise<void> {
-    setParando(true);
+    const chave = turno?.chave ?? reservaTurno(agentSlug);
+    const atual = { chave, pendente: true };
+    setPedido(atual);
     try {
       const { postAgentInterromper } = await import('@grupo_borges/cockpit-core/api');
-      await postAgentInterromper(agentSlug);
-      setInterrompido(true);
+      const registro = leTurno(agentSlug);
+      if (registro?.chave !== chave || registro.vivo === false) {
+        setPedido((p) => p === atual ? undefined : p);
+        return;
+      }
+      const { parado } = await postAgentInterromper(agentSlug);
+      const confirmado = parado === true ? { chave, pendente: false } : undefined;
+      setPedido((p) => p === atual ? confirmado : p);
     } catch {
       // Sem recibo: o sinal honesto é o próprio agente parando de trabalhar, que
       // o `lifecycle_status` já reporta. Uma faixa de erro aqui competiria com
       // ele e envelheceria sozinha.
-    } finally {
-      setParando(false);
+      setPedido((p) => p === atual ? undefined : p);
     }
   }
 
@@ -85,7 +91,7 @@ export function usaTurnoDoAgente(agentSlug: string) {
     daFrota,
     motorEnfileiraSozinho,
     turnoVivo,
-    escrevendo,
+    escrevendo: turnoVivo && escrevendo,
     parando,
     setInterrompido,
     gerando,

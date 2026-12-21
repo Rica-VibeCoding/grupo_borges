@@ -6,6 +6,7 @@ import { estadoDaTroca } from './estado-da-troca.ts';
 import * as chat from '../../lib/troca-em-curso.ts';
 import * as marcos from '../../lib/conversa-trocada.ts';
 import * as emUso from '../../lib/conversa-em-uso.ts';
+import * as turno from '../../lib/turno-vivo.ts';
 import * as atividade from '../../lib/frota-activity.ts';
 import * as releitura from '../../lib/frota-releitura.ts';
 
@@ -19,7 +20,7 @@ export const operacao = (id: string | null, fase: api.OperacaoDeConversa['fase']
   id, fase, desde: null, detalhe: null, session_id: fase === 'pronta' ? 'destino' : null, titulo: null, nota: false,
 });
 // Sem DOM: callbacks tardios e desmontagem precisam ser reproduzíveis.
-export function monta(arquivo: string, nome: string, rede: Partial<typeof api> = {}, argumentos?: unknown[]) {
+export function monta(arquivo: string, nome: string, rede: Partial<typeof api> = {}, argumentos?: unknown[], extras: Record<string, unknown> = {}) {
   const valores: any[] = [];
   const efeitos: { deps?: unknown[]; limpa?: () => void }[] = [];
   const mapa = new Map<string, string>();
@@ -56,6 +57,7 @@ export function monta(arquivo: string, nome: string, rede: Partial<typeof api> =
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
   }).outputText;
   const requer = (n: string) => {
+    if (n in extras) return extras[n];
     if (n === 'react') return react;
     if (n.endsWith('cockpit-core/api')) return { ...api, fetchConversaOperacao: async () => operacao(null, null), ...rede };
     if (n.endsWith('acoes-de-conversa')) return acoes;
@@ -72,6 +74,7 @@ export function monta(arquivo: string, nome: string, rede: Partial<typeof api> =
     };
     if (n.endsWith('conversa-trocada')) return marcos;
     if (n.endsWith('conversa-em-uso')) return emUso;
+    if (n.endsWith('turno-vivo')) return turno;
     if (n.endsWith('frota-activity')) return atividade;
     if (n.endsWith('frota-releitura')) return releitura;
     throw new Error(`import inesperado: ${n}`);

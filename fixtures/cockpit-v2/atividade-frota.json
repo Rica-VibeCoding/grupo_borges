@@ -23,6 +23,8 @@
   {"kind":"jsonl:assistant","payload":{"message":{"role":"assistant","stop_reason":"max_tokens"}},"projection":{"activity":"ocioso"}},
   {"kind":"jsonl:assistant","payload":{"message":{"role":"assistant","stop_reason":"end_turn"}},"projection":{"activity":"ocioso"}},
   {"kind":"jsonl:system","payload":{"subtype":"turn_duration"},"projection":{"activity":"ocioso"}},
+  {"kind":"jsonl:system","payload":{"subtype":"turn_duration","isSidechain":true},"projection":{"activity":null}},
+  {"kind":"jsonl:system","payload":{"subtype":"turn_duration","is_sidechain":true},"projection":{"activity":null}},
   {"kind":"jsonl:system","payload":{"subtype":"compact_boundary"},"projection":{"activity":null}},
   {"kind":"hook:PreToolUse","payload":{"body":{"tool_name":"Bash","matcher":"*"}},"projection":{"detail":"Bash"}},
   {"kind":"hook:PostToolUseFailure","payload":{"matcher":"Edit"},"projection":{"detail":"Edit"}},
