@@ -104,7 +104,7 @@ def test_ligar_apaga_o_carimbo(tmp_path: Path) -> None:
     app = _build_app(tmp_path)
     carimbo = _Carimbo()
 
-    with patch("routers.agents.tmux_driver.boot_agent", new=_liga_ok), \
+    with _desligado(), patch("routers.agents.tmux_driver.boot_agent", new=_liga_ok), \
          patch("routers.agents.desligamento_deliberado", carimbo):
         with TestClient(app) as client:
             resposta = client.post("/api/agents/canarinho/ligar")
@@ -163,3 +163,15 @@ def test_aplicar_motor_nao_carimba(tmp_path: Path) -> None:
     assert resposta.status_code == 200
     assert carimbo.marcados == []
     assert carimbo.desmarcados == []
+
+
+def _desligado():
+    """O Ligar consulta o tmux real antes do boot; aqui o agente está fora do ar."""
+    from unittest.mock import AsyncMock
+
+    from services.tmux_driver import TmuxSessionInventory
+
+    return patch(
+        "routers.agents.tmux_driver.list_session_inventory",
+        new=AsyncMock(return_value=TmuxSessionInventory(set(), set())),
+    )

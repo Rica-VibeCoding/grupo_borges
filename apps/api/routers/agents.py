@@ -5091,6 +5091,17 @@ async def post_agent_ligar(slug: str, request: Request) -> dict[str, Any]:
     divergência no dia em que o Rica trocasse o canal de alguém.
     """
     agent = await _get_agent_or_404(request, slug)
+    # Com o CLI de pé não há o que ligar: o boot derrubaria o processo e, com
+    # ele, a fila de mensagens ainda não lidas (Caseiro, 21/12: o segundo toque
+    # sumiu com duas mensagens do Rica). Casca morta segue para o boot.
+    inventario = await tmux_driver.list_session_inventory()
+    if agent["tmux_session"] in inventario.claude_process_sessions:
+        return {
+            "tmux_delivered": True,
+            "attempted": False,
+            "ja_ligado": True,
+            "sent_at": int(time.time()),
+        }
     try:
         result = await tmux_driver.boot_agent(
             agent["tmux_session"], model=_modelo_de_largada(agent)

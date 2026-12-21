@@ -1043,7 +1043,7 @@ def test_desligar_exige_confirmacao_explicita(tmp_path: Path) -> None:
 def test_ligar_nao_exige_confirmacao(tmp_path: Path) -> None:
     """Ligar não destrói nada — é toque simples, como o destrava."""
     app = _build_app(tmp_path)
-    with patch(
+    with _desligado(), patch(
         "routers.agents.tmux_driver.boot_agent",
         new=AsyncMock(return_value={"attempted": True, "confirmed": True}),
     ) as liga:
@@ -1056,11 +1056,28 @@ def test_ligar_nao_exige_confirmacao(tmp_path: Path) -> None:
     liga.assert_awaited_once_with("daniel", model="opus")
 
 
+def test_ligar_com_o_cli_de_pe_nao_derruba_o_agente(tmp_path: Path) -> None:
+    """Caseiro, 21/12: o segundo toque no Ligar, com o CLI vivo, matou o processo
+    e as duas mensagens do Rica que estavam na fila dele."""
+    app = _build_app(tmp_path)
+    vivo = agents_router.tmux_driver.TmuxSessionInventory({"daniel"}, {"daniel"})
+    with patch(
+        "routers.agents.tmux_driver.list_session_inventory", new=AsyncMock(return_value=vivo),
+    ), patch("routers.agents.tmux_driver.boot_agent", new=AsyncMock()) as liga:
+        with TestClient(app) as client:
+            response = client.post("/api/agents/daniel/ligar")
+
+    assert response.status_code == 200
+    assert response.json()["tmux_delivered"] is True
+    assert response.json()["ja_ligado"] is True
+    liga.assert_not_awaited()
+
+
 def test_ligar_com_boot_ja_em_curso_devolve_409(tmp_path: Path) -> None:
     """A unit nomeada do `systemd-run` é o trava-duplo: o segundo clique não
     pode subir uma segunda sessão do mesmo agente."""
     app = _build_app(tmp_path)
-    with patch(
+    with _desligado(), patch(
         "routers.agents.tmux_driver.boot_agent",
         new=AsyncMock(side_effect=agents_router.tmux_driver.TmuxSessionBusyError("já em curso")),
     ):
@@ -1232,3 +1249,15 @@ def test_relaunch_reserva_agente_ate_confirmacao(tmp_path):
             op.comecar("daniel")
         finally:
             op.esquecer("daniel")
+
+
+def _desligado():
+    """O Ligar consulta o tmux real antes do boot; aqui o agente está fora do ar."""
+    from unittest.mock import AsyncMock
+
+    from services.tmux_driver import TmuxSessionInventory
+
+    return patch(
+        "routers.agents.tmux_driver.list_session_inventory",
+        new=AsyncMock(return_value=TmuxSessionInventory(set(), set())),
+    )
