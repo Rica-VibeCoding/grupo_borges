@@ -5,6 +5,11 @@
  * *Concluídas*; a ⭐ é só o ícone, para *Concluídas* caber sem apertar. O fundo
  * do escolhido é UM elemento que desliza entre eles (`layoutId`), não três
  * fundos que acendem e apagam.
+ *
+ * Alvo de 44px: cada opção ocupa a altura inteira do trilho; o fundo do
+ * escolhido fica 3px para dentro, então o desenho continua o mesmo. Foco de
+ * teclado com `ck-foco-fio`; na escolhida, o fio acende no fundo que desliza
+ * (que cobre o da opção).
  */
 import { motion } from 'motion/react';
 
@@ -21,7 +26,7 @@ const ITENS: { id: FiltroDeConversa; rotulo: string }[] = [
 
 export function Filtros({ filtro, escolhe }: { filtro: FiltroDeConversa; escolhe: (f: FiltroDeConversa) => void }) {
   return (
-    <div role="radiogroup" aria-label="Filtro" data-desliza className="ck-gv-segmento flex shrink-0" style={{ padding: '3px', borderRadius: 'var(--ck-radius-pill)' }}>
+    <div role="radiogroup" aria-label="Filtro" data-desliza className="ck-gv-segmento flex shrink-0" style={{ padding: '0 3px', borderRadius: 'var(--ck-radius-pill)' }}>
       {ITENS.map((f) => (
         <button
           key={f.id}
@@ -30,16 +35,17 @@ export function Filtros({ filtro, escolhe }: { filtro: FiltroDeConversa; escolhe
           aria-checked={filtro === f.id}
           aria-label={f.rotulo}
           onClick={() => escolhe(f.id)}
-          className="ck-gv-segmento-opcao relative flex items-center justify-center"
-          style={{ flex: f.id === 'estrela' ? '0 0 64px' : '1 1 0', minHeight: '38px', borderRadius: 'var(--ck-radius-pill)', fontSize: 'var(--ck-text-sm)', fontWeight: 500 }}
+          className="ck-gv-segmento-opcao ck-foco-fio relative flex items-center justify-center"
+          style={{ flex: f.id === 'estrela' ? '0 0 64px' : '1 1 0', minHeight: 'var(--ck-touch-min)', borderRadius: 'var(--ck-radius-pill)', fontSize: 'var(--ck-text-sm)', fontWeight: 500 }}
         >
           {filtro === f.id ? (
             <motion.span
               aria-hidden
+              data-fundo
               layoutId="historico-filtro"
               layoutDependency={filtro}
               transition={CALMA}
-              style={{ position: 'absolute', inset: 0, borderRadius: 'inherit', background: 'var(--ck-gv-pilula)' }}
+              style={{ position: 'absolute', inset: '3px 0', borderRadius: 'inherit', background: 'var(--ck-gv-pilula)' }}
             />
           ) : null}
           <span className="relative flex items-center">{f.id === 'estrela' ? <IconeEstrela tamanho={16} /> : f.rotulo}</span>

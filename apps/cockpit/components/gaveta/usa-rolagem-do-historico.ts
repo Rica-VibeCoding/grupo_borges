@@ -4,15 +4,18 @@
  * A rolagem do Histórico: o gatilho do próximo lote, a posição da lista entre
  * aberturas e a âncora da leitura quando as mensagens anteriores entram por cima.
  */
-import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { useEffect, useLayoutEffect, useRef, type RefObject } from 'react';
 
+import { GatilhoDoLote } from './gatilho-do-lote';
 import type { LojaDoHistorico } from './loja-do-historico';
 
 /**
- * Chama `aoVer` quando o marcador entra na área (com folga) e pode carregar.
- * Continua visível depois do lote (lista curta, página só de repetidas)? Pede
- * outro, até o fim. Com `exigeSaida` (a leitura, que abre com o topo à vista),
- * cada lote exige que o marcador tenha saído e voltado: só a mão que sobe pede.
+ * Pede o próximo lote quando o marcador ENTRA na área (com folga): uma entrada,
+ * um lote (`gatilho-do-lote.ts`). Continuar à vista depois do lote não pede
+ * outro — a observação de antes do lote está velha. Com `exigeSaida` (a
+ * leitura, que abre com o topo à vista), a primeira observação não conta.
+ * O observador nasce uma vez por raiz/margem; `pode` e `aoVer` são lidos na
+ * hora da entrada, e o marcador que remonta é observado de novo.
  */
 export function usaGatilho({
   alvo,
@@ -29,29 +32,25 @@ export function usaGatilho({
   margem: string;
   exigeSaida?: boolean;
 }) {
-  const [visivel, setVisivel] = useState(false);
-  const saiu = useRef(!exigeSaida);
+  const atual = useRef({ pode, aoVer });
+  useLayoutEffect(() => {
+    atual.current = { pode, aoVer };
+  });
+  const gatilho = useRef<GatilhoDoLote | null>(null);
   useEffect(() => {
-    const el = alvo.current;
-    if (!el || typeof IntersectionObserver === 'undefined') return;
-    const observador = new IntersectionObserver(
-      ([e]) => {
-        if (!e.isIntersecting) saiu.current = true;
-        setVisivel(e.isIntersecting && saiu.current);
-      },
-      { root: raiz.current, rootMargin: margem },
-    );
-    observador.observe(el);
-    return () => observador.disconnect();
-  }, [alvo, raiz, margem, pode]);
+    if (typeof IntersectionObserver === 'undefined') return;
+    const g = new GatilhoDoLote((aoMudar) => new IntersectionObserver(aoMudar, { root: raiz.current, rootMargin: margem }), () => atual.current, exigeSaida);
+    gatilho.current = g;
+    g.observa(alvo.current);
+    return () => {
+      g.solta();
+      gatilho.current = null;
+    };
+  }, [alvo, raiz, margem, exigeSaida]);
+  // A marca some (estado 'nada') e volta como outro elemento: observa o novo.
   useEffect(() => {
-    if (!visivel || !pode) return;
-    if (exigeSaida) {
-      saiu.current = false;
-      setVisivel(false);
-    }
-    aoVer();
-  }, [visivel, pode, aoVer, exigeSaida]);
+    gatilho.current?.observa(alvo.current);
+  });
 }
 
 /**

@@ -35,7 +35,7 @@ export const LinhaDeConversa = forwardRef<
       animate={{ opacity: 1, transition: ENTRADA }}
       exit={{ opacity: 0, transition: SAIDA }}
       transition={CALMA}
-      className="ck-veil flex w-full items-center text-left"
+      className="ck-veil ck-foco-fio flex w-full items-center text-left"
       style={{ gap: 'var(--ck-space-3)', minHeight: '52px', padding: '0 var(--ck-space-4)', borderRadius: 'var(--ck-gv-raio-bloco)' }}
     >
       <motion.span

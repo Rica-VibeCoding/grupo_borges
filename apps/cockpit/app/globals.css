@@ -2447,6 +2447,9 @@ html[data-troca-agente] .ck-palco {
   --ck-gv-alerta-texto: oklch(0.98 0 0);
   --ck-gv-tracejado: rgb(255 255 255 / 0.18);
   --ck-gv-fio: rgb(255 255 255 / 0.06);
+  /* Fio do foco de teclado: aqui `--ck-edge-functional` é transparente (abaixo),
+   * então o `ck-foco-fio` da gaveta desenha com este, cinza e acima de 3:1. */
+  --ck-gv-foco: var(--ck-text-secondary);
   --ck-gv-raio-cartao: 16px;
   --ck-gv-raio-bloco: 12px;
 
@@ -2459,6 +2462,9 @@ html[data-troca-agente] .ck-palco {
 
   background: var(--ck-gv-fundo);
 }
+
+/* Foco por fio (§9.17) dentro da gaveta, onde o fio global é transparente. */
+.ck-gv .ck-foco-fio:focus-visible { box-shadow: inset 0 0 0 1px var(--ck-gv-foco); }
 
 /* Botão-ação dos blocos herdados = pílula cinza-escura (ref.: Delete/Edit). */
 .ck-gv button.ck-veil.border,
@@ -2505,6 +2511,13 @@ html[data-troca-agente] .ck-palco {
 /* Segmento que desliza (filtros do Histórico): o fundo do escolhido é um
    elemento só, que a Motion leva de um para o outro — o da opção sai. */
 .ck-gv-segmento[data-desliza] .ck-gv-segmento-opcao[aria-checked='true'] { background: transparent; }
+/* Foco na escolhida: o fundo que desliza cobre o fio da opção, então o fio
+   acende nele (o da opção apaga, para não sobrar fio duplo no vão de 3px). */
+.ck-gv .ck-gv-segmento-opcao:focus-visible:has(> [data-fundo]) { background-image: none; box-shadow: none; }
+.ck-gv-segmento-opcao:focus-visible > [data-fundo] {
+  background-image: linear-gradient(var(--ck-overlay-hover), var(--ck-overlay-hover));
+  box-shadow: inset 0 0 0 1px var(--ck-gv-foco);
+}
 
 .ck-gv-tracejado {
   border: 1.5px dashed var(--ck-gv-tracejado);
