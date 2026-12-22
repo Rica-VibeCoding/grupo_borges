@@ -8,8 +8,8 @@ _ESFORCOS_CLAUDE = ("low", "medium", "high", "xhigh", "max")
 _ESFORCOS_OPENCODE = ("low", "high", "max")
 _ANTHROPIC = (
     ("fable", "Claude Fable 5.2", "claude-fable-5-2"),
-    ("opus", "Claude Opus 5.5", "claude-opus-5-5"),
-    ("sonnet", "Claude Sonnet 5.5", "claude-sonnet-5-5"),
+    ("opus", "Claude Opus 5.6", "claude-opus-5-6"),
+    ("sonnet", "Claude Sonnet 5.6", "claude-sonnet-5-6"),
     ("haiku", "Claude Haiku 5.5", "claude-haiku-5-5"),
 )
 _FIXOS = {

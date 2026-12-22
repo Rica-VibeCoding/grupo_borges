@@ -33,10 +33,10 @@ async def cockpit(tmp_path, monkeypatch):
     await db.startup()
     agent = {
         "slug": "pavan", "name": "José Pavan", "tmux_session": "pane-pavan",
-        "workspace_path": str(tmp_path / "pavan"), "model_default": "claude-opus-5-5",
+        "workspace_path": str(tmp_path / "pavan"), "model_default": "claude-opus-5-6",
     }
     await db.sync_agents_from_yaml([agent])
-    await db.upsert_agent_state("pavan", model="claude-opus-5-5")
+    await db.upsert_agent_state("pavan", model="claude-opus-5-6")
 
     app = FastAPI()
     app.state.db = db
@@ -100,7 +100,7 @@ async def esperar(client, condicao):
 
 @pytest.mark.parametrize(("mudanca", "motivo"), [
     ({"familia": "outra"}, "Família inválida"),
-    ({"modelo": "claude-opus-5-5"}, "não pertence"),
+    ({"modelo": "claude-opus-5-6"}, "não pertence"),
     ({"esforco": "low"}, "não aceita"),
     ({"modelo": "gpt-6-luna", "esforco": "ultra"}, "não aceita"),
     ({"esforco": "ultra"}, "proxy do Claude Code"),
@@ -111,7 +111,7 @@ async def test_escolha_invalida_nao_toca_no_agente(cockpit, mudanca, motivo):
     assert resposta.status_code == 422
     assert motivo in resposta.json()["detail"]
     assert await db.troca_motor_atual("pavan") is None
-    assert (await db.get_agent("pavan"))["state_model"] == "claude-opus-5-5"
+    assert (await db.get_agent("pavan"))["state_model"] == "claude-opus-5-6"
     desligar.assert_not_called()
     boot.assert_not_called()
 
@@ -155,7 +155,7 @@ async def test_ocupado_exige_force_e_so_reserva_uma_operacao(cockpit):
     ("codex-proxy", "gpt-6-astra", "ok"),
     ("codex-proxy", "gpt-6-astra[1m]", "ok"),
     ("codex-proxy", "gpt-6.2-sol[1m]", "falhou"),
-    ("anthropic", "claude-sonnet-5-5", "ok"),
+    ("anthropic", "claude-sonnet-5-6", "ok"),
 ])
 async def test_passos_gravam_antes_do_boot_e_confirmam_so_o_modelo_reportado(
     cockpit, monkeypatch, familia, reportado, estado,
@@ -396,7 +396,7 @@ async def test_familia_null_com_sessao_viva_aplica_sonnet_a_quente(cockpit, monk
     agent = await db.get_agent("pavan")
     assert agent["model_family"] is None and agent["motor_familia"] is None
     claude_runtime.runtime_for_agent.return_value = claude_runtime.ClaudeRuntime("viva", "idle")
-    statusline("viva", int(time.time()), model={"id": "claude-opus-5-5"})
+    statusline("viva", int(time.time()), model={"id": "claude-opus-5-6"})
     modelo = AsyncMock(return_value=agents.ModelChangeResponse(
         model="sonnet", tmux_delivered=True, state_persisted=True, confirmed=True, runtime_switch=True,
     ))
@@ -409,7 +409,7 @@ async def test_familia_null_com_sessao_viva_aplica_sonnet_a_quente(cockpit, monk
     assert (await client.post(TROCA, json=payload)).status_code == 202
     terminou = await esperar(client, lambda op: op["estado"] != "andando")
     assert terminou["estado"] == "ok", terminou
-    assert terminou["modelo_confirmado"] == "claude-sonnet-5-5"
+    assert terminou["modelo_confirmado"] == "claude-sonnet-5-6"
     modelo.assert_awaited_once()
     desligar.assert_not_called()
     boot.assert_not_called()
@@ -426,13 +426,13 @@ async def test_anthropic_aplica_a_quente_com_relato_e_sem_religar(
     payload = {"familia": "anthropic", "modelo": "sonnet", "esforco": "xhigh"}
     relato = {
         "session_id": runtime.session_id, "cwd": agent["workspace_path"], "source": "command",
-        "hook_event_name": "PostModelSwitch", "to_model": "claude-sonnet-5-5",
+        "hook_event_name": "PostModelSwitch", "to_model": "claude-sonnet-5-6",
         "tmux_session": agent["tmux_session"],
     }
 
     async def modelar(_slug, pedido, _request, *, modelo_resolvido):
         assert pedido.model == "sonnet"
-        assert modelo_resolvido == "claude-sonnet-5-5"
+        assert modelo_resolvido == "claude-sonnet-5-6"
         fora = await client.post(HOOK, json=relato | {"session_id": "outra", "tmux_session": None})
         dentro = await client.post(HOOK, json=relato)
         assert fora.json() == {"aceito": False}
@@ -454,7 +454,7 @@ async def test_anthropic_aplica_a_quente_com_relato_e_sem_religar(
     assert (await client.post(TROCA, json=payload)).status_code == 202
     terminou = await esperar(client, lambda op: op["estado"] != "andando")
     assert terminou["estado"] == "ok", terminou
-    assert terminou["modelo_confirmado"] == "claude-sonnet-5-5"
+    assert terminou["modelo_confirmado"] == "claude-sonnet-5-6"
     assert "gancho do Claude Code" in terminou["passos"][-1]["detalhe"]
     assert terminou["tipo"] == "quente"
     assert "mantida" in terminou["passos"][3]["detalhe"]
@@ -487,16 +487,16 @@ async def test_anthropic_mesmo_opus_sem_relato(cockpit, monkeypatch, fonte_model
 
     async def ler_pane(_sessao):
         if fonte_modelo == "rodape":
-            return "❯ \n  Opus 5.5 - 01:17 - [█░░░] 17%"
+            return "❯ \n  Opus 5.6 - 01:17 - [█░░░] 17%"
         if fonte_modelo == "resposta_antiga" or "/model opus" in comandos:
-            return "❯ /model opus\n  ⎿  Set model to Opus 5.5 and saved as your default\n❯ "
+            return "❯ /model opus\n  ⎿  Set model to Opus 5.6 and saved as your default\n❯ "
         return "❯ "
 
     def ler_status(session_id):
         nivel = "high" if esforco_mudou and "/effort high" in comandos else "medium"
         status = {"session_id": session_id, "effort": {"level": nivel}}
         if fonte_modelo == "json":
-            status["model"] = {"id": "claude-opus-5-5"}
+            status["model"] = {"id": "claude-opus-5-6"}
         return status
 
     monkeypatch.setattr(agents.tmux_driver, "send_message", enviar)
@@ -516,7 +516,7 @@ async def test_anthropic_mesmo_opus_sem_relato(cockpit, monkeypatch, fonte_model
         assert "não confirmou o modelo" in detalhe
         assert comandos == ["/model opus"]
         return
-    assert terminou["modelo_confirmado"] == "claude-opus-5-5", detalhe
+    assert terminou["modelo_confirmado"] == "claude-opus-5-6", detalhe
     assert "tela do Claude Code" in detalhe
     assert ("esforço confirmado" if esforco_mudou else "não confirmou o esforço") in detalhe
     assert comandos == (["/model opus", "/effort high"] if fonte_modelo == "resposta" else ["/effort high"])
@@ -531,7 +531,7 @@ async def test_painel_devolve_ultimo_modelo_por_familia(cockpit, monkeypatch, co
     )
     trocas = [("codex-proxy", MODELO, "gpt-6-astra")]
     if com_historico_anthropic:
-        trocas.append(("anthropic", "sonnet", "claude-sonnet-5-5"))
+        trocas.append(("anthropic", "sonnet", "claude-sonnet-5-6"))
     trocas.extend([
         ("codex-proxy", "gpt-6-luna[1m]", "gpt-6-luna"),
         ("anthropic", "haiku", None),
@@ -555,7 +555,7 @@ async def test_painel_devolve_ultimo_modelo_por_familia(cockpit, monkeypatch, co
     assert motor["familia"] == "codex-proxy"
     assert motor["ultimo_por_familia"] == {
         "codex-proxy": "gpt-6-luna",
-        "anthropic": "claude-sonnet-5-5" if com_historico_anthropic else "claude-opus-5-5",
+        "anthropic": "claude-sonnet-5-6" if com_historico_anthropic else "claude-opus-5-6",
     }
 
 
@@ -570,12 +570,12 @@ async def test_saida_da_familia_lembra_troca_fora_da_gaveta(cockpit, monkeypatch
         anterior["id"], "gravada", "ok", "Escolha gravada.",
         aguardar=("boot", time.time() + 60, None),
     )
-    await db.registrar_relato_motor("pavan", None, "claude-opus-5-5", "boot")
+    await db.registrar_relato_motor("pavan", None, "claude-opus-5-6", "boot")
     await db.passo_troca_motor(anterior["id"], "confirmada", "ok", "Troca confirmada.")
 
     if origem == "composer":
         monkeypatch.setattr(agents.tmux_driver, "capture_pane_excerpt", AsyncMock(
-            return_value="Sonnet 5.5 - 00:01 - [...] 1%",
+            return_value="Sonnet 5.6 - 00:01 - [...] 1%",
         ))
         resposta = await client.post("/api/agents/pavan/model", json={"model": modelo})
         assert resposta.json()["state_persisted"] is True

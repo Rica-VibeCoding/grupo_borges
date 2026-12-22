@@ -65,8 +65,8 @@ def test_se_as_fontes_falham_o_catalogo_nao_inventa_modelos(tmp_path, monkeypatc
 def test_catalogos_fixos():
     assert [(m.modelo, m.modelo_resolvido) for m in motor_catalog.catalogo("anthropic")] == [
         ("fable", "claude-fable-5-2"),
-        ("opus", "claude-opus-5-5"),
-        ("sonnet", "claude-sonnet-5-5"),
+        ("opus", "claude-opus-5-6"),
+        ("sonnet", "claude-sonnet-5-6"),
         ("haiku", "claude-haiku-5-5"),
     ]
     [opencode] = motor_catalog.catalogo("opencode")
