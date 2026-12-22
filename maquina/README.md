@@ -50,6 +50,14 @@ serviços e containers. Configuração e limites: [maquina-vps](../docs/maquina-
 No PC, `painel_windows.py` também lista as janelas em `/api/maquina/abertos`,
 com executável e RAM por PID, somente consulta.
 
+## Reserva da Revisão Promob no notebook
+
+A titular é o Arsenal (`promob-pendentes.timer`, 09h). Desde 22/12 o notebook tem
+`promob-reserva.timer` (10h, 14h e 18h; script `~/.local/bin/promob-reserva.sh`): só roda
+se nenhuma máquina teve sucesso nas últimas 20 h nem está rodando; sem ler o banco, não roda.
+No notebook o `promob-pendentes.timer` fica desligado. `sentry-consertos` e
+`promob-composer` não têm reserva: param com o Arsenal, e o Sentry publica, então nunca em duas máquinas.
+
 ## Medição de recursos
 
 - CPU dos itens Linux: delta de `cpu.stat: usage_usec` do cgroup da unidade,
