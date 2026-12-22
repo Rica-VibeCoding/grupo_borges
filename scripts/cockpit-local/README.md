@@ -71,7 +71,7 @@ ou o painel da máquina não reinicia os scopes dos agentes.
 ## Fluyt Comercial e Pós no notebook
 
 Os IDs `fluytcom` e `fluytpos` usam sessão/socket próprios, `boot: false`,
-Opus 5.5 e esforço médio. O Comercial abre na raiz do clone local do Fluyt;
+Opus 5.6 e esforço médio. O Comercial abre na raiz do clone local do Fluyt;
 o Pós abre em `apps/pos`. Cada cadastro usa `state_dir` do seu canal e as flags
 `--settings ~/.claude/agentes/<id>.settings.json` e
 `--mcp-config ~/.claude/agentes/<id>.mcp.json`, com caminhos absolutos.
