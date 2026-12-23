@@ -561,6 +561,33 @@ async def test_quente_confirma_pelo_json_da_statusline_sem_tela_nem_gancho(cockp
     boot.assert_not_called()
 
 
+@pytest.mark.parametrize("pergunta_aberta", [False, True])
+async def test_model_confirma_pelo_json_dentro_do_laco_sem_rodape(
+    cockpit, monkeypatch, statusline, pergunta_aberta,
+):
+    client, *_ = cockpit
+    claude_runtime.runtime_for_agent.return_value = claude_runtime.ClaudeRuntime("viva", "idle")
+    statusline("viva", int(time.time()), model={"id": "claude-opus-5-6"})
+    modal = (Path(__file__).parent / "fixtures" / "pergunta_motor" / "modelo-ocioso.txt").read_text()
+    telas = ["❯ "]
+
+    async def enviar(_sessao, _comando):
+        statusline("viva", int(time.time()), model={"id": "claude-sonnet-5-6"})
+        # A pergunta na tela é de outro destino: o JSON não pode passar por cima dela.
+        telas[0] = modal if pergunta_aberta else "❯ "
+        return agents.tmux_driver.DELIVERED
+
+    monkeypatch.setattr(agents.tmux_driver, "send_message", enviar)
+    monkeypatch.setattr(agents.tmux_driver, "capture_pane_excerpt", AsyncMock(
+        side_effect=lambda _: telas[0],
+    ))
+    monkeypatch.setattr(agents, "_TROCA_LEITURA_INTERVALO_S", 0)
+
+    corpo = (await client.post("/api/agents/pavan/model", json={"model": "sonnet"})).json()
+
+    assert corpo["confirmed"] is not pergunta_aberta, corpo
+
+
 @pytest.mark.parametrize("com_historico_anthropic", [False, True])
 async def test_painel_devolve_ultimo_modelo_por_familia(cockpit, monkeypatch, com_historico_anthropic):
     client, db, _, _, _ = cockpit

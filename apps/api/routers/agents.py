@@ -1352,6 +1352,12 @@ async def _load_cc_status(db: GrupoBorgesDB, slug: str) -> _CCStatus:
     return _CCStatus(session_ids[0], Path("/tmp") / f"{_CC_STATUS_PREFIX}{session_ids[0]}.json", None)
 
 
+def _modelo_da_statusline(payload: dict[str, Any] | None) -> str | None:
+    bloco = payload.get("model") if payload else None
+    relatado = bloco.get("id") if isinstance(bloco, dict) else None
+    return motor_catalog.resolver_relato(relatado) if isinstance(relatado, str) else None
+
+
 def _nivel_da_sessao_viva(status: _CCStatus) -> str | None:
     """O nível da statusline só quando ela é da sessão ATUAL.
 
@@ -4662,11 +4668,25 @@ async def _change_agent_model(
         # Nada vai ao tmux com turno em voo: o front espera o ocioso e reenvia.
         raise HTTPException(status_code=409, detail="agent_busy_wait")
 
+    # Sessão e modelo de antes do envio: o JSON só confirma quando VIRA o pedido.
+    status_antes = await _load_cc_status(db, slug)
+    destino = modelo_resolvido or motor_catalog.resolver_relato(target)
+    sessao_viva = (
+        status_antes.session_id
+        if status_antes.sessao_confirmada and not status_antes.fell_back else None
+    )
+    ja_no_destino = _modelo_da_statusline(status_antes.payload) == destino
+
     envio = None if ja_respondida else await _manda_comando_de_motor(session, f"/model {target}")
     desfecho = _DesfechoTroca(False, False, None)
     if ja_respondida or envio is not None:
         async def convergiu(tela: str | None) -> bool:
-            return confirma_modelo(tela, antes=excerpt or "")
+            if confirma_modelo(tela, antes=excerpt or ""):
+                return True
+            if sessao_viva is None or ja_no_destino:
+                return False
+            status = await asyncio.to_thread(claude_runtime.read_status, sessao_viva)
+            return _modelo_da_statusline(status) == destino
 
         desfecho = await _conduz_troca(
             session, "modelo", target, convergiu, ja_respondida=ja_respondida
