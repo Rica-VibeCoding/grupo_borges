@@ -22,6 +22,7 @@
 import { useSyncExternalStore } from 'react';
 
 import { fetchMaquinas, fetchResumo, type Maquina, type Resumo } from '@/lib/maquinas';
+import { guardaResumo } from '@/lib/ultima-leitura-da-maquina';
 
 const INTERVALO_MS = 30_000;
 
@@ -68,6 +69,7 @@ function liga(id: string, ciclo: Ciclo): () => void {
     fetchResumo(id)
       .then((novo) => {
         ciclo.dados = novo;
+        guardaResumo(id, novo);
         ciclo.ouvintes.forEach((avisa) => avisa());
       })
       .catch(() => {

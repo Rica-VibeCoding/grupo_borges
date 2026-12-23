@@ -33,6 +33,7 @@ import {
   type Resumo,
   type ResumoOnline,
 } from '@/lib/maquinas';
+import { guardaAbertos, guardaResumo, ultimoResumo, ultimosAbertos } from '@/lib/ultima-leitura-da-maquina';
 
 import { CartaoDaConta } from './cartao-da-conta';
 import { ListaDeAbertos } from './lista-de-abertos';
@@ -55,8 +56,12 @@ export function PainelDaMaquina({
   /** Uma máquina só: sem trilho de abas, o nome vira o cabeçalho do cartão. */
   nomeNoCartao: boolean;
 }) {
-  const [resumo, setResumo] = useState<Resumo | null>(null);
-  const [abertos, setAbertos] = useState<LeituraDosAbertos>(null);
+  // Nasce com a última leitura desta máquina; a primeira rodada já revalida.
+  const [resumo, setResumo] = useState<Resumo | null>(() => ultimoResumo(id) ?? null);
+  const [abertos, setAbertos] = useState<LeituraDosAbertos>(() => {
+    const guardados = ultimosAbertos(id);
+    return guardados ? { abertos: guardados } : null;
+  });
   // O que acabou de fechar fica na lista com o "Liberou" por um tempo fixo: a
   // releitura que chega logo depois (a do ciclo, ou a da aba voltando a ficar
   // visível) já não traz o item, e sem isto o recado sumiria no mesmo instante.
@@ -69,10 +74,19 @@ export function PainelDaMaquina({
       if (document.hidden || emVoo) return;
       emVoo = true;
       Promise.allSettled([
-        fetchResumo(id).then((novo) => vivo && setResumo(novo)),
+        fetchResumo(id).then((novo) => {
+          guardaResumo(id, novo);
+          if (vivo) setResumo(novo);
+        }),
         fetchAbertos(id).then(
-          (novo) => vivo && setAbertos({ abertos: novo }),
-          (erro: Error) => vivo && setAbertos({ falha: erro.message, status: erro instanceof FalhaDaMaquina ? erro.status : undefined }),
+          (novo) => {
+            guardaAbertos(id, novo);
+            if (vivo) setAbertos({ abertos: novo });
+          },
+          (erro: Error) => {
+            guardaAbertos(id, undefined);
+            if (vivo) setAbertos({ falha: erro.message, status: erro instanceof FalhaDaMaquina ? erro.status : undefined });
+          },
         ),
       ]).finally(() => {
         emVoo = false;
@@ -151,9 +165,11 @@ export function PainelDaMaquina({
         maquina={id}
         leitura={abertos}
         liberados={liberados}
-        aoFechar={(item, mb) =>
-          setLiberados((antes) => ({ ...antes, [item.id]: { item, mb, ate: Date.now() + MOSTRA_LIBEROU_MS } }))
-        }
+        aoFechar={(item, mb) => {
+          // O item fechado não pode voltar na próxima abertura da tela.
+          guardaAbertos(id, undefined);
+          setLiberados((antes) => ({ ...antes, [item.id]: { item, mb, ate: Date.now() + MOSTRA_LIBEROU_MS } }));
+        }}
       />
     </>
   );
