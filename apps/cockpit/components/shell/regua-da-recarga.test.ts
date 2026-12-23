@@ -21,6 +21,12 @@ describe('recarga de MCPs', () => {
     assert.deepEqual(leRecarga({ id: 'a', fase: 'concluida' }, '1', 'a'), { mostra: true, pendencia: '1' });
   });
 
+  it('a seguida sumiu atrás de outra já acabada: para de seguir e cobra de novo', () => {
+    for (const fase of ['concluida', 'falhou'] as const) {
+      assert.deepEqual(leRecarga({ id: 'b', fase }, 'a', 'a'), { mostra: false, pendencia: '1', perdeu: true });
+    }
+  });
+
   it('recarga velha, já vista ou de outro pedido, não reaparece nem quita', () => {
     assert.deepEqual(leRecarga({ id: 'a', fase: 'concluida' }, null, null), { mostra: false, pendencia: null });
     assert.deepEqual(leRecarga({ id: 'a', fase: 'concluida' }, '1', null), { mostra: false, pendencia: '1' });

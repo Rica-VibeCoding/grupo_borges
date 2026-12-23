@@ -925,7 +925,7 @@ export type AgentMcpResponse = { servers: McpServer[] };
 export type AgentMcpPatchResponse = { applied: boolean; requires_reload: boolean };
 
 export type McpReloadFase = 'enviando' | 'recarregando' | 'reconectando' | 'concluida' | 'falhou';
-export type McpReloadEstado = 'aguardando' | 'voltou' | 'falhou' | 'sem_confirmacao';
+export type McpReloadEstado = 'aguardando' | 'voltou' | 'ligado' | 'falhou' | 'sem_confirmacao';
 
 export type AgentMcpReloadResponse = {
   tmux_delivered: boolean;

@@ -30,7 +30,7 @@ from services.criteria_executor import (
 )
 from services.evidence_refs import validate_evidence_refs
 from services.review_policy import assert_can_review, is_autonomous_allowed
-from services import tmux_driver
+from services import operacao_conversa, tmux_driver
 
 router = APIRouter()
 reviews_router = APIRouter()
@@ -151,6 +151,12 @@ async def _apply_review_fields(
         return await db.update_task_review_fields(task_id, **review_fields)
     except ValueError as e:
         raise HTTPException(status_code=422, detail=str(e)) from e
+
+
+def _fora_da_recarga(slug: str) -> None:
+    """Recusa antes de reivindicar a task: o texto sumiria no meio da recarga de MCP."""
+    if slug in operacao_conversa.recarregando_mcp:
+        raise HTTPException(status_code=409, detail=operacao_conversa.AVISO_RECARGA_MCP)
 
 
 @router.get("")
@@ -472,6 +478,7 @@ async def dispatch_task(
     if task is None:
         raise HTTPException(status_code=404, detail=f"task {task_id} não encontrada")
     agent = await _ensure_agent_has_tmux(db, task["assignee"])
+    _fora_da_recarga(task["assignee"])
 
     try:
         claimed = await db.claim_task_dispatch(task_id, note=payload.note)
@@ -544,6 +551,7 @@ async def handoff_task(
 ) -> dict[str, Any]:
     db: GrupoBorgesDB = request.app.state.db
     to_agent_row = await _ensure_agent_has_tmux(db, payload.to_agent)
+    _fora_da_recarga(payload.to_agent)
 
     child_id = str(uuid.uuid4())
     try:

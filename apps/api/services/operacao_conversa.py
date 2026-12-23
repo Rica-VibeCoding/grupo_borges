@@ -79,6 +79,8 @@ relancando: set[str] = set()
 #: Agentes com os comandos da recarga de MCP saindo: outro comando na sessão
 #: agora some ou faz o `/mcp reconnect` sumir.
 recarregando_mcp: set[str] = set()
+#: Troca de motor entre a conferência e a linha gravada no banco.
+trocando_motor: set[str] = set()
 AVISO_RECARGA_MCP = "Os MCPs estão recarregando. Tente de novo em alguns segundos."
 
 

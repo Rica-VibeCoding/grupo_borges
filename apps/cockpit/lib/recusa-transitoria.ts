@@ -62,6 +62,11 @@ const DETALHES_TRANSITORIOS = ['agent_pane_unavailable', 'shared_turn_in_flight'
  */
 export const ATRASOS_DA_RETENTATIVA_MS = [1_200, 3_000] as const;
 
+/** A recarga de MCP segura o agente por até ~25 s (10 da recarga, 15 do
+ *  reconnect): as esperas cobrem isso, para o texto sair sozinho quando ela
+ *  acabar em vez de voltar vermelho. */
+export const ATRASOS_DA_RECARGA_DE_MCP_MS = [1_200, 3_000, 5_000, 8_000, 12_000] as const;
+
 /**
  * O recibo estruturado vence. Sem ele, `detail` é a fonte e `message` é o
  * fallback porque erros legados podem trazer só a mensagem.
@@ -90,6 +95,8 @@ export function ehRecusaTransitoria(erro: unknown): boolean {
 }
 
 /** Quanto esperar antes da próxima tentativa, ou `null` quando acabaram. */
-export function atrasoDaRetentativa(jaTentadas: number): number | null {
-  return ATRASOS_DA_RETENTATIVA_MS[jaTentadas] ?? null;
+export function atrasoDaRetentativa(jaTentadas: number, erro?: unknown): number | null {
+  const motivo = (erro as { reason?: unknown } | null | undefined)?.reason;
+  const atrasos = motivo === 'recarga_mcp_em_curso' ? ATRASOS_DA_RECARGA_DE_MCP_MS : ATRASOS_DA_RETENTATIVA_MS;
+  return atrasos[jaTentadas] ?? null;
 }

@@ -33,7 +33,7 @@ export function destinoDoErroDeEnvio(erro: unknown, jaTentadas: number): Destino
     return atraso === undefined ? { tipo: 'falhou', motivo: 'agenteOcupado' } : { tipo: 'retentar', atrasoMs: atraso };
   }
   if (ehRecusaTransitoria(erro)) {
-    const atraso = atrasoDaRetentativa(jaTentadas);
+    const atraso = atrasoDaRetentativa(jaTentadas, erro);
     return atraso === null ? { tipo: 'falhou', motivo: 'envioFalhou' } : { tipo: 'retentar', atrasoMs: atraso };
   }
   return { tipo: 'falhou', motivo: bruto.status === 409 ? 'agenteOcupado' : 'envioFalhou' };

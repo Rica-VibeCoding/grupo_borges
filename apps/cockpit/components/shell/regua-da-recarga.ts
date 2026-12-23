@@ -20,6 +20,7 @@ export const TEXTO_DA_FASE: Record<McpReloadFase, string> = {
 export const TEXTO_DO_ESTADO: Record<McpReloadEstado, string> = {
   aguardando: 'Aguardando…',
   voltou: 'Voltou',
+  ligado: 'Conectado',
   falhou: 'Falhou',
   sem_confirmacao: 'Sem confirmação',
 };
@@ -29,6 +30,8 @@ export type LeituraDaRecarga = {
   mostra: boolean;
   /** O que fica guardado; `null` apaga. */
   pendencia: string | null;
+  /** A que este painel seguia acabou sem ele ver: o servidor já tem outra. */
+  perdeu?: true;
 };
 
 /** `seguida` é o id que este painel já estava acompanhando na tela. Só a recarga
@@ -40,6 +43,9 @@ export function leRecarga(
   seguida: string | null,
 ): LeituraDaRecarga {
   if (recargaAndando(recarga.fase)) return { mostra: true, pendencia };
+  if (seguida !== null && seguida !== recarga.id) {
+    return { mostra: false, pendencia: FALTA_RECARREGAR, perdeu: true };
+  }
   if (pendencia !== recarga.id) return { mostra: seguida === recarga.id, pendencia };
   return { mostra: true, pendencia: recarga.fase === 'concluida' ? null : FALTA_RECARREGAR };
 }

@@ -45,20 +45,26 @@ export function usaRecargaDoMcp(agentSlug: string, rele: () => void) {
     [chave],
   );
 
+  const desiste = useCallback(() => {
+    seguida.current = null;
+    setRecarga(null);
+    setFalha('Perdi o andamento da recarga. Recarregue de novo.');
+  }, []);
+
   const aplica = useCallback(
     (nova: AgentMcpReloadResponse | null) => {
       if (!nova) {
         // A API reiniciou no meio: a pendência fica, para mandar de novo.
-        if (seguida.current) {
-          seguida.current = null;
-          setRecarga(null);
-          setFalha('Perdi o andamento da recarga. Recarregue de novo.');
-        }
+        if (seguida.current) desiste();
         return;
       }
       const antes = lePendencia();
-      const { mostra, pendencia } = leRecarga(nova, antes, seguida.current);
+      const { mostra, pendencia, perdeu } = leRecarga(nova, antes, seguida.current);
       if (pendencia !== antes) guardaPendencia(pendencia);
+      if (perdeu) {
+        desiste();
+        rele();
+      }
       if (!mostra) return;
       setRecarga(nova);
       if (recargaAndando(nova.fase)) {
@@ -73,7 +79,7 @@ export function usaRecargaDoMcp(agentSlug: string, rele: () => void) {
       }
       rele();
     },
-    [guardaPendencia, lePendencia, rele],
+    [desiste, guardaPendencia, lePendencia, rele],
   );
 
   useEffect(() => {

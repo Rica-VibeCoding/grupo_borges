@@ -93,3 +93,17 @@ test('as esperas somadas cabem no teto de atenção de 10 s', () => {
   const soma = ATRASOS_DA_RETENTATIVA_MS.reduce((total, ms) => total + ms, 0);
   assert.ok(soma < 5_000, `esperas somam ${soma} ms`);
 });
+
+test('recarga de MCP: a mensagem espera a recarga inteira em vez de voltar vermelha', async () => {
+  const { leErroDoEnvio } = await import('./leitura-do-envio.ts');
+  const erro = { status: 409, detail: 'agent_pane_unavailable', deliveryOutcome: 'refused', safeToResend: true, reason: 'recarga_mcp_em_curso' };
+  let espera = 0;
+  for (let i = 0; ; i++) {
+    const leitura = leErroDoEnvio(erro, i);
+    if (leitura.tipo !== 'retentar') break;
+    espera += leitura.atrasoMs;
+  }
+  assert.ok(espera >= 26_000, `só esperou ${espera} ms`);
+  // A recusa comum continua curta.
+  assert.equal(leErroDoEnvio({ ...erro, reason: 'troca_de_conversa_em_curso' }, 2).tipo, 'falhou');
+});

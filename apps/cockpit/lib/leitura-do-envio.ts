@@ -132,7 +132,7 @@ export function leErroDoEnvio(erro: unknown, jaTentadas: number): LeituraDoErro 
   // detalhes, está em `recusa-transitoria.ts`.
   const atraso =
     !entregaIncerta && ehRecusaTransitoria(erro)
-      ? atrasoDaRetentativa(jaTentadas)
+      ? atrasoDaRetentativa(jaTentadas, erro)
       : null;
   if (atraso !== null) return { tipo: 'retentar', atrasoMs: atraso };
   if (entregaIncerta) {

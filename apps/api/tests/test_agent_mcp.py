@@ -36,6 +36,7 @@ DANIEL = {
 def _recargas_limpas(monkeypatch, tmp_path):
     mcp_recarga.esquecer_tudo()
     operacao_conversa.recarregando_mcp.clear()
+    operacao_conversa.trocando_motor.clear()
     monkeypatch.setattr(mcp_recarga, "PASTA_DE_CACHE", tmp_path / "cache")
 
     async def sem_sessao(_agent):
@@ -519,12 +520,15 @@ def test_reload_mcp_recusa_pergunta_motor_aberta(tmp_path: Path, monkeypatch, ab
 @pytest.mark.parametrize("falha", ['MCP server "all" not found', '✘ failed — recent failure cached; retries in 15 min'])
 def test_reload_mcp_informa_falha_visivel_apos_reconectar(tmp_path, monkeypatch, falha):
     request, _, _, _ = _build_request(tmp_path, monkeypatch)
+    tela = ["❯ "]
+
+    async def enviar(_sessao, texto):
+        tela.append(f"❯ {texto}\n  ⎿  {'Reloaded: 8' if texto.startswith('/reload') else falha}")
+        return tmux_driver.DELIVERED
+
     with (
-        patch.object(tmux_driver, "capture_pane_excerpt", side_effect=[
-            "❯ ", "❯ ", "❯ /reload-plugins --force\nReloaded: 8\n❯ ", "Reloaded: 8\n❯ ",
-            f"Reloaded: 8\n❯ /mcp reconnect all\n{falha}",
-        ]),
-        patch.object(tmux_driver, "send_message", return_value=tmux_driver.DELIVERED),
+        patch.object(tmux_driver, "capture_pane_excerpt", side_effect=lambda *_, **__: "\n".join(tela)),
+        patch.object(tmux_driver, "send_message", side_effect=enviar),
         patch("routers.agents.asyncio.sleep"),
     ):
         _, fim = _recarrega(request)
@@ -540,13 +544,9 @@ def test_reload_aceito_nao_confirma_conexao_nem_reusa_erro_antigo(tmp_path, monk
     app = FastAPI()
     app.state.db = request.app.state.db
     app.include_router(agents_router.router, prefix="/api/agents")
-    antiga = "❯ /mcp reconnect all\n✘ failed — recent failure cached"
+    antiga = "❯ /mcp reconnect all\n  ⎿  recent failure cached"
     with (
-        patch.object(tmux_driver, "capture_pane_excerpt", side_effect=[
-            antiga, antiga, antiga + "\n❯ /reload-plugins --force\nReloaded: 8",
-            antiga + "\n❯ /reload-plugins --force\nReloaded: 8",
-            antiga + "\n❯ /reload-plugins --force\nReloaded: 8\n❯ /mcp reconnect all",
-        ]),
+        patch.object(tmux_driver, "capture_pane_excerpt", return_value=antiga),
         patch.object(tmux_driver, "send_message", return_value=tmux_driver.DELIVERED),
         patch("routers.agents.asyncio.sleep"),
         TestClient(app) as client,
@@ -623,5 +623,5 @@ def test_reload_mcp_so_aceita_o_reloaded_de_um_eco_novo(tmp_path, monkeypatch, a
         patch("routers.agents.asyncio.sleep"),
     ):
         _recarrega(request)
-    # Quatro leituras do laço e a checagem de pergunta antes do /mcp.
-    assert visto_no_mcp == [5]
+    # Quatro leituras do laço, a pergunta e a tela de antes do /mcp.
+    assert visto_no_mcp == [6]

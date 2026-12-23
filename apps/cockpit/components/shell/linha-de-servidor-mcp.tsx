@@ -14,6 +14,7 @@ import { TEXTO_DO_ESTADO } from './regua-da-recarga';
 const COR_DO_ESTADO: Record<McpReloadEstado, string> = {
   aguardando: 'var(--ck-text-secondary)',
   voltou: 'var(--ck-state-ok)',
+  ligado: 'var(--ck-state-ok)',
   falhou: 'var(--ck-state-attention)',
   sem_confirmacao: 'var(--ck-text-secondary)',
 };

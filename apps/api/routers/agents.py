@@ -41,7 +41,7 @@ from pathlib import Path
 from typing import Annotated, Any, AsyncGenerator, Literal, NamedTuple, get_args
 
 import yaml
-from fastapi import APIRouter, Form, HTTPException, Query, Request, Response, UploadFile, status
+from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request, Response, UploadFile, status
 from fastapi.responses import FileResponse, JSONResponse
 from libtmux import exc as libtmux_exc
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
@@ -563,6 +563,17 @@ async def _get_agent_or_404(request: Request, slug: str) -> dict[str, Any]:
     return agent
 
 
+def _fora_da_recarga(slug: str) -> None:
+    """Com os comandos da recarga de MCP saindo, nada mais escreve na sessão nem
+    a derruba: o segundo comando some (medido), e o nosso some junto."""
+    if slug in operacao_conversa.recarregando_mcp:
+        raise HTTPException(status_code=409, detail=operacao_conversa.AVISO_RECARGA_MCP)
+
+
+#: Para as rotas que escrevem na sessão. O `/interromper` fica livre de fora.
+_FORA_DA_RECARGA = [Depends(_fora_da_recarga)]
+
+
 def _esta_ocupado(agent: dict[str, Any]) -> bool:
     """O agente está no meio de um turno AGORA — com a mesma régua da tela.
 
@@ -977,7 +988,7 @@ async def get_agent_painel(slug: str, request: Request) -> AgentPainelResponse:
 
 
 @router.patch(
-    "/{slug}/effort",
+    "/{slug}/effort", dependencies=_FORA_DA_RECARGA,
     response_model=AgentPainelEffortPatchResponse,
     response_model_exclude_none=True,
 )
@@ -1078,7 +1089,7 @@ async def patch_agent_effort(
 
 
 @router.patch(
-    "/{slug}/motor-familia",
+    "/{slug}/motor-familia", dependencies=_FORA_DA_RECARGA,
     response_model=AgentPainelMotorPatchResponse,
 )
 async def patch_agent_motor_familia(
@@ -2586,7 +2597,8 @@ async def patch_agent_mcp(
     )
 
 
-_MCP_CONFIRMACAO_LEITURAS = 60  # x 0,25 s: cerca de 15 s esperando o log
+_MCP_RESULTADO_LEITURAS = 60  # x 0,25 s: teto de reserva pelo resultado na tela
+_MCP_LOG_ASSENTA_S = 1.0
 _recargas_mcp: set[asyncio.Task] = set()
 
 
@@ -2616,7 +2628,8 @@ async def reload_agent_mcp(slug: str, request: Request) -> McpReloadResponse:
     # Registra antes de ler o banco: a troca de motor confere este conjunto.
     operacao_conversa.recarregando_mcp.add(slug)
     try:
-        if await _troca_de_motor_andando(request, slug):
+        # A reserva vale já: o pedido de troca pode estar esperando o banco.
+        if slug in operacao_conversa.trocando_motor or await _troca_de_motor_andando(request, slug):
             raise HTTPException(status_code=409, detail="troca_de_motor_em_curso")
     except BaseException:
         operacao_conversa.recarregando_mcp.discard(slug)
@@ -2646,19 +2659,16 @@ async def _conduz_recarga_mcp(
     slug = agent["slug"]
     try:
         try:
-            enviado_em, cwd = await _envia_recarga_mcp(request, agent, recarga)
+            reconectado_em, cwd, resultado = await _envia_recarga_mcp(request, agent, recarga)
         finally:
-            # A confirmação só lê log: não segura troca, Nova nem Retomar.
             operacao_conversa.recarregando_mcp.discard(slug)
         runtime = await claude_runtime.runtime_for_agent(agent)
-        if runtime is not None and runtime.session_id and recarga.servidores:
-            for _ in range(_MCP_CONFIRMACAO_LEITURAS):
-                if await asyncio.to_thread(
-                    mcp_recarga.confere, recarga, cwd, runtime.session_id, enviado_em,
-                ):
-                    break
-                await asyncio.sleep(_TROCA_LEITURA_INTERVALO_S)
-        recarga.avancar("concluida", mcp_recarga.resumo(recarga))
+        if runtime is not None and runtime.session_id:
+            await asyncio.to_thread(
+                mcp_recarga.confere, recarga, cwd, runtime.session_id,
+                reconectado_em, runtime.iniciado_em_ms,
+            )
+        recarga.avancar("concluida", mcp_recarga.resumo(recarga, resultado))
     except HTTPException as exc:
         detalhe = exc.detail
         if isinstance(detalhe, dict):
@@ -2675,14 +2685,29 @@ async def _conduz_recarga_mcp(
         recarga.avancar("falhou", "A recarga falhou no servidor. Confira /mcp.")
 
 
-async def _mcps_para_confirmar(slug: str, request: Request) -> list[dict[str, str]]:
+def _servidores_do_plugin(plugin_id: str, workspace: str) -> list[str]:
+    for instalado, caminho, _ in _iter_installed_plugins(
+        _read_json_file(_CLAUDE_HOME / "plugins" / "installed_plugins.json", {}), workspace,
+    ):
+        if instalado == plugin_id and caminho is not None:
+            return list(_mcp_server_defs(_read_json_file(caminho / ".mcp.json", {})))
+    return []
+
+
+async def _mcps_para_confirmar(slug: str, request: Request) -> list[dict[str, Any]]:
     try:
         listados = (await list_agent_mcp(slug, request))["servers"]
+        agent = await _get_agent_or_404(request, slug)
+        nomes = {
+            s["id"]: _servidores_do_plugin(s["id"], agent["workspace_path"])
+            for s in listados if s["kind"] == "plugin" and s["enabled"]
+        }
     except Exception:  # Sem a lista a recarga segue, só não há o que confirmar.
         log.warning("recarga de MCP de %s: lista de servidores indisponível", slug, exc_info=True)
         return []
     return [
-        {"kind": s["kind"], "id": s["id"], "nome": s["name"], "estado": "aguardando"}
+        {"kind": s["kind"], "id": s["id"], "nome": s["name"], "estado": "aguardando",
+         "nomes": nomes.get(s["id"]) or [s["name"]]}
         for s in listados
         if s["enabled"] and s["kind"] != "agent_user"
         and (s["kind"] != "plugin" or "mcp" in s.get("provides", []))
@@ -2691,8 +2716,11 @@ async def _mcps_para_confirmar(slug: str, request: Request) -> list[dict[str, st
 
 async def _envia_recarga_mcp(
     request: Request, agent: dict[str, Any], recarga: mcp_recarga.Recarga,
-) -> tuple[float, Path]:
-    """Manda os dois comandos. Devolve o instante do envio e a pasta do processo."""
+) -> tuple[float, Path, str | None]:
+    """Manda os dois comandos e espera o resultado do segundo na tela.
+
+    Devolve o instante do reconnect, a pasta do processo e o que ele escreveu.
+    """
     slug, session = agent["slug"], agent["tmux_session"]
     recarga.servidores = await _mcps_para_confirmar(slug, request)
     try:
@@ -2706,7 +2734,6 @@ async def _envia_recarga_mcp(
     # Janela funda, com histórico: o eco anterior precisa continuar contável.
     janela = {"line_limit": 400, "max_chars": 40_000}
     antes_da_recarga = await tmux_driver.capture_pane_excerpt(session, **janela)
-    enviado_em = time.time()
     if not await _send_tmux_or_409(session, comando_recarga):
         raise HTTPException(status_code=409, detail="Envio da recarga não confirmado. Reconexão não solicitada.")
     recarga.avancar("recarregando")
@@ -2729,24 +2756,33 @@ async def _envia_recarga_mcp(
     if await _troca_de_motor_andando(request, slug):
         raise HTTPException(status_code=409, detail="Começou uma troca de motor. Reconexão não solicitada.")
     comando = "/mcp reconnect all"
+    antes_do_reconnect = await tmux_driver.capture_pane_excerpt(session, **janela)
+    reconectado_em = time.time()
     if not await _send_tmux_or_409(session, comando):
         raise HTTPException(
             status_code=409,
             detail="Recarga enviada, mas o envio da reconexão falhou. Abra /mcp e escolha Reconnect no servidor em falha.",
         )
     recarga.avancar("reconectando")
+    # Acaba quando aparece linha de resultado (⎿) abaixo do eco NOVO. A frase
+    # muda com o número de servidores e a versão: não se depende dela.
+    resultado = None
+    for _ in range(_MCP_RESULTADO_LEITURAS):
+        await asyncio.sleep(0.25)
+        tela = await tmux_driver.capture_pane_excerpt(session, **janela) or ""
+        if antes_do_reconnect is not None and tela.count(comando) > antes_do_reconnect.count(comando):
+            saida = tela.rpartition(comando)[2]
+            if "⎿" in saida:
+                resultado = saida
+                break
     # Antes da 2.1.284, "all" é interpretado como nome de servidor.
-    # Não atribuir ao envio atual mensagens antigas no histórico do pane.
-    await asyncio.sleep(0.3)
-    depois = await tmux_driver.capture_pane_excerpt(session)
-    if depois and depois.count(comando) > (antes or "").count(comando):
-        saida = depois.rpartition(comando)[2]
-        if 'MCP server "all" not found' in saida or "recent failure cached" in saida:
-            raise HTTPException(
-                status_code=409,
-                detail="A reconexão automática falhou. Abra /mcp e escolha Reconnect no servidor em falha.",
-            )
-    return enviado_em, cwd
+    if resultado and ('MCP server "all" not found' in resultado or "recent failure cached" in resultado):
+        raise HTTPException(
+            status_code=409,
+            detail="A reconexão automática falhou. Abra /mcp e escolha Reconnect no servidor em falha.",
+        )
+    await asyncio.sleep(_MCP_LOG_ASSENTA_S)
+    return reconectado_em, cwd, resultado
 
 
 # ----- Chat / Pane endpoints (DS-2) ---------------------------------------
@@ -3617,8 +3653,12 @@ async def _entregar_input(slug: str, payload: InputRequest, request: Request) ->
     agent = await _get_agent_or_404(request, slug)
     db: GrupoBorgesDB = request.app.state.db
     event_boundary_id = await db.max_event_id()
-    if _operacao_em_curso(slug):
-        reason = "troca_de_conversa_em_curso"
+    reason = (
+        "troca_de_conversa_em_curso" if _operacao_em_curso(slug)
+        else "recarga_mcp_em_curso" if slug in operacao_conversa.recarregando_mcp
+        else None
+    )
+    if reason is not None:
         await asyncio.to_thread(
             tmux_driver._anota_tentativa, agent["tmux_session"], "recusado", reason,
         )
@@ -4422,7 +4462,7 @@ async def post_agent_live_transcription_token(
     }
 
 
-@router.post("/{slug}/voice")
+@router.post("/{slug}/voice", dependencies=_FORA_DA_RECARGA)
 async def post_agent_voice(
     slug: str, audio: UploadFile, request: Request
 ) -> dict[str, Any]:
@@ -4449,7 +4489,7 @@ async def post_agent_voice(
     }
 
 
-@router.post("/{slug}/image")
+@router.post("/{slug}/image", dependencies=_FORA_DA_RECARGA)
 async def post_agent_image(
     slug: str,
     file: UploadFile,
@@ -4514,7 +4554,7 @@ async def post_agent_image(
     }
 
 
-@router.post("/{slug}/file")
+@router.post("/{slug}/file", dependencies=_FORA_DA_RECARGA)
 async def post_agent_file(
     slug: str,
     file: UploadFile,
@@ -4679,7 +4719,7 @@ async def get_agent_file(slug: str, filename: str, request: Request) -> FileResp
     )
 
 
-@router.post("/{slug}/model", response_model=ModelChangeResponse, response_model_exclude_none=True)
+@router.post("/{slug}/model", dependencies=_FORA_DA_RECARGA, response_model=ModelChangeResponse, response_model_exclude_none=True)
 async def change_agent_model(
     slug: str, payload: ModelChangeRequest, request: Request
 ) -> ModelChangeResponse:
@@ -4854,7 +4894,7 @@ async def _change_agent_model(
     )
 
 
-@router.post("/{slug}/confirmacao-motor", response_model=ConfirmacaoMotorResponse)
+@router.post("/{slug}/confirmacao-motor", dependencies=_FORA_DA_RECARGA, response_model=ConfirmacaoMotorResponse)
 async def responder_confirmacao_motor(
     slug: str, payload: ConfirmacaoMotorRequest, request: Request
 ) -> ConfirmacaoMotorResponse:
@@ -5031,7 +5071,7 @@ async def spawn_agent_subsession(
     return result
 
 
-@router.post("/{slug}/destrava")
+@router.post("/{slug}/destrava", dependencies=_FORA_DA_RECARGA)
 async def post_agent_destrava(slug: str, request: Request) -> dict[str, Any]:
     """Executa escada determinística para recuperar modal ou texto armado.
 
@@ -5181,7 +5221,7 @@ async def _relancar(request: Request, agent: dict) -> dict[str, Any]:
     }
 
 
-@router.post("/{slug}/desligar")
+@router.post("/{slug}/desligar", dependencies=_FORA_DA_RECARGA)
 async def post_agent_desligar(
     slug: str,
     payload: RelaunchRequest,
@@ -5232,7 +5272,7 @@ async def post_agent_desligar(
     }
 
 
-@router.post("/{slug}/ligar")
+@router.post("/{slug}/ligar", dependencies=_FORA_DA_RECARGA)
 async def post_agent_ligar(slug: str, request: Request) -> dict[str, Any]:
     """Liga o agente retomando a conversa persistida, pelo boot canônico da frota.
 
@@ -5368,9 +5408,13 @@ async def post_troca_de_motor(
     db: GrupoBorgesDB = request.app.state.db
     if slug in operacao_conversa.recarregando_mcp:
         raise HTTPException(status_code=409, detail="recarga_mcp_em_curso")
-    operacao = await db.criar_troca_motor(
-        slug, payload.familia, escolha.modelo, payload.esforco, payload.force,
-    )
+    operacao_conversa.trocando_motor.add(slug)
+    try:
+        operacao = await db.criar_troca_motor(
+            slug, payload.familia, escolha.modelo, payload.esforco, payload.force,
+        )
+    finally:
+        operacao_conversa.trocando_motor.discard(slug)
     if operacao is None:
         raise HTTPException(status_code=409, detail="troca_de_motor_em_curso")
 
@@ -5655,7 +5699,7 @@ async def _executar_troca_de_motor(
         await registrar("falhou", falhas[passo])
 
 
-@router.post("/{slug}/aplicar-motor")
+@router.post("/{slug}/aplicar-motor", dependencies=_FORA_DA_RECARGA)
 async def post_agent_aplicar_motor(
     slug: str,
     payload: AplicarMotorRequest,
@@ -5719,7 +5763,7 @@ async def post_agent_aplicar_motor(
     }
 
 
-@router.post("/{slug}/clear")
+@router.post("/{slug}/clear", dependencies=_FORA_DA_RECARGA)
 async def post_agent_clear(slug: str, request: Request) -> dict[str, Any]:
     """Dispara `/clear` no CC do agente — limpa o contexto da sessão. Destrutivo:
     histórico da sessão vai embora (auto-memory persiste). Gate de UX é long-press
@@ -5940,7 +5984,7 @@ async def _pane_shows_usage_screen(session: str) -> bool:
     return bool(excerpt and _USAGE_SCREEN_MARKER.search(excerpt))
 
 
-@router.post("/{slug}/quotas/refresh", response_model=QuotaRefreshResponse)
+@router.post("/{slug}/quotas/refresh", dependencies=_FORA_DA_RECARGA, response_model=QuotaRefreshResponse)
 async def refresh_agent_quota(slug: str, request: Request) -> QuotaRefreshResponse:
     """Força o CC a reconsultar `rate_limits`: `/usage` + `r` — o retry
     documentado em code.claude.com/docs/en/costs.md — e fecha com `Escape`.
