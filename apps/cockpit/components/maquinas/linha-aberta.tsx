@@ -125,6 +125,7 @@ export function LinhaAberta({
   primeira,
   liberouMb,
   telaHref,
+  fresco,
   aoFechar,
 }: {
   maquina: string;
@@ -136,6 +137,8 @@ export function LinhaAberta({
   liberouMb: number | null | undefined;
   /** Chrome de agente que a tela do agente conhece: a linha ganha o "Ver tela". */
   telaHref?: string;
+  /** `false` enquanto a lista é a guardada: o Fechar fica apagado. */
+  fresco: boolean;
   aoFechar: (item: ItemAberto, mb: number | null) => void;
 }) {
   const [fase, setFase] = useState<Fase>('parado');
@@ -253,6 +256,7 @@ export function LinhaAberta({
                 <PilulaDaMaquina
                   ref={botaoFechar}
                   aria-label={item.acao_rotulo}
+                  disabled={!fresco}
                   aoTocar={() => (item.pede_confirmacao ? setFase('confirmando') : void fecha())}
                 >
                   Fechar

@@ -33,7 +33,14 @@ import {
   type Resumo,
   type ResumoOnline,
 } from '@/lib/maquinas';
-import { guardaAbertos, guardaResumo, ultimoResumo, ultimosAbertos } from '@/lib/ultima-leitura-da-maquina';
+import {
+  esquecerAbertos,
+  guardaAbertos,
+  guardaResumo,
+  marcaDosAbertos,
+  ultimoResumo,
+  ultimosAbertos,
+} from '@/lib/ultima-leitura-da-maquina';
 
 import { CartaoDaConta } from './cartao-da-conta';
 import { ListaDeAbertos } from './lista-de-abertos';
@@ -62,6 +69,8 @@ export function PainelDaMaquina({
     const guardados = ultimosAbertos(id);
     return guardados ? { abertos: guardados } : null;
   });
+  // Fechar só libera com a lista lida nesta montagem: a guardada serve para olhar.
+  const [fresco, setFresco] = useState(false);
   // O que acabou de fechar fica na lista com o "Liberou" por um tempo fixo: a
   // releitura que chega logo depois (a do ciclo, ou a da aba voltando a ficar
   // visível) já não traz o item, e sem isto o recado sumiria no mesmo instante.
@@ -73,6 +82,7 @@ export function PainelDaMaquina({
     const le = () => {
       if (document.hidden || emVoo) return;
       emVoo = true;
+      const marca = marcaDosAbertos(id);
       Promise.allSettled([
         fetchResumo(id).then((novo) => {
           guardaResumo(id, novo);
@@ -80,11 +90,13 @@ export function PainelDaMaquina({
         }),
         fetchAbertos(id).then(
           (novo) => {
-            guardaAbertos(id, novo);
-            if (vivo) setAbertos({ abertos: novo });
+            guardaAbertos(id, novo, marca);
+            if (!vivo) return;
+            setAbertos({ abertos: novo });
+            setFresco(true);
           },
           (erro: Error) => {
-            guardaAbertos(id, undefined);
+            esquecerAbertos(id);
             if (vivo) setAbertos({ falha: erro.message, status: erro instanceof FalhaDaMaquina ? erro.status : undefined });
           },
         ),
@@ -165,9 +177,10 @@ export function PainelDaMaquina({
         maquina={id}
         leitura={abertos}
         liberados={liberados}
+        fresco={fresco}
         aoFechar={(item, mb) => {
           // O item fechado não pode voltar na próxima abertura da tela.
-          guardaAbertos(id, undefined);
+          esquecerAbertos(id);
           setLiberados((antes) => ({ ...antes, [item.id]: { item, mb, ate: Date.now() + MOSTRA_LIBEROU_MS } }));
         }}
       />

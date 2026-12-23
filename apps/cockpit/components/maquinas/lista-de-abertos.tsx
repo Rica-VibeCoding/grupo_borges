@@ -28,11 +28,14 @@ export function ListaDeAbertos({
   maquina,
   leitura,
   liberados,
+  fresco,
   aoFechar,
 }: {
   maquina: string;
   leitura: LeituraDosAbertos;
   liberados: Liberados;
+  /** `false`: a lista é a guardada — o Fechar espera a leitura. */
+  fresco: boolean;
   aoFechar: (item: ItemAberto, mb: number | null) => void;
 }) {
   // O catálogo da tela do agente, uma vez por máquina: é ele que diz qual Chrome tem "Ver tela".
@@ -54,7 +57,7 @@ export function ListaDeAbertos({
           {textoDaFalhaDosAbertos(leitura.falha, leitura.status)}
         </p>
       ) : null}
-      {leitura && 'abertos' in leitura ? <Grupos maquina={maquina} leitura={leitura.abertos} liberados={liberados} telas={telas} aoFechar={aoFechar} /> : null}
+      {leitura && 'abertos' in leitura ? <Grupos maquina={maquina} leitura={leitura.abertos} liberados={liberados} fresco={fresco} telas={telas} aoFechar={aoFechar} /> : null}
     </section>
   );
 }
@@ -63,12 +66,14 @@ function Grupos({
   maquina,
   leitura,
   liberados,
+  fresco,
   telas,
   aoFechar,
 }: {
   maquina: string;
   leitura: Abertos;
   liberados: Liberados;
+  fresco: boolean;
   telas: Map<string, string>;
   aoFechar: (item: ItemAberto, mb: number | null) => void;
 }) {
@@ -106,6 +111,7 @@ function Grupos({
                 primeira={i === 0}
                 liberouMb={idsVivos.has(item.id) ? liberados[item.id].mb : undefined}
                 telaHref={telaDaLinha(telas, maquina, item)}
+                fresco={fresco}
                 aoFechar={aoFechar}
               />
             ))}
