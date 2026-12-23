@@ -38,6 +38,7 @@ import { Busca } from '../gaveta/filtros-de-conversa';
 import { Bloco, Cartao, Pilula } from '../gaveta/pecas';
 import { IconeReenviar } from './icones';
 import { LinhaDeServidor } from './linha-de-servidor-mcp';
+import { comecaMudancaDoMcp, guardaMcp, marcaDoMcp, mcpGuardado } from './mcp-guardado';
 import { combinaBusca, servidoresMcp } from './mcp-servidores';
 import { textoDaPergunta } from './pergunta-motor';
 
@@ -47,8 +48,8 @@ type Carga = 'carregando' | 'pronto' | 'indisponivel';
 type FaseReload = 'ocioso' | 'enviando' | 'entregue';
 
 export function PainelMcp({ agentSlug }: { agentSlug: string }) {
-  const [servers, setServers] = useState<McpServer[] | null>(null);
-  const [carga, setCarga] = useState<Carga>('carregando');
+  const [servers, setServers] = useState<McpServer[] | null>(() => mcpGuardado(agentSlug) ?? null);
+  const [carga, setCarga] = useState<Carga>(() => (mcpGuardado(agentSlug) ? 'pronto' : 'carregando'));
   const [busca, setBusca] = useState('');
   const [emVoo, setEmVoo] = useState<ReadonlySet<string>>(new Set());
   const [falha, setFalha] = useState<string | null>(null);
@@ -77,15 +78,19 @@ export function PainelMcp({ agentSlug }: { agentSlug: string }) {
   const buscarServidores = useCallback(
     (signal?: AbortSignal) => {
       setCarga((atual) => (atual === 'pronto' ? atual : 'carregando'));
+      const marca = marcaDoMcp(agentSlug);
       getAgentMcp(agentSlug, signal)
         .then((res) => {
           if (signal?.aborted) return;
-          setServers(res.servers);
+          // Leitura que cruzou um toque não desfaz a lista que já está na tela.
+          const vale = guardaMcp(agentSlug, res.servers, marca);
+          setServers((atual) => (vale || !atual ? res.servers : atual));
           setCarga('pronto');
         })
         .catch(() => {
           if (signal?.aborted) return;
-          setCarga('indisponivel');
+          // Revalidação que falha mantém a lista que já está na tela.
+          setCarga((atual) => (atual === 'pronto' ? atual : 'indisponivel'));
         });
     },
     [agentSlug],
@@ -111,6 +116,7 @@ export function PainelMcp({ agentSlug }: { agentSlug: string }) {
     // inteira, a prova em `~/.claude.json` pegaria isso na hora.
     setServers((atual) => atual?.map((s) => (chaveDe(s) === chave ? { ...s, enabled: proximo } : s)) ?? atual);
 
+    const terminaMudanca = comecaMudancaDoMcp(agentSlug);
     try {
       const resposta = await patchAgentMcp(agentSlug, server.kind, server.id, proximo);
       if (resposta.requires_reload) setRequerReload(true);
@@ -118,6 +124,9 @@ export function PainelMcp({ agentSlug }: { agentSlug: string }) {
       setServers(anterior);
       setFalha(`não consegui ${proximo ? 'ativar' : 'desativar'} ${server.name}`);
     } finally {
+      terminaMudanca();
+      // Relê: repõe o guardado e cobre a revalidação que o toque descartou.
+      buscarServidores();
       setEmVoo((atual) => {
         const proximoConjunto = new Set(atual);
         proximoConjunto.delete(chave);
@@ -130,6 +139,7 @@ export function PainelMcp({ agentSlug }: { agentSlug: string }) {
     if (reload === 'enviando') return;
     setReload('enviando');
     setFalha(null);
+    const terminaMudanca = comecaMudancaDoMcp(agentSlug);
     try {
       const resposta = await postAgentMcpReload(agentSlug);
       if (!resposta.tmux_delivered) {
@@ -149,6 +159,8 @@ export function PainelMcp({ agentSlug }: { agentSlug: string }) {
         setFalha('falha ao mandar o reload');
       }
       setReload('ocioso');
+    } finally {
+      terminaMudanca();
     }
   }
 
