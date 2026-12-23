@@ -641,3 +641,21 @@ async def test_ocupado_no_pane_nao_e_falha_tecnica(linha, monkeypatch):
     assert r.status_code == 409 and r.json()["detail"] == "ocupado"
     assert not linha.falsa.desligamentos
     assert not _retomada_em(linha.palco.bancada, ID_PROMPT)
+
+
+async def test_escapes_no_dialogo_continuam_espacados_em_2_s(linha, monkeypatch) -> None:
+    linha.falsa.dialogo = 99
+    apertados: list[float] = []
+    apertar = linha.falsa.send_named_key
+
+    async def carimbar(sessao: str, tecla: str) -> bool:
+        if tecla == "Escape":
+            apertados.append(linha.palco.relogio.t)
+        return await apertar(sessao, tecla)
+
+    monkeypatch.setattr(tmux_driver, "send_named_key", carimbar)
+    await linha.cliente.post(f"/api/agents/pavan/conversas/{ID_PROMPT}/retomar", json={})
+
+    assert len(apertados) == operacao.ESCAPES_NO_DIALOGO
+    intervalos = [b - a for a, b in zip(apertados, apertados[1:], strict=False)]
+    assert min(intervalos) >= 2.0 - 1e-6, intervalos

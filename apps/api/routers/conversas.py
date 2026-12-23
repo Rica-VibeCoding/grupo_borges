@@ -691,13 +691,13 @@ async def _conduzir_nova(
             raise _Falha("o /clear foi enviado, mas a conversa nova não apareceu")
         operacao.registrar_troca(slug, sessao_antes, nova)
         await _gravar_anterior(db, slug, sessao_antes)
+        # A troca já ocorreu: o chat não espera o nome, nem depende dele.
+        await _publicar_troca(app, agent, op, de=sessao_antes, entrou=nova, motivo="nova")
         # A conversa nova nasce sem nome e sem `agent-name` (F1/M2). Ela recebe o do agente, que é o que
         # o rodapé do card (`session_name`) mostra.
         entrega = await tmux_driver.send_message(
             tmux_session, f"/rename {agent['name']}", limpar_campo=True,
         )
-        # A troca já ocorreu; o chat precisa dela mesmo se o nome falhar.
-        await _publicar_troca(app, agent, op, de=sessao_antes, entrou=nova, motivo="nova")
         if not entrega.delivered:
             motivo = entrega.message or entrega.outcome
             raise _Falha(f"a conversa nova abriu, mas o /rename não chegou ({motivo})")
@@ -788,7 +788,7 @@ async def _esperar_linha(
         if estado == "dialogo":
             if (
                 int(visto["escapes"]) < operacao.ESCAPES_NO_DIALOGO
-                and int(visto["desde_escape"]) >= 4
+                and int(visto["desde_escape"]) * operacao.PASSO_S >= operacao.ENTRE_ESCAPES_S
             ):
                 await tmux_driver.send_named_key(tmux_session, "Escape")
                 visto["escapes"] = int(visto["escapes"]) + 1

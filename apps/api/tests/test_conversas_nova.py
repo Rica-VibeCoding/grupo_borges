@@ -450,3 +450,31 @@ async def test_nota_lenta_encerra_haiku_e_pede_ao_agente(palco, monkeypatch):
     assert operacao.estado("pavan").fase == "pronta"
     processo.wait.assert_awaited_once()
     assert palco.agente.enviados[0].startswith("[cockpit]")
+
+
+async def test_nova_publica_a_troca_antes_de_mandar_o_rename(palco, monkeypatch) -> None:
+    publicadas_no_rename: list[int] = []
+    enviar = palco.agente.send_message
+
+    async def espiar(sessao: str, texto: str, **kwargs):
+        if texto.startswith("/rename"):
+            publicadas_no_rename.append(len(operacao.trocas_desde("pavan", 0)[0]))
+        return await enviar(sessao, texto, **kwargs)
+
+    monkeypatch.setattr(tmux_driver, "send_message", espiar)
+    r = await palco.cliente.post("/api/agents/pavan/conversas/nova", json={})
+
+    assert r.status_code == 200, r.text
+    assert publicadas_no_rename == [1]
+
+
+async def test_espera_confere_a_cada_200_ms(palco) -> None:
+    conferencias = 0
+
+    async def na_segunda() -> bool:
+        nonlocal conferencias
+        conferencias += 1
+        return conferencias == 2
+
+    assert await operacao.esperar(na_segunda, 5)
+    assert palco.relogio.t == pytest.approx(0.2)

@@ -34,7 +34,9 @@ PRAZO_CONVERSA_NOVA_S = 10.0
 PRAZO_LARGADA_S = 60.0
 #: Quantas vezes o Retomar aperta Escape num diálogo de retomada que não sai.
 ESCAPES_NO_DIALOGO = 3
-PASSO_S = 0.5
+#: Dois Escapes seguidos numa caixa vazia abrem o voltar no histórico do CC.
+ENTRE_ESCAPES_S = 2.0
+PASSO_S = 0.2
 #: Teto da resposta síncrona do `POST /nova`. A operação segue no servidor.
 TETO_RESPOSTA_S = 90.0
 # O proxy Next do notebook encerra a conexão antes dos 90 s. A operação
