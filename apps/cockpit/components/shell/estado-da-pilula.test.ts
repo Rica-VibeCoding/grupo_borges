@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { estadoDaPilula } from './estado-da-pilula.ts';
+import { estadoDaPilula, nomeCurtoDoAgente } from './estado-da-pilula.ts';
 
 test('sem a voz, vale a frota — no mesmo vocabulário da voz', () => {
   assert.deepEqual(estadoDaPilula('trabalhando', null), { tom: 'pensa', rotulo: 'trabalhando' });
@@ -25,4 +25,11 @@ test('voz em repouso não diz nada do agente: a frota decide', () => {
 
 test('fora do ar vence tudo', () => {
   assert.deepEqual(estadoDaPilula('offline', 'falando'), { tom: 'desligado', rotulo: 'desligado' });
+});
+
+test('o nome curto fica na primeira palavra, mas guarda o número da segunda linha', () => {
+  assert.equal(nomeCurtoDoAgente('José Pavan'), 'José');
+  assert.equal(nomeCurtoDoAgente('Bambu'), 'Bambu');
+  assert.equal(nomeCurtoDoAgente('Bambu 2'), 'Bambu 2');
+  assert.equal(nomeCurtoDoAgente('Bambuzinha 2'), 'Bambuzinha 2');
 });

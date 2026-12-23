@@ -14,6 +14,13 @@ import { tomDaCena, type Cena, type Tom } from '../conversa/moldura-estado.ts';
 /** Os tons de estado do sistema (`--ck-tom-*` no globals.css). */
 export type TomDeEstado = Tom;
 
+/** Nome curto: a primeira palavra e, na segunda linha do agente, o número ("Bambu 2"). */
+export function nomeCurtoDoAgente(nome: string): string {
+  const [primeiro, ...resto] = nome.trim().split(/\s+/);
+  const numero = resto.at(-1);
+  return numero && /^\d+$/.test(numero) ? `${primeiro} ${numero}` : primeiro || nome;
+}
+
 export type EstadoDaPilula = { tom: TomDeEstado; rotulo: string };
 
 /** O status da frota no MESMO vocabulário da voz: trabalhando é a cena "trabalhando", ocioso é "parado". */

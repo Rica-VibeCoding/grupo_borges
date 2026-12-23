@@ -6,7 +6,7 @@ import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import { deriveInitials } from '@grupo_borges/cockpit-core/cockpit-types';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 
-import type { TomDeEstado } from './estado-da-pilula';
+import { nomeCurtoDoAgente, type TomDeEstado } from './estado-da-pilula';
 import styles from './pilula-do-agente.module.css';
 
 /** Lado da foto: a geometria é uma só na voz e na gaveta; o topo do chat usa a mesma
@@ -59,7 +59,7 @@ function Tempo({ segundos }: { segundos?: number }) {
 }
 
 /**
- * A pílula do agente — peça única da UI: foto com aro na cor do estado, primeiro nome, a palavra
+ * A pílula do agente — peça única da UI: foto com aro na cor do estado, nome curto, a palavra
  * do estado e o fundo que estica com mola quando a palavra muda.
  *
  * `cena` só liga o movimento contínuo (ondas falando, barras ouvindo), que é da tela de voz; sem
@@ -86,7 +86,6 @@ export function PilulaDoAgente({
   lugar?: 'voz' | 'gaveta' | 'topo';
   selo?: ReactNode;
 }) {
-  const primeiroNome = nome.split(' ')[0] || nome;
   // A foto fica presa à esquerda. Só o fundo, camada própria atrás, muda de largura pela
   // Motion: foto e texto nunca levam transform, então não tremem.
   return (
@@ -109,7 +108,7 @@ export function PilulaDoAgente({
         {selo}
       </span>
       <span className={styles.quem}>
-        <b>{primeiroNome}</b>
+        <b>{nomeCurtoDoAgente(nome)}</b>
         <small>
           <span className={styles.barras} aria-hidden="true">
             <i />

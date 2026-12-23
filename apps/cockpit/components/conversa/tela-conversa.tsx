@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, type MouseEvent } from 'react';
 
+import { nomeCurtoDoAgente } from '../shell/estado-da-pilula';
 import { usaFrota } from '../shell/frota-provider';
 import { LinkAbrePainel } from '../shell/superficie-otimista';
 
@@ -121,7 +122,6 @@ export function TelaConversa({
     fone,
     motivo: modo.conversa.motivo,
   });
-  const primeiroNome = nome.split(' ')[0] || nome;
   const convite = conviteDaTela(cena, preparacaoFalhou, retomando);
   const pecas = pecasDoVisual(visual, vista);
   const segundos = useSegundosDeEspera(texto && cena === 'esperandoZe');
@@ -247,7 +247,7 @@ export function TelaConversa({
           ) : convite ? (
             <ConviteDaVoz linha={convite} pulsa={cena === 'parado'} />
           ) : (
-            <LegendaDaVoz trechos={legenda} nome={primeiroNome} />
+            <LegendaDaVoz trechos={legenda} nome={nomeCurtoDoAgente(nome)} />
           )}
         </div>
 
