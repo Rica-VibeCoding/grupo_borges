@@ -25,6 +25,7 @@ import {
   fetchImpacto,
   postDesligar,
   postLigar,
+  semMaquina,
   textoDoImpacto,
   type EnergiaMaquina,
   type Impacto,
@@ -42,7 +43,7 @@ export function AbaComEnergia({ id, nome, children }: { id: string; nome: string
   const e = energiaDe({ id, nome }, energia);
   // Sem leitura ainda (ou API sem esta máquina): a aba segue como antes.
   // Desligando também esconde: os números de uma máquina caindo mentem.
-  const desligada = e !== null && (!e.ligado || e.em_andamento === 'desligando');
+  const desligada = e !== null && semMaquina(e);
   return (
     <>
       {energia === null ? <FaixaReservada /> : e ? <Faixa e={e} /> : null}
@@ -59,7 +60,7 @@ function Faixa({ e }: { e: EnergiaMaquina }) {
   // Pedido aceito e a leitura ainda sem `em_andamento`: a faixa já diz o que
   // vem e esconde o botão, para não dar um segundo toque no Desligar.
   const [pedido, setPedido] = useState<'desligar' | 'ligar' | null>(null);
-  useEffect(() => setPedido(null), [e.ligado, e.em_andamento]);
+  useEffect(() => setPedido(null), [e.ligado, e.em_andamento, e.conferido]);
   const faixa =
     pedido === null
       ? faixaDaEnergia(e)

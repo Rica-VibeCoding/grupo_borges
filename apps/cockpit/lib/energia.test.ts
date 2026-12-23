@@ -9,6 +9,7 @@ import {
   faixaDoQwen,
   intervaloDaEnergia,
   intervaloDoQwen,
+  semMaquina,
   textoDaFalhaDoQwen,
   textoDoImpacto,
   trechosDaEnergia,
@@ -97,4 +98,21 @@ test('Qwen: erro em português — a API passa como veio, rede e teto viram fras
   assert.equal(textoDaFalhaDoQwen(new DOMException('signal timed out', 'TimeoutError')), 'a leitura passou de 8 s');
   assert.equal(textoDaFalhaDoQwen(new DOMException('aborted', 'AbortError')), 'a leitura passou de 8 s');
   assert.equal(textoDaFalhaDoQwen(undefined), 'sem conexão com o servidor do cockpit');
+});
+
+test('sem conferir: "Conferindo…", sem botão, sem dizer desligado, e relê em 1,5 s', () => {
+  const semSaber = { ...PC, conferido: false };
+  assert.deepEqual(faixaDaEnergia(semSaber), { estado: 'Conferindo…', ligado: false, acao: null, motivo: null });
+  assert.equal(trechosDaEnergia(semSaber)[0].texto, 'conferindo…');
+  assert.equal(semMaquina(semSaber), false);
+  assert.equal(semMaquina(PC), true);
+  assert.equal(intervaloDaEnergia([ARSENAL, semSaber]), 1_500);
+  assert.equal(faixaDaEnergia({ ...semSaber, em_andamento: 'ligando' }).estado, 'Ligando…');
+});
+
+test('Qwen sem conferir: "Conferindo…", sem botão, e relê em 1,5 s', () => {
+  const q = { estado: 'pc_desligado' as const, em_andamento: null, conferido: false };
+  assert.deepEqual(faixaDoQwen(q), { estado: 'Conferindo…', acao: null });
+  assert.equal(intervaloDoQwen(q), 1_500);
+  assert.equal(faixaDoQwen({ ...q, em_andamento: 'ligando' }).estado, 'Ligando…');
 });

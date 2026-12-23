@@ -20,7 +20,7 @@
 import Link from 'next/link';
 
 import { IconeMaquina } from '@/components/shell/icones';
-import { abasDaCasa, energiaDe, trechosDaEnergia, type EnergiaMaquina } from '@/lib/energia';
+import { abasDaCasa, energiaDe, semMaquina, trechosDaEnergia, type EnergiaMaquina } from '@/lib/energia';
 import {
   leituraDaLocal,
   leituraDaRemota,
@@ -83,7 +83,7 @@ function LinhaRemota({
   const resumo = usaResumoDaMaquina(id);
   // Desligada (ou ligando/desligando), a energia diz o estado: "fora do ar" seria mentira.
   const leitura: Leitura | null =
-    energia && (!energia.ligado || energia.em_andamento !== null)
+    energia && (semMaquina(energia) || energia.em_andamento !== null)
       ? leituraDaEnergia(energia)
       : !resumo
         ? null

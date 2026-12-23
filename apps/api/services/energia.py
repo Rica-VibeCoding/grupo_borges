@@ -35,7 +35,9 @@ PC_SCRIPT = os.environ.get(
 )
 CACHE_SEGUNDOS = 15
 TCP_TIMEOUT = 3.0
-# Leitura sem valor conhecido (API recém-subida): o que a tela aceita esperar.
+# Leitura: até esta idade o valor vencido sai na hora; mais velho conta como sem valor.
+VALOR_VELHO_MAX = 60
+# Leitura sem valor: o que a tela aceita esperar antes de ouvir `conferido: false`.
 ESPERA_SEM_VALOR = 0.5
 COMANDO_TIMEOUT = 10.0
 ACAO_TIMEOUT = 600.0
@@ -86,11 +88,15 @@ class EstadoEnergia(BaseModel):
     ligado: bool
     ligar: CaminhoLigar
     em_andamento: Literal["ligando", "desligando"] | None
+    #: `False` = ainda sem resposta da máquina: `ligado` não diz nada.
+    conferido: bool = True
 
 
 class EstadoQwen(BaseModel):
     estado: Literal["ligado", "ligando", "desligado", "pc_desligado"]
     em_andamento: Literal["ligando", "desligando"] | None
+    #: `False` = o PC ainda não respondeu: `estado` não diz nada.
+    conferido: bool = True
 
 
 class Impacto(BaseModel):
@@ -285,13 +291,15 @@ class ServicoEnergia:
             return cache[1]
         return await asyncio.shield(self._sonda(maquina))
 
-    async def _ligado_na_tela(self, maquina: str) -> bool | None:
-        """Para leitura: o último valor na hora, revalidando atrás. `None` = ainda sem valor."""
+    async def _ligado_na_tela(
+        self, maquina: str, velho_max: float = VALOR_VELHO_MAX
+    ) -> bool | None:
+        """Para leitura: o valor recente na hora, revalidando atrás. `None` = não sei."""
         cache = self._cache.get(maquina)
         if cache and self._relogio() < cache[0]:
             return cache[1]
         tarefa = self._sonda(maquina)
-        if cache:
+        if cache and self._relogio() - (cache[0] - CACHE_SEGUNDOS) <= velho_max:
             return cache[1]
         prontas, _ = await asyncio.wait({tarefa}, timeout=ESPERA_SEM_VALOR)
         return tarefa.result() if prontas else None
@@ -313,6 +321,7 @@ class ServicoEnergia:
             id=maquina, nome=config["nome"], ligado=bool(ligado),
             ligar=CaminhoLigar(pode=config["motivo"] is None, motivo=config["motivo"]),
             em_andamento=self._em_andamento(maquina, ligado),
+            conferido=ligado is not None,
         )
 
     async def listar(self) -> list[EstadoEnergia]:
@@ -425,9 +434,19 @@ class ServicoEnergia:
         return estado
 
     async def _estado_qwen(self, *, leitura: bool = False) -> EstadoQwen:
-        ligado_pc = await self._ligado_na_tela("pc") if leitura else True
-        # "Ligado" velho não basta: o passo seguinte é um SSH, que falharia num PC já desligado.
-        if not ligado_pc or not await self._ligado("pc"):
+        if leitura:
+            ligado_pc = await self._ligado_na_tela("pc")
+            # "Ligado" vencido não basta: o passo seguinte é um SSH.
+            if ligado_pc:
+                ligado_pc = await self._ligado_na_tela("pc", velho_max=0)
+            if ligado_pc is None:
+                return EstadoQwen(
+                    estado="pc_desligado", conferido=False,
+                    em_andamento=self._em_andamento("pc:qwen", None),
+                )
+        else:
+            ligado_pc = await self._ligado("pc")
+        if not ligado_pc:
             self._cache_qwen = None
             self._andamento.pop("pc:qwen", None)
             return EstadoQwen(estado="pc_desligado", em_andamento=None)

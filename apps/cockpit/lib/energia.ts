@@ -13,6 +13,8 @@ export type EnergiaMaquina = {
   ligado: boolean;
   ligar: { pode: boolean; motivo: string | null };
   em_andamento: Andamento;
+  /** `false`: a API ainda não ouviu a máquina, e `ligado` não diz nada. */
+  conferido?: boolean;
 };
 
 export type Impacto = {
@@ -67,8 +69,12 @@ export async function postLigar(id: string): Promise<void> {
   if (!res.ok) throw await falha(res);
 }
 
-/** 15 s parado; 5 s com uma ação em curso, para a faixa acompanhar o desfecho. */
+/** Sem resposta da máquina ainda: a sonda da API fecha em até 3 s. */
+const RELE_SEM_CONFERIR = 1_500;
+
+/** 15 s parado; 5 s com uma ação em curso; 1,5 s enquanto houver máquina por conferir. */
 export function intervaloDaEnergia(lista: EnergiaMaquina[] | null): number {
+  if (lista?.some((m) => m.conferido === false)) return RELE_SEM_CONFERIR;
   return lista?.some((m) => m.em_andamento !== null) ? 5_000 : 15_000;
 }
 
@@ -84,6 +90,7 @@ export type Faixa = {
 export function faixaDaEnergia(e: EnergiaMaquina): Faixa {
   if (e.em_andamento === 'desligando') return { estado: 'Desligando…', ligado: true, acao: null, motivo: null };
   if (e.em_andamento === 'ligando') return { estado: 'Ligando…', ligado: false, acao: null, motivo: null };
+  if (e.conferido === false) return { estado: 'Conferindo…', ligado: false, acao: null, motivo: null };
   if (e.ligado) return { estado: 'Ligado', ligado: true, acao: 'desligar', motivo: null };
   return { estado: 'Desligado', ligado: false, acao: 'ligar', motivo: e.ligar.pode ? null : e.ligar.motivo ?? 'sem caminho para ligar' };
 }
@@ -104,9 +111,11 @@ export function trechosDaEnergia(e: EnergiaMaquina): Trecho[] {
       ? 'desligando…'
       : e.em_andamento === 'ligando'
         ? 'ligando…'
-        : e.ligado
-          ? 'ligado'
-          : 'desligado';
+        : e.conferido === false
+          ? 'conferindo…'
+          : e.ligado
+            ? 'ligado'
+            : 'desligado';
   return [{ texto, alerta: false }];
 }
 
@@ -129,6 +138,11 @@ export function abasDaCasa(casa: MaquinaDaCasa[], energia: EnergiaMaquina[]): Ab
   return [...remotas, ...soEnergia, ...local];
 }
 
+/** Desligada de fato (ou caindo): "não sei" não conta. */
+export function semMaquina(e: EnergiaMaquina): boolean {
+  return (e.conferido !== false && !e.ligado) || e.em_andamento === 'desligando';
+}
+
 /** A entrada de energia de uma aba, pelo id ou pelo nome. */
 export function energiaDe(aba: { id: string; nome: string }, energia: EnergiaMaquina[] | null): EnergiaMaquina | null {
   const chave = (s: string) => s.trim().toLocaleLowerCase('pt-BR');
@@ -142,6 +156,8 @@ export function energiaDe(aba: { id: string; nome: string }, energia: EnergiaMaq
 export type EstadoQwen = {
   estado: 'ligado' | 'ligando' | 'desligado' | 'pc_desligado';
   em_andamento: Andamento;
+  /** `false`: o PC ainda não respondeu, e `estado` não diz nada. */
+  conferido?: boolean;
 };
 
 /** Leitura do Qwen que passa disso vira "sem leitura": a API pendurada não congela a linha. */
@@ -168,6 +184,7 @@ export async function postQwen(acao: 'ligar' | 'desligar'): Promise<void> {
 
 /** O Qwen carrega o modelo devagar: com ele subindo ou descendo, relê a cada 5 s. */
 export function intervaloDoQwen(q: EstadoQwen | null): number {
+  if (q?.conferido === false) return RELE_SEM_CONFERIR;
   return q && (q.em_andamento !== null || q.estado === 'ligando') ? 5_000 : 15_000;
 }
 
@@ -185,7 +202,9 @@ export function textoDaFalhaDoQwen(erro: unknown): string {
 /** A linha do Qwen: mesmo vocabulário da faixa (`Faixa`), sem motivo — o PC já está de pé. */
 export function faixaDoQwen(q: EstadoQwen): Pick<Faixa, 'estado' | 'acao'> {
   if (q.em_andamento === 'desligando') return { estado: 'Desligando…', acao: null };
-  if (q.em_andamento === 'ligando' || q.estado === 'ligando') return { estado: 'Ligando…', acao: null };
+  if (q.em_andamento === 'ligando') return { estado: 'Ligando…', acao: null };
+  if (q.conferido === false) return { estado: 'Conferindo…', acao: null };
+  if (q.estado === 'ligando') return { estado: 'Ligando…', acao: null };
   if (q.estado === 'ligado') return { estado: 'Ligado', acao: 'desligar' };
   // A API não alcança o PC, embora a faixa ainda o leia ligado: diz isso, sem botão.
   if (q.estado === 'pc_desligado') return { estado: 'PC sem resposta', acao: null };

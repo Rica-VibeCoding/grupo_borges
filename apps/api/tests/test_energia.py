@@ -118,11 +118,11 @@ async def test_lista_contrato_hosts_timeout_e_cache(cliente, bancada):
     assert resposta.status_code == 200
     assert resposta.json() == [
         {"id": "arsenal", "nome": "Arsenal", "ligado": False,
-         "ligar": {"pode": False, "motivo": "falta a tomada"}, "em_andamento": None},
+         "ligar": {"pode": False, "motivo": "falta a tomada"}, "em_andamento": None, "conferido": True},
         {"id": "pc", "nome": "PC", "ligado": True,
-         "ligar": {"pode": True, "motivo": None}, "em_andamento": None},
+         "ligar": {"pode": True, "motivo": None}, "em_andamento": None, "conferido": True},
         {"id": "note", "nome": "Note", "ligado": False,
-         "ligar": {"pode": False, "motivo": "liga só na mão"}, "em_andamento": None},
+         "ligar": {"pode": False, "motivo": "liga só na mão"}, "em_andamento": None, "conferido": True},
     ]
     assert executor.chamadas == [
         energia.Execucao("tcp", ("100.91.105.22", "22"), 3.0),
@@ -452,7 +452,7 @@ def test_script_da_tomada_do_pc_existe_na_vps():
 async def test_qwen_com_pc_desligado_nao_usa_ssh(cliente, bancada):
     resposta = await cliente.get(ROTA_QWEN)
     assert resposta.status_code == 200
-    assert resposta.json() == {"estado": "pc_desligado", "em_andamento": None}
+    assert resposta.json() == {"estado": "pc_desligado", "em_andamento": None, "conferido": True}
     resposta = await cliente.post(f"{ROTA_QWEN}/ligar")
     assert resposta.status_code == 409
     assert resposta.json() == {"mensagem": "o PC está desligado; ligue o PC antes do Qwen"}
@@ -470,7 +470,7 @@ async def test_qwen_interpreta_estado(cliente, bancada, saida, estado):
     executor.respostas[LER_QWEN] = energia.Resultado(stdout=f"{saida}\r\n")
     resposta = await cliente.get(ROTA_QWEN)
     assert resposta.status_code == 200
-    assert resposta.json() == {"estado": estado, "em_andamento": None}
+    assert resposta.json() == {"estado": estado, "em_andamento": None, "conferido": True}
     assert executor.comandos == [energia.Execucao("comando", LER_QWEN, 10.0)]
 
 
@@ -495,7 +495,7 @@ async def test_qwen_ligar_comando_exato_e_andamento(cliente, bancada):
     resposta = await cliente.post(f"{ROTA_QWEN}/ligar")
     assert resposta.status_code == 202
     assert resposta.json() == {"mensagem": "pedido de ligar o Qwen enviado", "em_andamento": "ligando"}
-    assert (await cliente.get(ROTA_QWEN)).json() == {"estado": "ligando", "em_andamento": "ligando"}
+    assert (await cliente.get(ROTA_QWEN)).json() == {"estado": "ligando", "em_andamento": "ligando", "conferido": True}
     assert executor.comandos == [
         energia.Execucao("comando", comando, 10.0) for comando in (LER_QWEN, LIGAR_QWEN, LER_QWEN)
     ]
@@ -505,7 +505,7 @@ async def test_qwen_ligar_comando_exato_e_andamento(cliente, bancada):
     assert len(executor.comandos) == 3
     agora[0] += 15
     executor.respostas[LER_QWEN] = energia.Resultado(stdout="1 Running 200")
-    assert (await cliente.get(ROTA_QWEN)).json() == {"estado": "ligado", "em_andamento": None}
+    assert (await cliente.get(ROTA_QWEN)).json() == {"estado": "ligado", "em_andamento": None, "conferido": True}
 
 
 @pytest.mark.parametrize("saida,status,mensagem,andamento", [
@@ -549,14 +549,14 @@ async def test_qwen_desligar_comando_exato_e_andamento(cliente, bancada):
     assert all(termo not in script.lower() for termo in ("pkill", "taskkill", "-id"))
 
     executor.respostas[LER_QWEN] = energia.Resultado(stdout="1 Running 0")
-    assert (await cliente.get(ROTA_QWEN)).json() == {"estado": "ligando", "em_andamento": "desligando"}
+    assert (await cliente.get(ROTA_QWEN)).json() == {"estado": "ligando", "em_andamento": "desligando", "conferido": True}
     resposta = await cliente.post(f"{ROTA_QWEN}/ligar")
     assert resposta.status_code == 409
     assert resposta.json() == {"mensagem": "aguarde o Qwen terminar de desligar"}
     assert len(executor.comandos) == 3
     agora[0] += 15
     executor.respostas[LER_QWEN] = energia.Resultado(stdout="0 Ready 0")
-    assert (await cliente.get(ROTA_QWEN)).json() == {"estado": "desligado", "em_andamento": None}
+    assert (await cliente.get(ROTA_QWEN)).json() == {"estado": "desligado", "em_andamento": None, "conferido": True}
 
 
 async def test_qwen_desligar_ja_desligado(cliente, bancada):
@@ -584,7 +584,7 @@ async def test_qwen_acoes_simultaneas_e_expiracao(cliente, bancada, acao, comand
     assert all(resposta.json()["em_andamento"] == andamento for resposta in respostas)
     assert [pedido.argumentos for pedido in executor.comandos] == [LER_QWEN, comando, LER_QWEN]
     agora[0] += 600
-    assert (await cliente.get(ROTA_QWEN)).json() == {"estado": estado, "em_andamento": None}
+    assert (await cliente.get(ROTA_QWEN)).json() == {"estado": estado, "em_andamento": None, "conferido": True}
 
 
 async def test_qwen_limpa_cache_e_andamento_quando_pc_desliga(cliente, bancada):
@@ -598,7 +598,7 @@ async def test_qwen_limpa_cache_e_andamento_quando_pc_desliga(cliente, bancada):
     agora[0] += 5
     executor.ligadas["100.118.54.91"] = False
     executor.chamadas.clear()
-    assert (await cliente.get(ROTA_QWEN)).json() == {"estado": "pc_desligado", "em_andamento": None}
+    assert (await cliente.get(ROTA_QWEN)).json() == {"estado": "pc_desligado", "em_andamento": None, "conferido": True}
     assert executor.comandos == []
     assert servico._cache_qwen is None
     assert servico._andamento == {}
@@ -633,7 +633,7 @@ async def test_leitura_devolve_o_ultimo_valor_e_revalida_uma_vez_por_maquina(cli
     executor, agora, servico = bancada
     executor.ligar("pc")
     await cliente.get("/api/energia")
-    agora[0] += 60
+    agora[0] += 60  # o limite do valor vencido
     solta = asyncio.Event()
     sondas = []
 
@@ -654,7 +654,7 @@ async def test_leitura_devolve_o_ultimo_valor_e_revalida_uma_vez_por_maquina(cli
     assert [m["ligado"] for m in (await cliente.get("/api/energia")).json()] == [False] * 3
 
 
-async def test_leitura_sem_valor_conhecido_nao_espera_o_tcp(cliente, bancada, monkeypatch):
+async def test_leitura_sem_valor_conhecido_diz_que_nao_sabe(cliente, bancada, monkeypatch):
     executor, _, servico = bancada
     monkeypatch.setattr(energia, "ESPERA_SEM_VALOR", 0.01)
     solta = asyncio.Event()
@@ -670,10 +670,38 @@ async def test_leitura_sem_valor_conhecido_nao_espera_o_tcp(cliente, bancada, mo
             *(cliente.get("/api/energia") for _ in range(50))
         )]
         qwen = (await cliente.get(ROTA_QWEN)).json()
-    assert [m["ligado"] for m in estados] == [False] * 3
+    assert [m["conferido"] for m in estados] == [False] * 3
     # Sem resposta ainda não é prova de que desligou.
     assert estados[1]["em_andamento"] == "desligando"
-    assert qwen["estado"] == "pc_desligado"
+    assert qwen["conferido"] is False
+    solta.set()
+    await asyncio.gather(*servico._sondas.values())
+    assert all(m["conferido"] for m in (await cliente.get("/api/energia")).json())
+
+
+async def test_valor_com_mais_de_60_s_nao_e_servido(cliente, bancada, monkeypatch):
+    executor, agora, servico = bancada
+    monkeypatch.setattr(energia, "ESPERA_SEM_VALOR", 0.01)
+    executor.ligar("pc")
+    await cliente.get("/api/energia")
+    agora[0] += 61
+    executor.ligadas["100.118.54.91"] = False
+    # Sonda que responde a tempo: vale o estado de agora, não o de antes.
+    estados = (await cliente.get("/api/energia")).json()
+    assert (estados[1]["ligado"], estados[1]["conferido"]) == (False, True)
+
+    agora[0] += 61
+    solta = asyncio.Event()
+
+    async def lento(pedido):
+        await solta.wait()
+        return energia.Resultado()
+
+    servico._executor = lento
+    estados = (await cliente.get("/api/energia")).json()
+    assert [m["conferido"] for m in estados] == [False] * 3
+    assert (await cliente.get(ROTA_QWEN)).json()["conferido"] is False
+    assert executor.comandos == []
     solta.set()
     await asyncio.gather(*servico._sondas.values())
 
