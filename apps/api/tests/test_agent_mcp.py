@@ -462,7 +462,7 @@ def test_reload_mcp_recusa_pergunta_motor_aberta(tmp_path: Path, monkeypatch, ab
     with (
         patch(
             "routers.agents.tmux_driver.capture_pane_excerpt",
-            side_effect=lambda _: tela if aberta else "❯ ",
+            side_effect=lambda *_, **__: tela if aberta else "❯ ",
         ) as capture,
         patch("routers.agents.tmux_driver.send_message", return_value=tmux_driver.DELIVERED) as send_message,
         patch("routers.agents.asyncio.sleep", side_effect=abrir_pergunta),
@@ -490,7 +490,7 @@ def test_reload_mcp_informa_falha_visivel_apos_reconectar(tmp_path, monkeypatch,
     request, _, _, _ = _build_request(tmp_path, monkeypatch)
     with (
         patch.object(tmux_driver, "capture_pane_excerpt", side_effect=[
-            "❯ ", "❯ /reload-plugins --force\nReloaded: 8\n❯ ", "Reloaded: 8\n❯ ",
+            "❯ ", "❯ ", "❯ /reload-plugins --force\nReloaded: 8\n❯ ", "Reloaded: 8\n❯ ",
             f"Reloaded: 8\n❯ /mcp reconnect all\n{falha}",
         ]),
         patch.object(tmux_driver, "send_message", return_value=tmux_driver.DELIVERED),
@@ -513,7 +513,7 @@ def test_reload_aceito_nao_confirma_conexao_nem_reusa_erro_antigo(tmp_path, monk
     antiga = "❯ /mcp reconnect all\n✘ failed — recent failure cached"
     with (
         patch.object(tmux_driver, "capture_pane_excerpt", side_effect=[
-            antiga, antiga + "\n❯ /reload-plugins --force\nReloaded: 8",
+            antiga, antiga, antiga + "\n❯ /reload-plugins --force\nReloaded: 8",
             antiga + "\n❯ /reload-plugins --force\nReloaded: 8",
             antiga + "\n❯ /reload-plugins --force\nReloaded: 8\n❯ /mcp reconnect all",
         ]),
@@ -535,7 +535,7 @@ def test_reload_mcp_espera_a_recarga_antes_do_reconnect(tmp_path, monkeypatch):
     telas = iter(["❯ ", pronta.replace("8", "7") + "/mcp reconnect all",
                   "❯ /reload-plugins --force", pronta])
 
-    def capturar(_sessao):
+    def capturar(_sessao, **_):
         tela = next(telas, pronta)
         eventos.append("Reloaded" if "8 plugins" in tela else "captura")
         return tela
@@ -553,20 +553,38 @@ def test_reload_mcp_espera_a_recarga_antes_do_reconnect(tmp_path, monkeypatch):
     assert eventos.index("/mcp reconnect all") > eventos.index("Reloaded")
 
 
-def test_reload_mcp_reconhece_a_recarga_quando_a_antiga_sai_do_recorte(tmp_path, monkeypatch):
-    """O recorte é curto: a contagem de "Reloaded:" não sobe e o laço ia até o fim."""
+@pytest.mark.parametrize("anterior", ["manual_visivel", "sai_do_recorte"])
+def test_reload_mcp_so_aceita_o_reloaded_de_um_eco_novo(tmp_path, monkeypatch, anterior):
     request, _, _, _ = _build_request(tmp_path, monkeypatch)
-    antes = "⎿  Reloaded: 8 plugins\n❯ "
-    depois = "❯ /reload-plugins --force\n⎿  Reloaded: 8 plugins\n❯ "
-    telas = iter([antes])
+    bloco = ["❯ /reload-plugins --force", "⎿  Reloaded: 8 plugins"]
+    # Recarga anterior sem /mcp embaixo; com enchimento, fora das 12 linhas do recorte curto.
+    historico = bloco + (["linha"] * 9 if anterior == "sai_do_recorte" else []) + ["❯ "]
     enviados: list[str] = []
+    capturas = 0
+    visto_no_mcp: list[int] = []
+
+    def capturar(_sessao, *, line_limit=12, max_chars=1200):
+        nonlocal capturas
+        if enviados:
+            capturas += 1
+            # O eco novo demora duas leituras; o "Reloaded:" dele, mais uma.
+            if capturas == 3:
+                historico.append(bloco[0])
+            elif capturas == 4:
+                historico.append(bloco[1])
+        return "\n".join(historico[-line_limit:])[-max_chars:]
+
+    async def enviar(_sessao, texto):
+        if texto.startswith("/mcp"):
+            visto_no_mcp.append(capturas)
+        enviados.append(texto)
+        return tmux_driver.DELIVERED
+
     with (
-        patch.object(tmux_driver, "capture_pane_excerpt",
-                     side_effect=lambda _: depois if enviados else next(telas, antes)),
-        patch.object(tmux_driver, "send_message",
-                     side_effect=lambda _, texto: enviados.append(texto) or tmux_driver.DELIVERED),
-        patch("routers.agents.asyncio.sleep") as dormir,
+        patch.object(tmux_driver, "capture_pane_excerpt", side_effect=capturar),
+        patch.object(tmux_driver, "send_message", side_effect=enviar),
+        patch("routers.agents.asyncio.sleep"),
     ):
         _run(agents_router.reload_agent_mcp("daniel", request))
-    # Uma volta do laço e a pausa depois do reconnect.
-    assert dormir.await_count == 2
+    # Quatro leituras do laço e a checagem de pergunta antes do /mcp.
+    assert visto_no_mcp == [5]
