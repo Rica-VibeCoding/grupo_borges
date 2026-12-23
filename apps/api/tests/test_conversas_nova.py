@@ -15,7 +15,7 @@ import asyncio
 import json
 import sqlite3
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, Mock, call
 
 import httpx
 import pytest
@@ -27,6 +27,7 @@ from test_conversas_lista import (  # noqa: F401 — `bancada` é fixture
 
 from routers import conversas as conversas_router
 from services import claude_runtime, tmux_driver, troca_claude
+from services import conversas as conversas_service
 from services import operacao_conversa as operacao
 
 ID_NOVA = "77777777-7777-4777-8777-777777777777"
@@ -368,13 +369,13 @@ async def test_clear_incerto_sem_conversa_nova_e_erro_de_entrega(palco, motivo) 
     assert not any(t.startswith("/rename") for t in palco.agente.enviados)
 
 
-async def test_rename_com_envio_incerto_mantem_fase_erro(palco) -> None:
+async def test_rename_com_envio_incerto_vira_so_registro(palco, caplog) -> None:
     palco.agente.incerto = "/rename"
     palco.agente.motivo_incerto = "envio_incerto"
     r = await palco.cliente.post("/api/agents/pavan/conversas/nova", json={})
-    assert r.status_code == 502
-    assert r.json()["fase"] == "erro"
-    assert "Não deu para confirmar — confira na conversa" in r.json()["detalhe"]
+    assert r.status_code == 200, r.text
+    assert r.json()["fase"] == "pronta"
+    assert "/rename em pavan não confirmado" in caplog.text
 
 
 async def test_conversa_nova_que_nao_aparece_e_erro_sem_rename(palco) -> None:
@@ -423,16 +424,14 @@ async def test_nota_rapida_sai_depois_da_troca(palco, monkeypatch, invalida):
         ]}},
     ]))
     nota = {"titulo": "Correção do feed", "nota": "Corrigido. Falta testar."}
-    if invalida:
-        nota["nota"] = "x" * 201
-    saida = json.dumps({"result": json.dumps(nota)}).encode()
+    saida = json.dumps({"result": "não é JSON" if invalida else json.dumps(nota)}).encode()
     processo = SimpleNamespace(returncode=0, communicate=AsyncMock(return_value=(saida, None)))
     criar = AsyncMock(return_value=processo)
     monkeypatch.setattr(troca_claude, "create_subprocess_exec", criar)
     r = await palco.cliente.post("/api/agents/pavan/conversas/nova", json={})
     assert r.status_code == 200, r.text
     await _notas_prontas()
-    criar.assert_awaited_once()
+    assert criar.await_count == (2 if invalida else 1)
     args = criar.await_args.args
     assert args[:3] == ("claude", "-p", "--model")
     for flag, valor in [("--model", "haiku"), ("--setting-sources", ""), ("--tools", ""),
@@ -444,8 +443,8 @@ async def test_nota_rapida_sai_depois_da_troca(palco, monkeypatch, invalida):
     assert "segredo" not in prompt and "antigo" not in prompt
     assert palco.agente.enviados[0] == "/clear"
     if invalida:
-        # Fica o título provisório, sem pedir nada ao agente.
-        assert _meta(palco.bancada, ID_CUSTOM) == (r.json()["titulo"], None, 1)
+        # Fica a marca sem nota, sem pedir nada ao agente.
+        assert _meta(palco.bancada, ID_CUSTOM) == (None, None, 1)
     else:
         assert _meta(palco.bancada, ID_CUSTOM) == (nota["titulo"], nota["nota"], 1)
 
@@ -462,16 +461,17 @@ async def test_nota_lenta_encerra_haiku_e_fica_o_provisorio(palco, monkeypatch):
     monkeypatch.setattr(troca_claude, "PRAZO_NOTA_S", 0.1)
     criar = AsyncMock(return_value=processo)
     monkeypatch.setattr(troca_claude, "create_subprocess_exec", criar)
-    async with asyncio.timeout(2):
+    async with asyncio.timeout(5):
         r = await palco.cliente.post("/api/agents/pavan/conversas/nova", json={})
         await _notas_prontas()
     assert r.status_code == 200, r.text
     assert criar.await_args.kwargs["start_new_session"]
-    matar.assert_called_once_with(123, troca_claude.signal.SIGKILL)
+    # Uma nova tentativa, e cada Haiku travado é morto.
+    assert matar.call_args_list == [call(123, troca_claude.signal.SIGKILL)] * 2
     assert operacao.estado("pavan").fase == "pronta"
-    processo.wait.assert_awaited_once()
+    assert processo.wait.await_count == 2
     assert palco.agente.enviados[0] == "/clear"
-    assert _meta(palco.bancada, ID_CUSTOM) == (r.json()["titulo"], None, 1)
+    assert _meta(palco.bancada, ID_CUSTOM) == (None, None, 1)
 
 
 async def test_nova_publica_a_troca_antes_de_mandar_o_rename(palco, monkeypatch) -> None:
@@ -520,8 +520,7 @@ async def test_troca_conclui_com_o_haiku_pendente_e_respeita_o_nome_dado(
         r = await palco.cliente.post("/api/agents/pavan/conversas/nova", json={})
     assert (r.status_code, r.json()["fase"], r.json()["nota"]) == (200, "pronta", False)
     assert palco.agente.enviados == ["/clear", "/rename José Pavan"]
-    provisorio = r.json()["titulo"]
-    assert _meta(palco.bancada, ID_CUSTOM) == (provisorio, None, 1)
+    assert _meta(palco.bancada, ID_CUSTOM) == (None, None, 1)
 
     await palco.bancada.db.renomear_conversa("pavan", ID_CUSTOM, "Nome do Rica")
     solta.set()
@@ -539,7 +538,7 @@ async def test_falha_do_haiku_fica_o_provisorio_e_registra(palco, monkeypatch, c
     await _notas_prontas()
 
     assert r.status_code == 200, r.text
-    assert _meta(palco.bancada, ID_CUSTOM) == (r.json()["titulo"], None, 1)
+    assert _meta(palco.bancada, ID_CUSTOM) == (None, None, 1)
     assert "ficou sem nota do Haiku" in caplog.text
     assert not any(t.startswith("[cockpit]") for t in palco.agente.enviados)
 
@@ -578,3 +577,141 @@ async def test_duas_trocas_seguidas_nao_misturam_as_notas(palco, monkeypatch) ->
     for sid in (ID_CUSTOM, ID_NOVA):
         assert _meta(palco.bancada, sid) == (f"título {sid[:4]}", f"nota {sid[:4]}", 1)
     assert _meta(palco.bancada, ID_TERCEIRA) is None
+
+
+async def test_nome_lento_nao_segura_a_fase_nem_a_proxima_troca(palco, monkeypatch) -> None:
+    solta = asyncio.Event()
+    no_rename = asyncio.Event()
+    enviar = palco.agente.send_message
+
+    async def lento(sessao: str, texto: str, **kwargs):
+        if texto.startswith("/rename") and not no_rename.is_set():
+            no_rename.set()
+            await solta.wait()
+        return await enviar(sessao, texto, **kwargs)
+
+    monkeypatch.setattr(tmux_driver, "send_message", lento)
+    primeira = asyncio.create_task(
+        palco.cliente.post("/api/agents/pavan/conversas/nova", json={})
+    )
+    async with asyncio.timeout(2):
+        await no_rename.wait()
+    assert (await palco.cliente.get("/api/agents/pavan/conversas/operacao")).json()["fase"] == "pronta"
+    palco.agente.conversa_no_pane(ID_CUSTOM)
+    (palco.bancada.pasta / f"{ID_NOVA}.jsonl").unlink()
+    segunda = await palco.cliente.post("/api/agents/pavan/conversas/nova", json={})
+    assert segunda.status_code == 200, segunda.text
+    solta.set()
+    assert (await primeira).status_code == 200
+
+
+async def _estacionada_antes(palco) -> None:
+    await palco.bancada.db.estacionar_conversa("pavan", ID_CUSTOM, "Deploy do feed", "falta testar", 1)
+
+
+@pytest.mark.parametrize("duplicada", [False, True])
+async def test_deteccao_que_falha_nao_some_com_a_que_saiu(palco, monkeypatch, duplicada) -> None:
+    rapida = AsyncMock(return_value=None)
+    monkeypatch.setattr(troca_claude, "nota_rapida", rapida)
+    enviar = palco.agente.send_message
+
+    async def sem_deteccao(sessao: str, texto: str, **kwargs):
+        # Já está marcada quando o /clear sai.
+        assert _meta(palco.bancada, ID_CUSTOM) == ("Deploy do feed", None, 1)
+        resultado = await enviar(sessao, texto, **kwargs)
+        if duplicada:
+            palco.agente.conversa_no_pane(None)
+            for sid in (ID_NOVA, ID_TERCEIRA):
+                (palco.bancada.pasta / f"{sid}.jsonl").write_text("")
+        return resultado
+
+    await _estacionada_antes(palco)
+    palco.agente.clear_pega = False
+    monkeypatch.setattr(tmux_driver, "send_message", sem_deteccao)
+    r = await palco.cliente.post("/api/agents/pavan/conversas/nova", json={})
+    await _notas_prontas()
+
+    assert r.status_code == 502
+    assert _meta(palco.bancada, ID_CUSTOM) == ("Deploy do feed", None, 1)
+    rapida.assert_awaited_once()
+
+
+@pytest.mark.parametrize("entrega", ["recusada", "pane_ocupado", "incerta"])
+async def test_clear_sem_entrega_desfaz_e_incerto_nao_pede_nota(palco, monkeypatch, entrega) -> None:
+    rapida = AsyncMock()
+    monkeypatch.setattr(troca_claude, "nota_rapida", rapida)
+    await _estacionada_antes(palco)
+    palco.agente.clear_pega = False
+    if entrega == "recusada":
+        palco.agente.recusa = "/clear"
+    elif entrega == "incerta":
+        palco.agente.incerto = "/clear"
+    else:
+        monkeypatch.setattr(
+            tmux_driver, "send_message", AsyncMock(side_effect=tmux_driver.TmuxSessionBusyError()),
+        )
+    r = await palco.cliente.post("/api/agents/pavan/conversas/nova", json={})
+    await _notas_prontas()
+
+    assert r.status_code == 502
+    esperado = (
+        ("Deploy do feed", None, 1) if entrega == "incerta"
+        else ("Deploy do feed", "falta testar", 1)
+    )
+    assert _meta(palco.bancada, ID_CUSTOM) == esperado
+    rapida.assert_not_awaited()
+
+
+async def test_conversa_curta_com_fala_fica_e_o_titulo_nao_e_congelado(palco, monkeypatch) -> None:
+    monkeypatch.setattr(troca_claude, "nota_rapida", AsyncMock(return_value=None))
+    caminho = palco.bancada.pasta / f"{ID_CUSTOM}.jsonl"
+    caminho.write_text(json.dumps({"type": "user", "message": {"content": "só uma fala"}}) + "\n")
+    r = await palco.cliente.post("/api/agents/pavan/conversas/nova", json={})
+    await _notas_prontas()
+    assert r.status_code == 200, r.text
+    assert _meta(palco.bancada, ID_CUSTOM) == (None, None, 1)
+    with caminho.open("a") as arquivo:
+        # Compacto, como o CC grava: o leitor casa o começo da linha.
+        arquivo.write('{"type":"ai-title","aiTitle":"Título do CC"}\n')
+    meta = (await palco.bancada.db.conversa_meta_do_agente("pavan"))[ID_CUSTOM]
+    assert conversas_service._guardada(meta)
+    assert conversas_service.titulo_de(
+        palco.bancada.pasta, ID_CUSTOM, nomes=set(), meta=meta
+    ) == "Título do CC"
+
+
+async def test_conversa_vazia_nao_e_marcada_nem_pede_nota(palco, monkeypatch) -> None:
+    rapida = AsyncMock()
+    monkeypatch.setattr(troca_claude, "nota_rapida", rapida)
+    (palco.bancada.pasta / f"{ID_CUSTOM}.jsonl").write_text("")
+    r = await palco.cliente.post("/api/agents/pavan/conversas/nova", json={})
+    await _notas_prontas()
+    assert r.status_code == 200, r.text
+    assert _meta(palco.bancada, ID_CUSTOM) is None
+    rapida.assert_not_awaited()
+
+
+def _haiku(*respostas):
+    processos = [
+        SimpleNamespace(returncode=codigo, communicate=AsyncMock(return_value=(saida, None)))
+        for codigo, saida in respostas
+    ]
+    return AsyncMock(side_effect=processos)
+
+
+async def test_haiku_acima_do_limite_e_encurtado_sem_cortar_palavra(palco, monkeypatch) -> None:
+    resposta = {"titulo": "um dois três quatro cinco seis sete", "nota": "palavra " * 30}
+    criar = _haiku((0, json.dumps({"result": json.dumps(resposta)}).encode()))
+    monkeypatch.setattr(troca_claude, "create_subprocess_exec", criar)
+    titulo, nota = await troca_claude.nota_rapida(palco.bancada.pasta, ID_CUSTOM)
+    assert titulo == "um dois três quatro cinco seis"
+    assert len(nota) <= 200 and nota.endswith("palavra…")
+    assert criar.await_count == 1
+
+
+async def test_haiku_que_falha_ganha_uma_nova_tentativa(palco, monkeypatch) -> None:
+    boa = json.dumps({"result": json.dumps({"titulo": "Feed", "nota": "parou"})}).encode()
+    criar = _haiku((1, b""), (0, boa))
+    monkeypatch.setattr(troca_claude, "create_subprocess_exec", criar)
+    assert await troca_claude.nota_rapida(palco.bancada.pasta, ID_CUSTOM) == ("Feed", "parou")
+    assert criar.await_count == 2

@@ -67,6 +67,11 @@ class Operacao:
     titulo: str | None = None
     #: Conversa que sai e cuja nota o Haiku escreve depois da troca.
     anotar: tuple[Path, str] | None = None
+    #: Registro provisório dela: `(carimbo, titulo, nota, estacionada_em)`, os
+    #: três últimos como eram antes, para desfazer.
+    provisorio: tuple[int, str | None, str | None, int | None] | None = None
+    #: O comando da troca (`/clear`, `/resume` ou o boot) chegou?
+    entrega: Literal["nao", "incerta", "sim"] = "nao"
 
 
 _operacoes: dict[str, Operacao] = {}

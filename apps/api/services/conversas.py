@@ -572,10 +572,11 @@ def listar(
 
 
 def _guardada(meta: dict[str, Any] | None) -> bool:
-    """A conversa tem marca do cockpit: título, nota, estrela ou nome dado."""
+    """A conversa tem marca do cockpit: estacionada, título, nota, estrela ou nome dado."""
     if not meta:
         return False
-    return any(meta.get(campo) for campo in ("titulo", "nota", "estrela", "renomeada"))
+    campos = ("estacionada_em", "titulo", "nota", "estrela", "renomeada")
+    return any(meta.get(campo) for campo in campos)
 
 
 def filtrar(

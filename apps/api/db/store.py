@@ -2019,14 +2019,14 @@ class GrupoBorgesDB:
             )
 
     async def estacionar_conversa(
-        self, agent_slug: str, session_id: str, titulo: str, nota: str | None, em_ms: int
+        self, agent_slug: str, session_id: str, titulo: str | None, nota: str | None, em_ms: int
     ) -> None:
         await asyncio.to_thread(
             self._estacionar_conversa, agent_slug, session_id, titulo, nota, em_ms
         )
 
     def _estacionar_conversa(
-        self, agent_slug: str, session_id: str, titulo: str, nota: str | None, em_ms: int
+        self, agent_slug: str, session_id: str, titulo: str | None, nota: str | None, em_ms: int
     ) -> None:
         """Grava título e nota; a ⭐ e a `retomada_em` de antes ficam como estavam."""
         with self._connect() as conn, conn:
@@ -2063,6 +2063,27 @@ class GrupoBorgesDB:
                 (titulo, nota, agent_slug, session_id, estacionada_em),
             )
             return cur.rowcount > 0
+
+    async def desfazer_estacionamento(
+        self, agent_slug: str, session_id: str, carimbo: int,
+        titulo: str | None, nota: str | None, estacionada_em: int | None,
+    ) -> None:
+        await asyncio.to_thread(
+            self._desfazer_estacionamento,
+            agent_slug, session_id, carimbo, titulo, nota, estacionada_em,
+        )
+
+    def _desfazer_estacionamento(
+        self, agent_slug: str, session_id: str, carimbo: int,
+        titulo: str | None, nota: str | None, estacionada_em: int | None,
+    ) -> None:
+        """A troca não saiu: volta ao que era, se ninguém estacionou depois do `carimbo`."""
+        with self._connect() as conn, conn:
+            conn.execute(
+                "UPDATE conversa_meta SET titulo = ?, nota = ?, estacionada_em = ? "
+                "WHERE slug = ? AND session_id = ? AND estacionada_em = ?",
+                (titulo, nota, estacionada_em, agent_slug, session_id, carimbo),
+            )
 
     async def marcar_retomada(
         self, agent_slug: str, session_id: str, em_ms: int, atividade_ms: int | None = None

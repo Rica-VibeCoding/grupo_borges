@@ -15,7 +15,7 @@ Desenho completo e histórico das fases: `docs/conversas/PLANO.md` (ler só quan
 
 ## Como a troca funciona (desde 17/12/2026)
 
-1. **Estacionar:** o Haiku (`claude -p --safe-mode`, sem ferramentas, sem sessão gravada, segredos mascarados, prazo 20 s) escreve título ≤6 palavras e nota ≤200 caracteres lendo o fim do JSONL — ~3 s. Só roda com a sessão confirmada pelo processo vivo; senão pede ao próprio agente (~30 s no Opus).
+1. **Troca na hora, nota depois** (sessão confirmada pelo processo vivo): antes do `/clear` ou `/resume` a conversa que sai é marcada (`estacionada_em`, nota vazia; conversa sem fala não é marcada) e, com o comando entregue, o Haiku (`claude -p --safe-mode`, sem ferramentas, sem sessão gravada, segredos mascarados, prazo 20 s, uma nova tentativa) escreve em segundo plano título ≤6 palavras e nota ≤200 caracteres lendo o fim do JSONL dela. Comando nem entregue desfaz a marca; falha do Haiku deixa a conversa sem nota, com o título da ordem de queda, e registra no log. Sem confirmação da sessão, o cockpit ainda pede a nota ao próprio agente e espera (~30 s no Opus). Na Nova a fase vira `pronta` antes do `/rename`, que é melhor esforço.
 2. **Retomar:** para tarefas em segundo plano da conversa que sai (regra do Rica: morrem na troca) e manda `/resume <id>` na sessão viva — MCPs e bot do Telegram não reiniciam. Medido: 8 s no Fluyt Pós. Falha técnica do `/resume` ou tarefa que não dá pra parar com segurança → caminho antigo (derruba e sobe com `--resume <id>`).
 3. Agente ocupado sem `forcar` → 409 `ocupado`, nunca derruba. Relaunch recusa 409 `operacao_em_curso` durante uma troca.
 

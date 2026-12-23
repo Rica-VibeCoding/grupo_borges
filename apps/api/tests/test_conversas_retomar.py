@@ -642,3 +642,34 @@ async def test_escapes_no_dialogo_continuam_espacados_em_2_s(linha, monkeypatch)
     assert len(apertados) == operacao.ESCAPES_NO_DIALOGO
     intervalos = [b - a for a, b in zip(apertados, apertados[1:], strict=False)]
     assert min(intervalos) >= 2.0 - 1e-6, intervalos
+
+
+@pytest.mark.parametrize("sobe", [True, False])
+async def test_retomar_marca_antes_e_so_pede_nota_se_o_comando_chegou(linha, monkeypatch, sobe):
+    rapida = AsyncMock(return_value=("Saída", "parou aqui"))
+    monkeypatch.setattr(troca_claude, "nota_rapida", rapida)
+    db = linha.palco.bancada.db
+    await db.estacionar_conversa("pavan", ID_CUSTOM, "Antiga", "nota antiga", 1)
+    boot = linha.falsa.boot_agent
+    marcada: list = []
+
+    async def boot_espiado(sessao, resume_session_id=None, model=None):
+        if resume_session_id:
+            marcada.append((await db.conversa_meta_do_agente("pavan"))[ID_CUSTOM]["nota"])
+            if not sobe:
+                raise ValueError("boom")
+        return await boot(sessao, resume_session_id, model)
+
+    monkeypatch.setattr(tmux_driver, "boot_agent", boot_espiado)
+    r = await _retomar(linha, ID_PROMPT)
+    await asyncio.gather(*conversas_router._tarefas)
+
+    assert marcada == [None]
+    meta = (await db.conversa_meta_do_agente("pavan"))[ID_CUSTOM]
+    if sobe:
+        assert r.status_code == 200, r.text
+        assert meta["nota"] == "parou aqui"
+    else:
+        assert r.status_code == 502
+        assert (meta["titulo"], meta["nota"], meta["estacionada_em"]) == ("Antiga", "nota antiga", 1)
+        rapida.assert_not_awaited()

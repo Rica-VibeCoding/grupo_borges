@@ -65,12 +65,33 @@ def _texto(pasta: Path, sid: str) -> str:
     return "\n".join(reversed(falas))[-30_000:]
 
 
+def tem_fala(pasta: Path, sid: str) -> bool:
+    return bool(_texto(pasta, sid))
+
+
+def _encurta(texto: str, limite: int) -> str:
+    """Passou do limite: corta entre palavras."""
+    limpo = linha_unica(texto, len(texto) + 1)
+    if len(limpo) <= limite:
+        return limpo
+    return linha_unica(limpo[:limite].rsplit(" ", 1)[0] + "…", limite)
+
+
 async def nota_rapida(pasta: Path, sid: str) -> tuple[str, str] | None:
+    """`(titulo, nota)` pelo Haiku; chamada que falha ganha uma segunda tentativa."""
+    try:
+        texto = await asyncio.to_thread(_texto, pasta, sid)
+    except OSError as exc:
+        logger.info("conversas: nota rápida indisponível (%s)", type(exc).__name__)
+        return None
+    if not texto:
+        return None
+    return await _pede_nota(texto) or await _pede_nota(texto)
+
+
+async def _pede_nota(texto: str) -> tuple[str, str] | None:
     try:
         async with asyncio.timeout(PRAZO_NOTA_S):
-            texto = await asyncio.to_thread(_texto, pasta, sid)
-            if not texto:
-                return None
             # Sem plugins (especialmente o poller do Telegram), ferramentas ou JSONL próprio.
             processo = await create_subprocess_exec(
                 "claude", "-p", "--model", "haiku", "--output-format", "json",
@@ -101,10 +122,10 @@ async def nota_rapida(pasta: Path, sid: str) -> tuple[str, str] | None:
             titulo, nota = dados["titulo"], dados["nota"]
             if not isinstance(titulo, str) or not isinstance(nota, str):
                 return None
-            if len(titulo.split()) <= 6 and len(titulo) <= TITULO_MAX and len(nota) <= 200:
-                titulo, nota = linha_unica(titulo), linha_unica(nota, 200)
-                if titulo and nota:
-                    return titulo, nota
+            titulo = _encurta(" ".join(titulo.split()[:6]), TITULO_MAX)
+            nota = _encurta(nota, 200)
+            if titulo and nota:
+                return titulo, nota
     except (OSError, TimeoutError, ValueError, KeyError, TypeError) as exc:
         logger.info("conversas: nota rápida indisponível (%s)", type(exc).__name__)
     return None

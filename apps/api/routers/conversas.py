@@ -585,7 +585,8 @@ async def _estacionar_atual(
     """Passo comum da Nova e do Retomar: separa a nota e deixa o agente ocioso.
 
     Sessão confirmada pelo processo vivo não espera nada: a nota sai depois da
-    troca (`_guardar_saida`). Sem confirmação, pede ao próprio agente e espera.
+    troca (`_guardar_saida` / `_fechar_saida`). Sem confirmação, pede ao próprio
+    agente e espera.
     Ocupado (só chega aqui com `forcar`): interrompe e segue sem a nota.
     """
     slug, tmux_session = agent["slug"], agent["tmux_session"]
@@ -622,10 +623,10 @@ async def _estacionar_atual(
 
 
 async def _guardar_saida(app, agent: dict, op: operacao.Operacao) -> None:
-    """Depois da troca: guarda a que saiu com título provisório e pede a nota ao Haiku.
+    """ANTES do comando da troca: marca a que sai, para não sumir do Histórico (F17).
 
-    O provisório é o que a lista já mostrava; gravá-lo impede que uma conversa
-    curta suma do Histórico (F17). Falhar aqui não desfaz a troca.
+    Sem título nem nota inventados: a lista segue a ordem de queda até o Haiku
+    responder. Conversa sem fala não é marcada e continua escondida como curta.
     """
     if op.anotar is None:
         return
@@ -633,23 +634,46 @@ async def _guardar_saida(app, agent: dict, op: operacao.Operacao) -> None:
     db: GrupoBorgesDB = app.state.db
     slug = agent["slug"]
     try:
-        if conversas.localizar(pasta, sid) is None:
+        if not await asyncio.to_thread(troca_claude.tem_fala, pasta, sid):
             return
         meta = (await db.conversa_meta_do_agente(slug)).get(sid) or {}
-        # Sem o nome do Rica: ele já vence na lista e não pode virar o estacionado.
-        titulo = await asyncio.to_thread(
+        op.titulo = await asyncio.to_thread(
             conversas.titulo_de, pasta, sid,
-            nomes=conversas.nomes_do_agente(agent), meta={**meta, "renomeada": None},
+            nomes=conversas.nomes_do_agente(agent), meta=meta,
         )
         em_ms = int(time.time() * 1000)
-        await db.estacionar_conversa(slug, sid, titulo, meta.get("nota"), em_ms)
-    except Exception:  # noqa: BLE001
-        logger.exception("conversas: não guardei a que saiu de %s", slug)
+        await db.estacionar_conversa(slug, sid, meta.get("titulo"), None, em_ms)
+        op.provisorio = (em_ms, meta.get("titulo"), meta.get("nota"), meta.get("estacionada_em"))
+    except Exception:  # noqa: BLE001 — guardar não pode impedir a troca
+        logger.exception("conversas: não guardei a que sai de %s", slug)
+
+
+async def _fechar_saida(app, agent: dict, op: operacao.Operacao) -> None:
+    """Comando entregue: pede a nota ao Haiku. Nem entregue: desfaz a marca.
+
+    Entrega incerta sem prova da troca deixa a marca, sem pedir nota.
+    """
+    if op.anotar is None or op.provisorio is None:
         return
-    op.titulo = titulo
-    tarefa = asyncio.create_task(_anotar_saida(db, slug, pasta, sid, em_ms))
-    _tarefas.add(tarefa)
-    tarefa.add_done_callback(_tarefas.discard)
+    pasta, sid = op.anotar
+    db: GrupoBorgesDB = app.state.db
+    slug = agent["slug"]
+    carimbo, *antes = op.provisorio
+    if op.entrega == "sim":
+        tarefa = asyncio.create_task(_anotar_saida(db, slug, pasta, sid, carimbo))
+        _tarefas.add(tarefa)
+        tarefa.add_done_callback(_tarefas.discard)
+    elif op.entrega == "nao":
+        try:
+            await db.desfazer_estacionamento(slug, sid, carimbo, *antes)
+        except Exception:  # noqa: BLE001
+            logger.exception("conversas: não desfiz a marca de %s em %s", sid, slug)
+
+
+def _entrega_de(resultado: tmux_driver.DeliveryResult) -> Literal["nao", "incerta", "sim"]:
+    if resultado.delivered:
+        return "sim"
+    return "nao" if resultado.safe_to_resend else "incerta"
 
 
 async def _anotar_saida(
@@ -663,6 +687,23 @@ async def _anotar_saida(
         await db.anotar_conversa(slug, sid, *rapida, estacionada_em)
     except Exception:  # noqa: BLE001 — ninguém espera esta tarefa
         logger.exception("conversas: nota de %s em %s falhou", sid, slug)
+
+
+async def _renomear_nova(tmux_session: str, agent: dict) -> None:
+    """A conversa nova nasce sem nome e sem `agent-name` (F1/M2). Ela recebe o do
+    agente, que é o que o rodapé do card (`session_name`) mostra. Melhor esforço.
+
+    O envio segura o lock de despacho do pane: mensagem do Rica não se mistura.
+    """
+    try:
+        entrega = await tmux_driver.send_message(
+            tmux_session, f"/rename {agent['name']}", limpar_campo=True,
+        )
+        if not entrega.delivered:
+            motivo = entrega.message or entrega.outcome
+            logger.warning("conversas: /rename em %s não confirmado (%s)", tmux_session, motivo)
+    except Exception:  # noqa: BLE001 — a troca já está feita
+        logger.exception("conversas: /rename em %s falhou", tmux_session)
 
 
 async def _conduzir_nova(
@@ -718,7 +759,9 @@ async def _conduzir_nova(
         # como primeira mensagem da conversa NOVA e o modelo lê o título velho
         # como se fosse pedido (F11). O título da que sai já mora na
         # `conversa_meta`, que vem antes do `custom-title` na ordem de queda.
+        await _guardar_saida(app, agent, op)
         entrega = await tmux_driver.send_message(tmux_session, "/clear", limpar_campo=True)
+        op.entrega = _entrega_de(entrega)
         # /clear pode redesenhar antes do recibo de entrega. A mudança do
         # UUID no pane confirma a operação mesmo quando o envio é incerto.
         if entrega.safe_to_resend:
@@ -730,20 +773,14 @@ async def _conduzir_nova(
                 motivo = entrega.message or entrega.outcome
                 raise _Falha(f"o /clear não chegou ao agente ({motivo})")
             raise _Falha("o /clear foi enviado, mas a conversa nova não apareceu")
+        op.entrega = "sim"
         operacao.registrar_troca(slug, sessao_antes, nova)
         await _gravar_anterior(db, slug, sessao_antes)
-        await _guardar_saida(app, agent, op)
         # A troca já ocorreu: o chat não espera o nome, nem depende dele.
         await _publicar_troca(app, agent, op, de=sessao_antes, entrou=nova, motivo="nova")
-        # A conversa nova nasce sem nome e sem `agent-name` (F1/M2). Ela recebe o do agente, que é o que
-        # o rodapé do card (`session_name`) mostra.
-        entrega = await tmux_driver.send_message(
-            tmux_session, f"/rename {agent['name']}", limpar_campo=True,
-        )
-        if not entrega.delivered:
-            motivo = entrega.message or entrega.outcome
-            raise _Falha(f"a conversa nova abriu, mas o /rename não chegou ({motivo})")
+        # `pronta` antes do nome: a tela já liberou, e outra troca não pode levar 409.
         operacao.avancar(op, "pronta")
+        await _renomear_nova(tmux_session, agent)
     except _Falha as exc:
         operacao.avancar(op, "erro", str(exc))
     except Exception as exc:  # noqa: BLE001 — a fase nunca pode ficar presa em curso
@@ -751,6 +788,7 @@ async def _conduzir_nova(
         operacao.avancar(op, "erro", f"falha inesperada ({exc.__class__.__name__})")
     finally:
         op.aguardando = None
+        await _fechar_saida(app, agent, op)
 
 
 @router.post("/{slug}/conversas/nova", response_model=NovaResposta)
@@ -859,7 +897,7 @@ async def _esperar_linha(
 
 async def _retomar_no_pane(
     agent: dict, pasta: Path, anterior: str, alvo: str, *,
-    forcar: bool, marcar_briefing: Callable[[], Awaitable[None]],
+    op: operacao.Operacao, marcar_briefing: Callable[[], Awaitable[None]],
 ) -> bool:
     sessao = agent["tmux_session"]
     try:
@@ -867,7 +905,7 @@ async def _retomar_no_pane(
         # para o Escape do turno forçado aparecer no registro antes de limpar.
         async def livre() -> bool:
             runtime = await claude_runtime.runtime_for_agent(agent)
-            if runtime and runtime.status == "busy" and not forcar:
+            if runtime and runtime.status == "busy" and not op.forcar:
                 raise _Falha("ocupado")
             return bool(runtime and runtime.session_id == anterior and runtime.status != "busy")
 
@@ -882,6 +920,7 @@ async def _retomar_no_pane(
             return False
         await marcar_briefing()
         entrega = await tmux_driver.send_message(sessao, f"/resume {alvo}", limpar_campo=True)
+        op.entrega = _entrega_de(entrega)
         if entrega.safe_to_resend:
             return False
         return await _esperar_linha(agent, pasta, alvo, no_pane=True) is None
@@ -937,10 +976,11 @@ async def _conduzir_retomar(
             operacao.tirar_briefing(slug, alvo)
             await db.marcar_retomada(slug, alvo, int(time.time() * 1000), atividade_ms)
 
+        await _guardar_saida(app, agent, op)
         retomou = False
         if viva and sessao_antes:
             retomou = await _retomar_no_pane(
-                agent, pasta, sessao_antes, alvo, forcar=op.forcar, marcar_briefing=marcar_briefing,
+                agent, pasta, sessao_antes, alvo, op=op, marcar_briefing=marcar_briefing,
             )
         if not retomou:
             if viva and not op.forcar:
@@ -961,10 +1001,10 @@ async def _conduzir_retomar(
                                  + await _voltar_para_a_anterior(agent, pasta, sessao_antes))
             finally:
                 await asyncio.to_thread(desligamento_deliberado.desmarcar, tmux_session)
+        op.entrega = "sim"
         operacao.registrar_troca(slug, sessao_antes, alvo)
         if sessao_antes != alvo:
             await _gravar_anterior(db, slug, sessao_antes)
-            await _guardar_saida(app, agent, op)
         await _publicar_troca(app, agent, op, de=sessao_antes, entrou=alvo, motivo="retomar")
         operacao.avancar(op, "pronta")
     except _Falha as exc:
@@ -974,6 +1014,7 @@ async def _conduzir_retomar(
         operacao.avancar(op, "erro", f"falha inesperada ({exc.__class__.__name__})")
     finally:
         op.aguardando = None
+        await _fechar_saida(app, agent, op)
 
 
 async def _gravar_anterior(db: GrupoBorgesDB, slug: str, deixada: str | None) -> None:

@@ -75,8 +75,8 @@ async def test_rename_falha_mas_troca_real_chega_ao_stream(palco, monkeypatch, l
     assert eventos[0]["session_id"] == ID_NOVA
     assert operacao.corrigir_atual("pavan", ID_CUSTOM) == ID_NOVA
     assert await palco.bancada.db.anterior_do_agente("pavan") == ID_CUSTOM
-    assert r.status_code == 502
-    assert "/rename" in r.json()["detalhe"]
+    assert r.status_code == 200, r.text
+    assert r.json()["fase"] == "pronta"
 
 
 async def test_nova_com_escrita_paralela_confirma_a_conversa_do_pane(palco, monkeypatch):
