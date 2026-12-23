@@ -9,3 +9,12 @@
 - **`publicar-cockpit.sh` não reinicia a API.** E o `ars-build.sh` do Arsenal também não.
 - **Classificador da frota existe em dois lugares** (Python na API, TS no cliente para o formato completo). Mexeu num, roda a fixture de paridade.
 - **Teste de custo por contagem, não por cronômetro**: espionar `Set`/contar itens reprocessados dá vermelho determinístico (órfãs: 12,5 milhões → 0; eco: 5.225 → 10).
+
+## Velocidade de navegação (23/12/2026, medido em iPhone emulado, 4G simulado)
+
+- **`loading.tsx` atrasa rede boa.** Com o esqueleto na tela, o React segura o conteúdo por 300 ms (`FALLBACK_THROTTLE`): Abertos foi de 90 para 358 ms. Retorno de toque é o `RetornoDoToque` dentro do `<Link>`.
+- **Agentes e "← Início" usam `prefetch` completo** (vale 5 min; publicação nova descarta). Dado que envelhece se corrige no cliente: hora pelo `health.server_now`, números pela frota viva. Voltar a um agente: 263 → 65 ms; Início: 220 → 28 ms. `router.refresh()` joga tudo fora: não pôr no caminho do toque.
+- **Link que só muda `?painel=`/`?nav=` leva `prefetch={false}`:** eram ~10 pedidos RSC inúteis por troca de agente.
+- **Medir pré-carga exige a aba desenhando.** Aba em segundo plano não dispara `IntersectionObserver` e nada pré-carrega. Usar `Page.bringToFront` + `Emulation.setFocusEmulationEnabled` e conferir `requestAnimationFrame`. Comparar versões pelo mesmo caminho (HTTP/1.1 por túnel perde do HTTP/2), alternando quem começa, porque a API tem caches de 15 s.
+- **Ícone `apple-touch-icon` vai embutido em cada página:** manter abaixo de 8 KB.
+- **Testar recarga de MCP, Nova e Retomar de verdade:** API isolada em outra porta com `GB_AGENTS_YAML` só com o Canário da VPS, `GB_DB_PATH` temporário, `GB_DEV_BYPASS_AUTH=true` e os sweepers desligados. `/mcp reconnect all` só mexe em servidor fora do ar; o saudável não gera linha no log.
