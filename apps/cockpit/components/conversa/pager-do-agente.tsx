@@ -4,6 +4,7 @@ import dynamic from 'next/dynamic';
 import { flushSync } from 'react-dom';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 
+import { quandoOcioso } from '../../lib/quando-ocioso';
 import { ArrastoDoChat } from './arrasto-do-chat';
 import styles from './pager-do-agente.module.css';
 import { painelAssentado, painelDaUrl, urlDoPainel, type Painel } from './rota-do-pager';
@@ -13,16 +14,6 @@ import { useMovimentoReduzido } from './use-movimento-reduzido';
 // A voz não pesa na primeira pintura do chat: chunk à parte, pré-carregado em ocioso.
 const carregaVoz = () => import('./tela-conversa');
 const TelaConversa = dynamic(() => carregaVoz().then((modulo) => modulo.TelaConversa));
-
-/** Ocioso no Chrome; o Safari não tem `requestIdleCallback`, então vai por relógio. */
-function quandoOcioso(tarefa: () => void): () => void {
-  if (typeof window.requestIdleCallback === 'function') {
-    const id = window.requestIdleCallback(tarefa, { timeout: 3000 });
-    return () => window.cancelIdleCallback(id);
-  }
-  const relogio = setTimeout(tarefa, 1500);
-  return () => clearTimeout(relogio);
-}
 
 /** A voz aparece com 1% do painel à vista. Sem `scrollend` (iOS antes do 26.2), assentou a 99%. */
 const APARECE = 0.01;

@@ -16,14 +16,17 @@
  */
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
-import type { CSSProperties, ReactNode } from 'react';
+import { useEffect, type CSSProperties, type ReactNode } from 'react';
 
+import { quandoOcioso } from '../../lib/quando-ocioso';
+import { preCarregaConversas } from '../gaveta/conversas-sob-demanda';
 import { levaSoNoCliente } from './rede-de-navegacao';
 import { cliqueSimples } from './superficie-otimista';
 import { useHrefDoPainel } from './use-href-do-painel';
 
 export function VistaDaGaveta({ detalhes, mcps, conversas, motor }: { detalhes: ReactNode; mcps: ReactNode; conversas: ReactNode; motor: ReactNode }) {
   const painel = useSearchParams()?.get('painel');
+  useEffect(() => quandoOcioso(preCarregaConversas), []);
   return <>{painel === 'mcps' ? mcps : painel === 'conversas' ? conversas : painel === 'motor' ? motor : detalhes}</>;
 }
 

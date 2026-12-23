@@ -2,7 +2,7 @@ import { notFound } from 'next/navigation';
 import { fetchAgent } from '@grupo_borges/cockpit-core/api';
 import type { Agent } from '@grupo_borges/cockpit-core/cockpit-types';
 import { GavetaNova } from '@/components/gaveta/gaveta-nova';
-import { PainelDeConversas } from '@/components/gaveta/painel-de-conversas';
+import { PainelDeConversas } from '@/components/gaveta/conversas-sob-demanda';
 import { PainelDoMotor } from '@/components/gaveta/painel-do-motor';
 import { PagerDoAgente } from '@/components/conversa/pager-do-agente';
 import { BarraDeTelas } from '@/components/shell/barra-de-telas';
