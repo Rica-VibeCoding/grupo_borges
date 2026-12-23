@@ -21,7 +21,7 @@ export function RetornoDoToque({ folga = false }: {
       style={{
         inset: folga ? '0 calc(-1 * var(--ck-space-2))' : 0,
         borderRadius: folga ? 'var(--ck-radius-pill)' : 'inherit',
-        background: 'var(--ck-overlay-pressed)',
+        background: 'var(--ck-overlay-navegando)',
       }}
     />
   );

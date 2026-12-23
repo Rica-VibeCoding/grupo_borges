@@ -182,6 +182,7 @@
   --ck-overlay-hover: rgb(255 255 255 / 0.03);     /* Δ 1.087× — não existe no celular */
   --ck-overlay-selected: rgb(255 255 255 / 0.04);  /* Δ 1.134× + barra de 2px */
   --ck-overlay-pressed: rgb(255 255 255 / 0.05);   /* Δ 1.168× */
+  --ck-overlay-navegando: rgb(255 255 255 / 0.14); /* link tocado, até a tela nova chegar: tem de aparecer no iPhone */
 
   /* -- link ---------------------------------------------------------------
    * Matiz 250: a 30° do ciano de running e 35° do violeta de thinking —
