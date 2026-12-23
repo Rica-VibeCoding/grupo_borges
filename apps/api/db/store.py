@@ -3897,14 +3897,14 @@ class GrupoBorgesDB:
     def _sparkline_horas_fechadas(
         self, conn: sqlite3.Connection, since_unix: int, hora_corrente: int
     ) -> tuple[dict[str, dict[str, int]], dict[str, dict[str, int]]]:
-        """As horas da janela que já fecharam, lidas UMA vez por hora.
+        """As horas da janela que já fecharam; cada uma é lida UMA vez.
 
         Evento nasce com `created_at` = agora (`_insert_task_event`), então hora
         fechada não ganha linha nova: recontá-la a cada 30 s era refazer a mesma
         conta. Medido em 28/09 na cópia do banco: 24 h inteiras 328 ms, só a hora
         corrente 40 ms — era o pico de ~0,46 s do `/api/fleet` quando a validade
-        vencia. A chave tem as duas pontas, então a virada da hora (ou outra
-        janela) refaz sozinha.
+        vencia. Na virada, só a hora que acabou de fechar é consultada; janela
+        que começa antes da guardada (ou API recém-subida) lê tudo.
         """
         with self._sparkline_guard:
             cache = self._sparkline_fechadas
@@ -3912,8 +3912,18 @@ class GrupoBorgesDB:
                 return cache[2], cache[3]
         por_slug: dict[str, dict[str, int]] = {}
         tokens_por_slug: dict[str, dict[str, int]] = {}
-        if since_unix < hora_corrente:
-            for row in self._sparkline_rows(conn, since_unix, hora_corrente):
+        desde = since_unix
+        # Virou a hora: o que já estava fechado vale, menos o que saiu da janela.
+        if cache is not None and cache[0] <= since_unix < cache[1] <= hora_corrente:
+            piso = datetime.fromtimestamp(since_unix, timezone.utc).strftime(HOUR_BUCKET_FMT)
+            for destino, antigo in ((por_slug, cache[2]), (tokens_por_slug, cache[3])):
+                for slug, horas in antigo.items():
+                    mantidas = {h: v for h, v in horas.items() if h >= piso}
+                    if mantidas:
+                        destino[slug] = mantidas
+            desde = cache[1]
+        if desde < hora_corrente:
+            for row in self._sparkline_rows(conn, desde, hora_corrente):
                 por_slug.setdefault(row["agent_slug"], {})[row["hour_bucket"]] = row["cnt"]
                 tokens_por_slug.setdefault(row["agent_slug"], {})[row["hour_bucket"]] = (
                     row["tokens"] or 0

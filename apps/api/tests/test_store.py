@@ -51,3 +51,30 @@ async def test_delete_jsonl_events_removes_only_target_agent_jsonl(tmp_path: Pat
         ("daniel", "hook:stop"),
         ("caseiro", "jsonl:user"),
     ]
+
+
+def test_virada_da_hora_consulta_so_a_hora_que_fechou(tmp_path: Path, monkeypatch) -> None:
+    db = GrupoBorgesDB(str(tmp_path / "grupo_borges.db"))
+    db._apply_schema()
+    hora = 1_800_000_000 // 3600 * 3600
+    with db._connect() as conn, conn:
+        conn.execute("PRAGMA foreign_keys=OFF")
+        conn.executemany(
+            "INSERT INTO task_events (agent_slug, kind, payload, created_at) VALUES (?, 'x', '{}', ?)",
+            [("saiu", hora - 3 * 3600), ("fica", hora - 3600), ("fica", hora + 5)],
+        )
+    consultas = []
+    original = db._sparkline_rows
+
+    def espia(conn, desde, ate):
+        consultas.append((desde, ate))
+        return original(conn, desde, ate)
+
+    monkeypatch.setattr(db, "_sparkline_rows", espia)
+    with db._connect() as conn:
+        db._sparkline_horas_fechadas(conn, hora - 3 * 3600, hora)
+        consultas.clear()
+        virada = db._sparkline_horas_fechadas(conn, hora - 2 * 3600, hora + 3600)
+        assert consultas == [(hora, hora + 3600)]
+        db._sparkline_fechadas = None
+        assert virada == db._sparkline_horas_fechadas(conn, hora - 2 * 3600, hora + 3600)
