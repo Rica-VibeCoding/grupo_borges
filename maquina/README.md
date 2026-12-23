@@ -10,9 +10,10 @@ Instalar uma mudança: `scp` dos arquivos para `~/.local/share/cockpit-maquina/`
 
 ## Vigia da frota
 
-`vigia.timer` chama `vigia.py` a cada 30 s (no ar na VPS desde 21/12 e no
-Arsenal desde 23/12; o notebook segue com `fila-presa`/`telegram-parado`). No Arsenal
-o `ressuscitar.sh` não age: os caminhos dele são os da VPS.
+`vigia.timer` chama `vigia.py` a cada 30 s (no ar na VPS desde 21/12, no Arsenal
+e no notebook desde 23/12). Fora da VPS o `ressuscitar.sh` não age: os caminhos dele são
+os de lá. No notebook também não sai aviso urgente: falta `~/.config/avisos-tropa/env`
+e o `ze-shared` fica em `~/ze_claude/ze_claude`, fora da busca do `vigia.py`.
 Usa os sockets de `agentes.json` e faz no máximo uma intervenção por agente sob
 trava. Cancela a tela de login (o CC abre `/login` sozinho depois de um OAuth 401),
 verifica fila parada há 45 s, recupera o Telegram e mede o progresso do spinner a
