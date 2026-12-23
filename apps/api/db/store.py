@@ -2042,6 +2042,28 @@ class GrupoBorgesDB:
                 (agent_slug, session_id, titulo, nota, em_ms),
             )
 
+    async def anotar_conversa(
+        self, agent_slug: str, session_id: str, titulo: str, nota: str, estacionada_em: int
+    ) -> bool:
+        return await asyncio.to_thread(
+            self._anotar_conversa, agent_slug, session_id, titulo, nota, estacionada_em
+        )
+
+    def _anotar_conversa(
+        self, agent_slug: str, session_id: str, titulo: str, nota: str, estacionada_em: int
+    ) -> bool:
+        """Nota que chegou depois da troca; `False` se a conversa foi estacionada de novo.
+
+        O nome dado pelo Rica mora em `renomeada` e não é tocado.
+        """
+        with self._connect() as conn, conn:
+            cur = conn.execute(
+                "UPDATE conversa_meta SET titulo = ?, nota = ? "
+                "WHERE slug = ? AND session_id = ? AND estacionada_em = ?",
+                (titulo, nota, agent_slug, session_id, estacionada_em),
+            )
+            return cur.rowcount > 0
+
     async def marcar_retomada(
         self, agent_slug: str, session_id: str, em_ms: int, atividade_ms: int | None = None
     ) -> None:

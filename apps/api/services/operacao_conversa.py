@@ -65,6 +65,8 @@ class Operacao:
     forcar: bool = False
     estacionou: bool = False
     titulo: str | None = None
+    #: Conversa que sai e cuja nota o Haiku escreve depois da troca.
+    anotar: tuple[Path, str] | None = None
 
 
 _operacoes: dict[str, Operacao] = {}

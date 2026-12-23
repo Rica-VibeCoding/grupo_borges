@@ -582,8 +582,10 @@ async def _estacionar_atual(
     url_base: str,
     para: str,
 ) -> str | None:
-    """Passo comum da Nova e do Retomar: pede a nota e deixa o agente ocioso.
+    """Passo comum da Nova e do Retomar: separa a nota e deixa o agente ocioso.
 
+    Sessão confirmada pelo processo vivo não espera nada: a nota sai depois da
+    troca (`_guardar_saida`). Sem confirmação, pede ao próprio agente e espera.
     Ocupado (só chega aqui com `forcar`): interrompe e segue sem a nota.
     """
     slug, tmux_session = agent["slug"], agent["tmux_session"]
@@ -596,13 +598,8 @@ async def _estacionar_atual(
     pasta = _pasta_no_app(app, agent)
     runtime = await _validar_ociosidade(db, agent, op)
     if pasta and runtime and runtime.session_id == sessao_antes:
-        rapida = await troca_claude.nota_rapida(pasta, sessao_antes)
-        runtime = await _validar_ociosidade(db, agent, op)
-        if rapida and runtime and runtime.session_id == sessao_antes:
-            titulo, nota = rapida
-            await db.estacionar_conversa(slug, sessao_antes, titulo, nota, int(time.time() * 1000))
-            op.titulo, op.estacionou = titulo, True
-            return sessao_antes
+        op.anotar = (pasta, sessao_antes)
+        return sessao_antes
 
     op.aguardando = sessao_antes
     entrega = await tmux_driver.send_message(
@@ -622,6 +619,50 @@ async def _estacionar_atual(
     if not await operacao.esperar(lambda: _ocioso(db, slug), operacao.PRAZO_OCIOSO_S):
         await _interromper(db, slug, tmux_session)
     return sessao_antes
+
+
+async def _guardar_saida(app, agent: dict, op: operacao.Operacao) -> None:
+    """Depois da troca: guarda a que saiu com título provisório e pede a nota ao Haiku.
+
+    O provisório é o que a lista já mostrava; gravá-lo impede que uma conversa
+    curta suma do Histórico (F17). Falhar aqui não desfaz a troca.
+    """
+    if op.anotar is None:
+        return
+    pasta, sid = op.anotar
+    db: GrupoBorgesDB = app.state.db
+    slug = agent["slug"]
+    try:
+        if conversas.localizar(pasta, sid) is None:
+            return
+        meta = (await db.conversa_meta_do_agente(slug)).get(sid) or {}
+        # Sem o nome do Rica: ele já vence na lista e não pode virar o estacionado.
+        titulo = await asyncio.to_thread(
+            conversas.titulo_de, pasta, sid,
+            nomes=conversas.nomes_do_agente(agent), meta={**meta, "renomeada": None},
+        )
+        em_ms = int(time.time() * 1000)
+        await db.estacionar_conversa(slug, sid, titulo, meta.get("nota"), em_ms)
+    except Exception:  # noqa: BLE001
+        logger.exception("conversas: não guardei a que saiu de %s", slug)
+        return
+    op.titulo = titulo
+    tarefa = asyncio.create_task(_anotar_saida(db, slug, pasta, sid, em_ms))
+    _tarefas.add(tarefa)
+    tarefa.add_done_callback(_tarefas.discard)
+
+
+async def _anotar_saida(
+    db: GrupoBorgesDB, slug: str, pasta: Path, sid: str, estacionada_em: int
+) -> None:
+    try:
+        rapida = await troca_claude.nota_rapida(pasta, sid)
+        if rapida is None:
+            logger.warning("conversas: %s de %s ficou sem nota do Haiku", sid, slug)
+            return
+        await db.anotar_conversa(slug, sid, *rapida, estacionada_em)
+    except Exception:  # noqa: BLE001 — ninguém espera esta tarefa
+        logger.exception("conversas: nota de %s em %s falhou", sid, slug)
 
 
 async def _conduzir_nova(
@@ -691,6 +732,7 @@ async def _conduzir_nova(
             raise _Falha("o /clear foi enviado, mas a conversa nova não apareceu")
         operacao.registrar_troca(slug, sessao_antes, nova)
         await _gravar_anterior(db, slug, sessao_antes)
+        await _guardar_saida(app, agent, op)
         # A troca já ocorreu: o chat não espera o nome, nem depende dele.
         await _publicar_troca(app, agent, op, de=sessao_antes, entrou=nova, motivo="nova")
         # A conversa nova nasce sem nome e sem `agent-name` (F1/M2). Ela recebe o do agente, que é o que
@@ -922,6 +964,7 @@ async def _conduzir_retomar(
         operacao.registrar_troca(slug, sessao_antes, alvo)
         if sessao_antes != alvo:
             await _gravar_anterior(db, slug, sessao_antes)
+            await _guardar_saida(app, agent, op)
         await _publicar_troca(app, agent, op, de=sessao_antes, entrou=alvo, motivo="retomar")
         operacao.avancar(op, "pronta")
     except _Falha as exc:

@@ -8,6 +8,7 @@ como o watcher fica até a retomada ganhar mensagem.
 """
 from __future__ import annotations
 
+import asyncio
 import os
 import sqlite3
 import time
@@ -22,7 +23,7 @@ from test_conversas_lista import (  # noqa: F401 — `bancada` é fixture
     ID_PROMPT,
     bancada,
 )
-from test_conversas_nova import palco  # noqa: F401 — fixture
+from test_conversas_nova import palco, sem_confirmacao  # noqa: F401 — fixtures
 
 from routers import conversas as conversas_router
 from services import claude_runtime, tmux_driver, troca_claude
@@ -138,6 +139,7 @@ def _retomada_em(bancada, session_id: str) -> int | None:
 # ---------- caminho feliz ----------
 
 
+@pytest.mark.usefixtures("sem_confirmacao")
 async def test_retomar_estaciona_derruba_e_sobe_com_resume(linha) -> None:
     falsa, agente = linha.falsa, linha.agente
     r = await _retomar(linha, ID_PROMPT)
@@ -163,6 +165,7 @@ async def test_retomar_estaciona_derruba_e_sobe_com_resume(linha) -> None:
     assert (itens[ID_CUSTOM]["atual"], itens[ID_CUSTOM]["bloqueada"]) == (False, False)
 
 
+@pytest.mark.usefixtures("sem_confirmacao")
 async def test_retomar_com_atual_corrigida_ao_estacionar_nao_espera_o_prazo(linha) -> None:
     palco = linha.palco
     palco.agente.conversa_no_pane(ID_NOME)
@@ -184,6 +187,7 @@ async def test_retomar_com_atual_corrigida_ao_estacionar_nao_espera_o_prazo(linh
     )
 
 
+@pytest.mark.usefixtures("sem_confirmacao")
 async def test_a_b_a_seguidos(linha) -> None:
     assert (await _retomar(linha, ID_PROMPT)).status_code == 200
     linha.agente.resposta = {"titulo": "Prompt antigo", "nota": "segunda volta"}
@@ -543,9 +547,11 @@ async def test_resume_no_pane_exige_registro_e_preserva_briefing(linha, monkeypa
     monkeypatch.setattr(tmux_driver, "send_message", enviar)
     r = await _retomar(linha, ID_OBRA)
     assert r.status_code == 200, r.text
+    await asyncio.gather(*conversas_router._tarefas)
     rapida.assert_awaited_once_with(linha.palco.bancada.pasta, ID_CUSTOM)
     assert linha.agente.enviados == [f"/resume {ID_OBRA}"]
-    assert r.json()["nota"]
+    metas = await linha.palco.bancada.db.conversa_meta_do_agente("pavan")
+    assert metas[ID_CUSTOM]["nota"] == "Feito. Falta testar."
     assert teclas == ["C-x", "C-k"] * 2 + ["Escape"]
     assert linha.falsa.boots == ([] if confirmou else [ID_OBRA])
     assert linha.falsa.desligamentos == int(not confirmou)
@@ -586,39 +592,16 @@ async def test_nao_mata_shell_se_runtime_ainda_ocupado(linha, monkeypatch):
     assert linha.falsa.boots == [ID_PROMPT]
 
 
-@pytest.mark.parametrize("origem", ["banco", "processo"])
-async def test_turno_durante_nota_e_409(linha, monkeypatch, origem):
-    async def nota(*args):
-        if origem == "banco":
-            linha.agente.ocupado = True
-        else:
-            linha.palco.bancada.processos["pavan"] = claude_runtime.ClaudeRuntime(ID_CUSTOM, "busy")
-        return "Título", "nota"
-
-    monkeypatch.setattr(troca_claude, "nota_rapida", nota)
-    r = await _retomar(linha, ID_PROMPT)
-    assert r.status_code == 409 and r.json()["detail"] == "ocupado"
-    assert not linha.falsa.desligamentos and not linha.agente.interrupcoes
-    assert not linha.agente.enviados and not _retomada_em(linha.palco.bancada, ID_PROMPT)
-    assert operacao.estado("pavan").fase == "erro"
-
-
 @pytest.mark.parametrize("nova", [True, False])
-@pytest.mark.parametrize("ilegivel", [True, False])
-async def test_sem_confirmacao_pede_nota_ao_agente(linha, monkeypatch, nova, ilegivel):
-    async def nota(*args):
-        linha.agente.conversa_no_pane(ID_NOME)
-        return "Errada", "outra sessão"
-
-    rapida = AsyncMock(side_effect=nota)
+async def test_sem_confirmacao_pede_nota_ao_agente(linha, monkeypatch, nova):
+    rapida = AsyncMock()
     monkeypatch.setattr(troca_claude, "nota_rapida", rapida)
-    if ilegivel:
-        linha.agente.conversa_no_pane(None)
+    linha.agente.conversa_no_pane(None)
     linha.agente.conversa_ao_estacionar = ID_NOME
     r = (await linha.cliente.post("/api/agents/pavan/conversas/nova", json={})
          if nova else await _retomar(linha, ID_PROMPT))
     assert r.status_code == 200, r.text
-    assert rapida.await_count == int(not ilegivel)
+    rapida.assert_not_awaited()
     db = linha.palco.bancada.db
     metas = await db.conversa_meta_do_agente("pavan")
     assert ID_CUSTOM not in metas and metas[ID_NOME]["nota"] == "parou no teste"

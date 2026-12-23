@@ -15,7 +15,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 from test_conversas_lista import ID_CUSTOM, ID_PROMPT, bancada  # noqa: F401
-from test_conversas_nova import ID_NOVA, palco  # noqa: F401
+from test_conversas_nova import ID_NOVA, palco, sem_confirmacao  # noqa: F401
 from test_conversas_retomar import linha  # noqa: F401
 from test_messages_stream import (
     _build_app,
@@ -278,6 +278,7 @@ async def test_origem_cockpit_vale_ao_vivo(tmp_path) -> None:
 # ---------- a Nova e o Retomar publicam a troca ----------
 
 
+@pytest.mark.usefixtures("sem_confirmacao")
 async def test_nova_publica_a_troca_antes_de_pronta(palco) -> None:
     fases: list[str | None] = []
     publicar = operacao.publicar_troca
@@ -299,6 +300,7 @@ async def test_nova_publica_a_troca_antes_de_pronta(palco) -> None:
     }
 
 
+@pytest.mark.usefixtures("sem_confirmacao")
 async def test_retomar_publica_titulo_nota_e_briefing_do_gancho(linha, monkeypatch) -> None:
     # A retomada já foi estacionada antes, com título e nota.
     await linha.palco.bancada.db.estacionar_conversa(
