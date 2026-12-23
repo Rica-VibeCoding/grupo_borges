@@ -6,6 +6,7 @@ import { AbaComEnergia } from '@/components/maquinas/faixa-de-energia';
 import { PainelDaMaquina } from '@/components/maquinas/painel-da-maquina';
 import { PainelLocal } from '@/components/maquinas/painel-local';
 import { AppShell } from '@/components/shell/app-shell';
+import { RetornoDoToque } from '@/components/shell/retorno-do-toque';
 import { abasDaCasa, fetchEnergia, type Aba } from '@/lib/energia';
 import { maquinasDaCasa } from '@/lib/linhas-das-maquinas';
 import { fetchMaquinas, fetchNomeLocal } from '@/lib/maquinas';
@@ -67,7 +68,7 @@ export default async function Abertos({ searchParams }: { searchParams: Promise<
               {/* Alvo de 44px com o mesmo desenho do link da Faxina. */}
               <Link
                 href={deFora ?? '/'}
-                className="inline-flex items-center self-start"
+                className="relative inline-flex items-center self-start"
                 style={{
                   minHeight: 'var(--ck-touch-min)',
                   marginBlock: 'calc((var(--ck-touch-min) - 1lh) / -2)',
@@ -76,6 +77,7 @@ export default async function Abertos({ searchParams }: { searchParams: Promise<
                 }}
               >
                 {deFora ? `← Cockpit do ${atual?.nome}` : '← Cockpit'}
+                <RetornoDoToque folga />
               </Link>
               <h1
                 style={{

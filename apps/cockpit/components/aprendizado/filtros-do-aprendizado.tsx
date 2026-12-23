@@ -1,6 +1,7 @@
 import Link from 'next/link';
 
 import { TRILHO_DA_PASTILHA, MIOLO_ACESO } from '@/components/shell/pastilha-do-chrome';
+import { RetornoDoToque } from '@/components/shell/retorno-do-toque';
 import { AGENTE_COMPARTILHADO, nomeDoAgente, type Filtros, type TipoAprendizado } from '@/lib/aprendizado';
 
 // Os dois filtros moram na URL, então cada escolha é um link. Sem prefetch: são
@@ -65,8 +66,8 @@ export function FiltrosDoAprendizado({
               href={href({ ...filtros, tipo })}
               prefetch={false}
               aria-current={marcado ? 'page' : undefined}
-              className="ck-foco-fio-miolo flex shrink-0 items-center"
-              style={{ minHeight: 'var(--ck-touch-min)', padding: '0 3px' }}
+              className="ck-foco-fio-miolo relative flex shrink-0 items-center"
+              style={{ minHeight: 'var(--ck-touch-min)', padding: '0 3px', borderRadius: 'var(--ck-radius-pill)' }}
             >
               <span
                 className="flex items-center whitespace-nowrap"
@@ -81,6 +82,7 @@ export function FiltrosDoAprendizado({
               >
                 {rotulo}
               </span>
+              <RetornoDoToque />
             </Link>
           );
         })}
@@ -112,7 +114,7 @@ function ChipDeAgente({ href, nome, total, marcado }: { href: string; nome: stri
       href={href}
       prefetch={false}
       aria-current={marcado ? 'page' : undefined}
-      className="ck-foco-fio inline-flex shrink-0 items-center"
+      className="ck-foco-fio relative inline-flex shrink-0 items-center"
       style={{
         gap: 'var(--ck-space-2)',
         minHeight: 'var(--ck-touch-min)',
@@ -128,6 +130,7 @@ function ChipDeAgente({ href, nome, total, marcado }: { href: string; nome: stri
       <span className="ck-tabular" style={{ fontSize: 'var(--ck-text-xs)' }}>
         {total}
       </span>
+      <RetornoDoToque />
     </Link>
   );
 }

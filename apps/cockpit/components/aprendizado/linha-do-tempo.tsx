@@ -10,6 +10,7 @@ import { useEffect, useState } from 'react';
 
 import { NoDaLinha } from '@/components/aprendizado/no-da-linha';
 import { PodasRecentes } from '@/components/aprendizado/podas-recentes';
+import { RetornoDoToque } from '@/components/shell/retorno-do-toque';
 import {
   agruparPorDia,
   CHAVE_DAS_PODAS,
@@ -113,10 +114,11 @@ export function LinhaDoTempo({ inicial, filtros, agora }: { inicial: ListaAprend
             <Link
               href="/aprendizado"
               prefetch={false}
-              className="ck-link ck-foco-fio inline-flex items-center"
+              className="ck-link ck-foco-fio relative inline-flex items-center"
               style={{ minHeight: 'var(--ck-touch-min)', borderRadius: 'var(--ck-radius-frame)', fontSize: 'var(--ck-text-sm)', color: 'var(--ck-link)' }}
             >
               Ver tudo
+              <RetornoDoToque folga />
             </Link>
           ) : null}
         </div>

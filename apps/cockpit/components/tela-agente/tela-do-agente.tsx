@@ -23,6 +23,7 @@ import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
 
 import { IconeDescartar } from '@/components/shell/icones';
+import { RetornoDoToque } from '@/components/shell/retorno-do-toque';
 import { tamanhoDoAparelho, type Tamanho } from '@/lib/tela-agente';
 
 import { BarraDeEstado } from './barra-de-estado';
@@ -204,7 +205,7 @@ export function TelaDoAgente({
             <Link
               href={`/abertos?m=${encodeURIComponent(maquina)}`}
               // Em coluna não estica a linha inteira; na linha do controle segue a base do título.
-              className={`ck-foco-fio inline-flex shrink-0 items-center ${noControle ? 'self-baseline' : 'self-start'}`}
+              className={`ck-foco-fio relative inline-flex shrink-0 items-center ${noControle ? 'self-baseline' : 'self-start'}`}
               style={{
                 minHeight: 'var(--ck-touch-min)',
                 marginBlock: 'calc((var(--ck-touch-min) - 1lh) / -2)',
@@ -213,6 +214,7 @@ export function TelaDoAgente({
               }}
             >
               ← Abertos
+              <RetornoDoToque folga />
             </Link>
             <h1 ref={titulo} className="flex min-w-0 flex-wrap items-baseline text-balance" style={{ columnGap: 'var(--ck-space-2)' }}>
               <span style={{ fontSize: 'var(--ck-text-lg)', fontWeight: 400, letterSpacing: 'var(--ck-track-title)', color: 'var(--ck-text-primary)' }}>

@@ -1,5 +1,7 @@
 import Link from 'next/link';
 
+import { RetornoDoToque } from '@/components/shell/retorno-do-toque';
+
 /**
  * 404 — chega aqui quem digitou um slug que não existe em `/agente/[slug]`.
  *
@@ -35,7 +37,7 @@ export default function NaoEncontrado() {
       </p>
       <Link
         href="/"
-        className="ck-veil flex items-center justify-center border"
+        className="ck-veil relative flex items-center justify-center border"
         style={{
           marginTop: 'var(--ck-space-2)',
           minHeight: 'var(--ck-touch-min)',
@@ -48,6 +50,7 @@ export default function NaoEncontrado() {
         }}
       >
         Ver a tropa
+        <RetornoDoToque />
       </Link>
     </main>
   );

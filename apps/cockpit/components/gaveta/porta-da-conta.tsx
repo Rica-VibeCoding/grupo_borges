@@ -13,6 +13,7 @@ import Link from 'next/link';
 import type { PainelQuotas } from '@grupo_borges/cockpit-core/cockpit-types';
 
 import { corDaCota, leiaConta, leiaCota } from '../shell/cota';
+import { RetornoDoToque } from '../shell/retorno-do-toque';
 
 export function PortaDaConta({ quotas }: { quotas: PainelQuotas | null | undefined }) {
   const conta = leiaConta(quotas);
@@ -24,7 +25,7 @@ export function PortaDaConta({ quotas }: { quotas: PainelQuotas | null | undefin
     <Link
       href="/abertos?m=aqui"
       aria-label={`Conta Claude${resumo ? `: ${resumo}` : ''}. Abrir a conta da máquina`}
-      className="ck-veil flex items-center"
+      className="ck-veil relative flex items-center"
       style={{
         gap: 'var(--ck-space-2)',
         minHeight: 'var(--ck-touch-min)',
@@ -57,6 +58,7 @@ export function PortaDaConta({ quotas }: { quotas: PainelQuotas | null | undefin
       <span aria-hidden className="shrink-0" style={{ fontSize: 'var(--ck-text-sm)', color: 'var(--ck-text-secondary)' }}>
         ›
       </span>
+      <RetornoDoToque />
     </Link>
   );
 }

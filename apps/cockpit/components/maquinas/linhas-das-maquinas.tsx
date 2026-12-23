@@ -20,6 +20,7 @@
 import Link from 'next/link';
 
 import { IconeMaquina } from '@/components/shell/icones';
+import { RetornoDoToque } from '@/components/shell/retorno-do-toque';
 import { abasDaCasa, energiaDe, semMaquina, trechosDaEnergia, type EnergiaMaquina } from '@/lib/energia';
 import {
   leituraDaLocal,
@@ -148,7 +149,7 @@ function Linha({
         // No estreito o número vira "!" e o rótulo sobe ao cabeçalho: o
         // detalhe aparece ao passar o mouse.
         title={falado ? `${nome}: ${falado}` : undefined}
-        className="ck-maquina-mini flex items-center"
+        className="ck-maquina-mini relative flex items-center"
         style={{
           gap: 'var(--ck-space-2)',
           minHeight: 'var(--ck-touch-min)',
@@ -187,6 +188,7 @@ function Linha({
               ))
             : '\u00a0'}
         </span>
+        <RetornoDoToque />
       </Link>
     </li>
   );

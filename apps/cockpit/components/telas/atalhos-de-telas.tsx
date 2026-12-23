@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import type { ReactNode } from 'react';
 
+import { RetornoDoToque } from '@/components/shell/retorno-do-toque';
 import { Badge } from '@/components/ui/badge';
 
 // A fileira de telas da raiz. Nasceu com a Faxina (23/09) e é lista de
@@ -34,7 +35,7 @@ export function AtalhosDeTelas({ atalhos }: { atalhos: AtalhoDeTela[] }) {
           key={atalho.href}
           href={atalho.href}
           prefetch={atalho.prefetch === false ? false : undefined}
-          className="ck-atalho flex min-w-0 items-center justify-center"
+          className="ck-atalho relative flex min-w-0 items-center justify-center"
           style={{
             gap: 'calc(var(--ck-space-1) * 1.5)',
             minHeight: 'var(--ck-touch-min)',
@@ -56,6 +57,7 @@ export function AtalhosDeTelas({ atalhos }: { atalhos: AtalhoDeTela[] }) {
               {atalho.contagem}
             </Badge>
           ) : null}
+          <RetornoDoToque />
         </Link>
       ))}
     </nav>

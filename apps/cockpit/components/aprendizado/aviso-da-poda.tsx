@@ -8,6 +8,7 @@ import Link from 'next/link';
 import { useState } from 'react';
 
 import { Botao } from '@/components/faxina/botao';
+import { RetornoDoToque } from '@/components/shell/retorno-do-toque';
 import { mensagemDeErro, nomeDoAgente, postDesfazer, tituloLegivel, type Poda } from '@/lib/aprendizado';
 
 function frase(poda: Poda): string {
@@ -75,10 +76,11 @@ export function AvisoDaPoda({
           <Link
             href="/faxina?aba=arquivado"
             prefetch={false}
-            className="ck-link ck-foco-fio inline-flex items-center"
+            className="ck-link ck-foco-fio relative inline-flex items-center"
             style={{ minHeight: 'var(--ck-touch-min)', padding: '0 var(--ck-space-2)', borderRadius: 'var(--ck-radius-frame)', fontSize: 'var(--ck-text-sm)', color: 'var(--ck-link)' }}
           >
             Ver na Faxina
+            <RetornoDoToque />
           </Link>
         ) : null}
       </div>

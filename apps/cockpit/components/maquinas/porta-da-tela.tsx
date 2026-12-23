@@ -8,6 +8,7 @@
  */
 import Link from 'next/link';
 
+import { RetornoDoToque } from '@/components/shell/retorno-do-toque';
 export function PortaDaTela({ href, rotulo, abas }: { href: string; rotulo: string; abas: string | null }) {
   return (
     <div className="flex items-center" style={{ gap: 'var(--ck-space-3)', paddingBottom: 'var(--ck-space-1)' }}>
@@ -19,7 +20,7 @@ export function PortaDaTela({ href, rotulo, abas }: { href: string; rotulo: stri
       <Link
         href={href}
         aria-label={`Ver tela: ${rotulo}`}
-        className="ck-vps-botao flex shrink-0 items-center"
+        className="ck-vps-botao relative flex shrink-0 items-center"
         style={{ minHeight: 'var(--ck-touch-min)', paddingInline: 'var(--ck-space-1)', marginInline: 'calc(var(--ck-space-1) * -1)' }}
       >
         <span
@@ -35,6 +36,7 @@ export function PortaDaTela({ href, rotulo, abas }: { href: string; rotulo: stri
         >
           Ver tela
         </span>
+        <RetornoDoToque folga />
       </Link>
     </div>
   );

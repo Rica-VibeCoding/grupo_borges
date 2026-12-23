@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { FiltrosDoAprendizado } from '@/components/aprendizado/filtros-do-aprendizado';
 import { LinhaDoTempo } from '@/components/aprendizado/linha-do-tempo';
 import { AppShell } from '@/components/shell/app-shell';
+import { RetornoDoToque } from '@/components/shell/retorno-do-toque';
 import {
   AGENTE_COMPARTILHADO,
   fetchAprendizado,
@@ -66,10 +67,11 @@ export default async function Aprendizado({ searchParams }: { searchParams: Prom
           <header className="flex flex-col" style={{ gap: 'var(--ck-space-2)', padding: '0 var(--ck-space-3)' }}>
             <Link
               href="/"
-              className="ck-foco-fio inline-flex items-center self-start"
+              className="ck-foco-fio relative inline-flex items-center self-start"
               style={{ minHeight: 'var(--ck-touch-min)', padding: '0 var(--ck-space-1)', margin: '0 calc(-1 * var(--ck-space-1))', borderRadius: 'var(--ck-radius-frame)', fontSize: 'var(--ck-text-xs)', color: 'var(--ck-text-secondary)' }}
             >
               ← Cockpit
+              <RetornoDoToque folga />
             </Link>
             <h1
               className="text-balance"

@@ -3,6 +3,7 @@ import Link from 'next/link';
 
 import { CartaoFaxina } from '@/components/faxina/cartao-faxina';
 import { AppShell } from '@/components/shell/app-shell';
+import { RetornoDoToque } from '@/components/shell/retorno-do-toque';
 import { MIOLO_ACESO, MIOLO_DA_PASTILHA, TRILHO_DA_PASTILHA } from '@/components/shell/pastilha-do-chrome';
 import { fetchFaxina, type FaxinaAba, type FaxinaLista } from '@/lib/faxina';
 
@@ -43,8 +44,9 @@ export default async function Faxina({ searchParams }: { searchParams: Promise<{
           }}
         >
           <header className="flex flex-col" style={{ gap: 'var(--ck-space-2)', padding: '0 var(--ck-space-3)' }}>
-            <Link href="/" style={{ fontSize: 'var(--ck-text-xs)', color: 'var(--ck-text-secondary)' }}>
+            <Link href="/" className="relative self-start" style={{ fontSize: 'var(--ck-text-xs)', color: 'var(--ck-text-secondary)' }}>
               ← Cockpit
+              <RetornoDoToque folga />
             </Link>
             <p
               style={{
@@ -63,7 +65,7 @@ export default async function Faxina({ searchParams }: { searchParams: Promise<{
                 <Link
                   key={destino}
                   href={`/faxina?aba=${destino}`}
-                  className="flex items-center"
+                  className="relative flex items-center"
                   style={{
                     ...MIOLO_DA_PASTILHA,
                     background: destino === aba ? MIOLO_ACESO : 'transparent',
@@ -71,6 +73,7 @@ export default async function Faxina({ searchParams }: { searchParams: Promise<{
                   }}
                 >
                   {rotulo}
+                  <RetornoDoToque />
                 </Link>
               ))}
             </nav>

@@ -23,6 +23,7 @@ import Link from 'next/link';
 import { useEffect, useState } from 'react';
 
 import type { Delegacao } from '@/app/api/delegacoes/delegacoes.ts';
+import { RetornoDoToque } from '@/components/shell/retorno-do-toque';
 
 import { rotuloDoTempo } from './linha-viva.ts';
 import { estabilizaDelegacoes } from './mesmas-delegacoes.ts';
@@ -91,6 +92,7 @@ export function DelegacaoView({
   return (
     <Link
       href={`/agente/${encodeURIComponent(alvo)}`}
+      className="relative"
       style={{ display: 'block', textDecoration: 'none' }}
     >
       <div>
@@ -111,6 +113,7 @@ export function DelegacaoView({
           {`${quem} trabalhando · ${rotuloDoTempo(agoraMs - desdeMs)}`}
         </p>
       </div>
+      <RetornoDoToque />
     </Link>
   );
 }
