@@ -80,9 +80,9 @@
   /* -- faixa do composer: uma tinta por função (Rica, 06/12, prévia A) -----
    * Identidade, não estado: fundo e fio da pílula no matiz da função, texto
    * branco (≥ 11:1). Fio ≥ 3,1:1 sobre o canvas. Fora do âmbar (espera você)
-   * e do coral (falhou). A lateral é o azul dela; ligada, veste `--ck-lateral-*`. */
-  --ck-fx-lateral-fundo: oklch(0.29 0.03 265);
-  --ck-fx-lateral-fio: oklch(0.52 0.07 265);
+   * e do coral (falhou). O checkpoint herdou o azul da lateral (23/12). */
+  --ck-fx-checkpoint-fundo: oklch(0.29 0.03 265);
+  --ck-fx-checkpoint-fio: oklch(0.52 0.07 265);
   --ck-fx-compact-fundo: oklch(0.29 0.03 60);    /* argila, o matiz da conta Claude */
   --ck-fx-compact-fio: oklch(0.52 0.07 60);
   --ck-fx-encerrar-fundo: oklch(0.29 0.03 305);  /* violeta */

@@ -17,10 +17,10 @@ const acha = (id: string): Comando => {
 };
 
 describe('a lista', () => {
-  it('é a que o Rica passou em 10/08, sem o /clear (saiu em 01/10 para a Nova conversa)', () => {
+  it('segue a prioridade que o Rica deu em 23/12; o checkpoint sai como /guardar, porque /checkpoint é do Claude Code', () => {
     assert.deepEqual(
       COMANDOS.map((c) => c.comando),
-      ['/compact', '/encerrar'],
+      ['/guardar', '/encerrar', '/compact'],
     );
   });
 

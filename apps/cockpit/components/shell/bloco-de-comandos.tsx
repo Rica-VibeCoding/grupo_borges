@@ -20,6 +20,9 @@
  * sem a barra, e a Nova conversa desceu da gaveta para cá (`nova-da-faixa.tsx`).
  * A ordem mora em `ITENS_DA_FAIXA`.
  *
+ * **23/12** (Rica): o checkpoint tomou o lugar da lateral. O painel dela segue
+ * no composer, sem botão que o abra.
+ *
  * O que não é óbvio e mora aqui:
  *
  * - **O `/compact` acende a máquina compartilhada ANTES do POST.** Quem manda
@@ -39,7 +42,6 @@ import { CONFIRMA_ACAO_MS, RECIBO_MS, type Impedimento } from './acoes-rapidas';
 import {
   COMANDOS,
   ITENS_DA_FAIXA,
-  ROTULO_LATERAL,
   comandoInerte,
   descreveComando,
   diagnosticaComando,
@@ -50,18 +52,14 @@ import {
 } from './comandos-do-painel';
 import { IconeDescartar } from './icones';
 import { usaCompact } from '../../lib/compact';
-import { alternarAoToque, usaLateral } from '../../lib/lateral';
 import { PilulaDaNova, usaNovaDaFaixa } from './nova-da-faixa';
 import styles from './faixa-do-composer.module.css';
 
 export type BlocoDeComandosProps = {
   agentSlug: string;
-  /** Chamado no mesmo toque que abre a lateral: o composer põe o
-   *  cursor na caixa ali dentro, senão o iPhone não abre o teclado (Rica, 06/12). */
-  aoAlternarLateral?: () => void;
 };
 
-export function BlocoDeComandos({ agentSlug, aoAlternarLateral }: BlocoDeComandosProps) {
+export function BlocoDeComandos({ agentSlug }: BlocoDeComandosProps) {
   const [estado, setEstado] = useState<{ id: ComandoId; fase: FaseComando } | null>(null);
   const [falha, setFalha] = useState<Impedimento | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -73,7 +71,6 @@ export function BlocoDeComandos({ agentSlug, aoAlternarLateral }: BlocoDeComando
   const compactEmVoo =
     estadoCompact.fase === 'compactando' || estadoCompact.fase === 'concluindo';
 
-  const lateral = usaLateral(agentSlug);
   const nova = usaNovaDaFaixa(agentSlug);
 
   useEffect(() => () => {
@@ -130,24 +127,6 @@ export function BlocoDeComandos({ agentSlug, aoAlternarLateral }: BlocoDeComando
     <>
       <div role="group" aria-label="comandos" className={styles.faixa}>
         {ITENS_DA_FAIXA.map((item) => {
-          if (item === 'lateral') {
-            return (
-              <button
-                key={item}
-                type="button"
-                onClick={() => alternarAoToque(agentSlug, aoAlternarLateral)}
-                aria-pressed={lateral.aberta}
-                aria-label="conversa lateral"
-                title="pergunta ao agente sem parar o que ele está fazendo; não entra no histórico"
-                data-funcao="lateral"
-                className={styles.alvo}
-              >
-                <span className={styles.chip}>
-                  <span className={styles.rotulo}>{ROTULO_LATERAL}</span>
-                </span>
-              </button>
-            );
-          }
           if (item === 'nova') return nova.mostra ? <PilulaDaNova key={item} nova={nova} /> : null;
           const comando = COMANDOS.find((c) => c.id === item);
           if (!comando) return null;

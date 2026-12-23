@@ -51,7 +51,7 @@ superfície onde passa 4.5:1 — `canvas`, gaveta (`gv-camada`, `gv-bloco`) e fl
 vez, consumida pela pílula do agente e pela tela de voz; aponta para os estados. `--ck-conversa-*` é apelido.
 `--ck-alert-*` (`> [!NOTE]` do markdown) **copia** os valores de estado, sem `var()`: são independentes.
 
-**Faixa do composer** (`--ck-fx-<função>-fundo` / `-fio`, Rica 06/12): uma tinta por função — lateral azul 265,
+**Faixa do composer** (`--ck-fx-<função>-fundo` / `-fio`, Rica 06/12): uma tinta por função — checkpoint azul 265,
 compact argila 60, encerrar violeta 305, nova verde-água 175 (longe do 150 de "concluído") —, fundo L 0.29 C 0.03 e fio L 0.52 C 0.07, texto branco.
 É identidade, não estado: âmbar e coral ficam de fora. Só a faixa usa.
 
@@ -352,7 +352,7 @@ dele não usa o matiz do link.
 **Conversas** (`?painel=conversas`, `gaveta/painel-de-conversas.tsx`) — terceira visão da gaveta,
 porta no lugar do antigo Destravar. Na fileira da gaveta (`porta-e-nova.tsx`) fica só a porta **Conversas**, em contorno; a **Nova conversa** desceu
 para a faixa do composer (06/12), em quatro colunas iguais com as tintas da §2 e rótulo minúsculo sem a barra
-(`lateral · compact · encerrar · + nova`), sem rolagem a 390 px (abaixo de 360 px, 2×2), e na largura da caixa (`--ck-w-composer`) também no desktop, junto com o painel da lateral (07/12); ocupada, só o nome vira "interromper". O ritual que o encerrar manda volta no feed como divisa violeta "sessão encerrada por você", fechada até o toque (`marco-do-encerrar.tsx`). Lista só com título e tempo; o toque abre a **leitura** por cima
+(`checkpoint · encerrar · compact · + nova`, ordem do Rica em 23/12), sem rolagem a 390 px (abaixo de 360 px, 2×2), e na largura da caixa (`--ck-w-composer`) também no desktop, junto com o painel da lateral (07/12); ocupada, só o nome vira "interromper". O ritual que o encerrar manda volta no feed como divisa violeta "sessão encerrada por você", fechada até o toque (`marco-do-encerrar.tsx`). Lista só com título e tempo; o toque abre a **leitura** por cima
 (`.ck-surge`, título por `layoutId`), com ⭐, Concluída, Renomear, 🗑 e o **Continuar esta** no rodapé —
 pílula clara, sem âmbar e sem confirmação: ocupado, só o nome muda; na espera, enche por dentro com as
 etapas reais da troca. Barra indeterminada só na espera vista do painel. "Em uso agora" some com a conversa de

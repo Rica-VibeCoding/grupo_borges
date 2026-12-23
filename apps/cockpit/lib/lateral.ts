@@ -185,11 +185,6 @@ export function alternar(slug: string, aberta?: boolean) {
   });
 }
 
-export function alternarAoToque(slug: string, aoAbrir?: () => void) {
-  alternar(slug);
-  if (ler(slug).aberta) aoAbrir?.();
-}
-
 export function prepararConclusaoPraPrincipal(slug: string, id: string) {
   const { abertura } = ler(slug);
   return (aceito: boolean) => {

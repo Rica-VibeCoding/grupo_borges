@@ -470,12 +470,12 @@ testes na `components/shell/`).
 | `motor.ts` · `seletor-motor*.tsx` | modelo/esforço e o que o servidor autoriza |
 | `gaveta-anexo.tsx` · `usa-anexo.ts` | anexo, do botão ao envio |
 | `barra-compact.tsx` · `barra-pergunta-motor.tsx` · `bloco-da-fila.tsx` | as faixas acima da caixa (mais a linha da voz, inline) |
-| `bloco-de-comandos.tsx` · `painel-lateral.tsx` · `lib/lateral.ts` | a faixa colada na caixa (`/compact`, `/encerrar`, Conversa lateral); o compact em curso e as respostas da lateral tomam o lugar dela |
+| `bloco-de-comandos.tsx` · `painel-lateral.tsx` · `lib/lateral.ts` | a faixa colada na caixa (checkpoint, que manda `/guardar`, `/encerrar`, `/compact`, Nova); o compact em curso e as respostas da lateral tomam o lugar dela |
 | `lib/eco-pendente.ts` | a bolha otimista e o teto da pendência (`PRAZO_CC_MS`, 45 s) |
 | `lib/textos-do-usuario.ts` | o que encerra a pendência otimista (inclui `queued`) |
 | `lib/turno-vivo.ts` | o `isRunning` do stream chegando ao botão de parar |
 
-**Conversa lateral (05/12).** O botão da faixa põe a própria caixa em modo
+**Conversa lateral (05/12; sem botão desde 23/12, quando o checkpoint tomou o lugar dela na faixa).** Aberta, ela põe a própria caixa em modo
 "Pergunta lateral": o envio vai para `POST /api/agents/{slug}/lateral` e não
 para o agente. Quem responde é o mod `ze-shared/mods/pergunta-lateral` de
 dentro da sessão viva (o fork do `/btw`: vê a conversa até o último envio, sem

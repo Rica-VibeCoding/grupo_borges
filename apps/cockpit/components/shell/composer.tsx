@@ -247,7 +247,7 @@ export function Composer({
         // ESCONDIDO, não desmontado: o `/compact` acende a barra antes do POST,
         // e desmontar aqui jogava fora o aviso de falha que volta depois dele.
         // Agente fora do ar: comando nenhum tem pane para chegar.
-        <BlocoDeComandos agentSlug={agentSlug} aoAlternarLateral={() => textareaRef.current?.focus()} />
+        <BlocoDeComandos agentSlug={agentSlug} />
       )}
       </div>
       {/* A espera do `/compact` no lugar da faixa, colada na caixa (Rica, 05/12) —

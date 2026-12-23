@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { alternarAoToque, ler } from '../../lib/lateral.ts';
 import {
   ITENS_DA_FAIXA,
   descreveNova,
@@ -9,10 +8,10 @@ import {
   rotulosDaFaixa,
 } from './comandos-do-painel.ts';
 
-describe('a faixa acima do composer (Rica, 06/12, prévia A)', () => {
-  it('tem quatro itens, na ordem lateral · compact · encerrar · nova', () => {
-    assert.deepEqual([...ITENS_DA_FAIXA], ['lateral', 'compact', 'encerrar', 'nova']);
-    assert.deepEqual(rotulosDaFaixa(), ['lateral', 'compact', 'encerrar', 'nova']);
+describe('a faixa acima do composer (Rica, 23/12)', () => {
+  it('tem quatro itens, por prioridade, com a Nova na ponta direita', () => {
+    assert.deepEqual([...ITENS_DA_FAIXA], ['checkpoint', 'encerrar', 'compact', 'nova']);
+    assert.deepEqual(rotulosDaFaixa(), ['checkpoint', 'encerrar', 'compact', 'nova']);
   });
 
   it('nenhum rótulo leva a barra, e todos são minúsculos', () => {
@@ -20,18 +19,6 @@ describe('a faixa acima do composer (Rica, 06/12, prévia A)', () => {
       assert.equal(rotulo.includes('/'), false, rotulo);
       assert.equal(rotulo, rotulo.toLowerCase());
     }
-  });
-
-  it('a pílula foca a caixa só ao abrir a lateral', () => {
-    const slug = 'teste-foco-da-lateral';
-    const focos: boolean[] = [];
-    const focar = () => focos.push(ler(slug).aberta);
-
-    alternarAoToque(slug, focar);
-    assert.equal(ler(slug).aberta, true);
-    alternarAoToque(slug, focar);
-    assert.equal(ler(slug).aberta, false);
-    assert.deepEqual(focos, [true]);
   });
 
   it('a Nova ocupada diz só "interromper"; a frase inteira vai no nome acessível', () => {

@@ -16,12 +16,9 @@
  *    literal (`comando`) para o terminal; o rótulo é a palavra, em minúsculo,
  *    como os outros itens da faixa. Nome de comando é nome próprio: não traduz.
  *
- * 2. **A ORDEM É A ESCADA DE CUSTO, crescente da esquerda para a direita** — a
- *    mesma régua da linha de ações (`Destravar · Resume · Desligar`, ordem dele
- *    em 03/08). Compactar não perde nada; encerrar gasta um turno longo; o
- *    `/clear` apaga o contexto e não volta. Ele listou "compactar, clear,
- *    encerrar" de cabeça — a troca põe o irreversível na ponta, longe do dedo
- *    que escorrega, que é a régua que ele mesmo cravou para a linha de cima.
+ * 2. **A ORDEM É A DE PRIORIDADE** (Rica, 23/12): checkpoint, encerrar e
+ *    compact, com a Nova fixa na ponta direita. Substitui a escada de custo de
+ *    06/12. O checkpoint entrou no lugar da lateral, para ele disparar na mão.
  *
  * 3. **Só o que destrói pede confirmação.** Pedir segundo toque no `/compact`
  *    seria copiar a proteção sem o perigo — o mesmo erro que a pressão longa de
@@ -35,7 +32,7 @@
  */
 import type { Impedimento } from './acoes-rapidas';
 
-export type ComandoId = 'compact' | 'encerrar';
+export type ComandoId = 'checkpoint' | 'encerrar' | 'compact';
 
 export type Comando = {
   id: ComandoId;
@@ -56,11 +53,11 @@ export type Comando = {
 
 export const COMANDOS: readonly Comando[] = [
   {
-    id: 'compact',
-    comando: '/compact',
-    rotulo: 'compact',
-    descricao:
-      'resume a conversa para liberar contexto — o agente continua de onde parou, e a barra acima do campo mostra a espera',
+    id: 'checkpoint',
+    // `/checkpoint` é apelido do `/rewind` no Claude Code; o mod da casa atende por `/guardar`.
+    comando: '/guardar',
+    rotulo: 'checkpoint',
+    descricao: 'guarda uma nota conferida, limpa a conversa e o agente retoma sozinho de onde parou',
     confirma: false,
     aviso: null,
   },
@@ -70,6 +67,15 @@ export const COMANDOS: readonly Comando[] = [
     rotulo: 'encerrar',
     descricao:
       'fecha a sessão pela régua da casa: salva memória, registra pendência e sobe o que ficou por commitar',
+    confirma: false,
+    aviso: null,
+  },
+  {
+    id: 'compact',
+    comando: '/compact',
+    rotulo: 'compact',
+    descricao:
+      'resume a conversa para liberar contexto — o agente continua de onde parou, e a barra acima do campo mostra a espera',
     confirma: false,
     aviso: null,
   },
@@ -92,15 +98,11 @@ export function rotulaComando(comando: Comando, fase: FaseComando): string {
 }
 
 /**
- * A FAIXA, da esquerda para a direita (Rica, 06/12, prévia A): a lateral na
- * ponta esquerda, por ser de outra natureza (pergunta sem parar o agente); os
- * comandos na escada de custo; a Nova na ponta direita, porque faz o `/clear`
- * (estacionando antes) e é a mais cara — longe do dedo que escorrega.
+ * A FAIXA, da esquerda para a direita (Rica, 23/12): os comandos por
+ * prioridade e a Nova sempre na ponta direita.
  */
-export const ITENS_DA_FAIXA = ['lateral', 'compact', 'encerrar', 'nova'] as const;
+export const ITENS_DA_FAIXA = ['checkpoint', 'encerrar', 'compact', 'nova'] as const;
 export type ItemDaFaixa = (typeof ITENS_DA_FAIXA)[number];
-
-export const ROTULO_LATERAL = 'lateral';
 
 /** A Nova conversa na faixa. Ocupado, só o nome muda ("interromper", ~72 px,
  *  cabe nos ~73 px de texto da coluna a 390 px; a frase inteira vai no nome acessível, que contém o
@@ -118,7 +120,6 @@ export function descreveNova(enviando: boolean, interrompe: boolean): string {
 /** O rótulo em repouso de cada item, na ordem da faixa. */
 export function rotulosDaFaixa(): string[] {
   return ITENS_DA_FAIXA.map((item) => {
-    if (item === 'lateral') return ROTULO_LATERAL;
     if (item === 'nova') return rotulaNova(false, false);
     const comando = COMANDOS.find((c) => c.id === item);
     return comando ? rotulaComando(comando, 'ocioso') : item;
