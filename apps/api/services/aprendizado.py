@@ -17,6 +17,10 @@ import yaml
 from services.faxina import SECRET, read_content, safe_lines, safe_path
 
 logger = logging.getLogger(__name__)
+#: Acima desta idade o resultado não é mais servido: quem pede espera a varredura.
+MAX_STALE_SECONDS = 600
+# O leitor em C lê o mesmo YAML seguro; no puro ele era a maior fatia da varredura.
+YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 
 
 @dataclass(frozen=True)
@@ -63,7 +67,7 @@ def metadata(text: str) -> dict:
     if not match:
         return {}
     try:
-        result = yaml.safe_load(match[1])
+        result = yaml.load(match[1], Loader=YAML_LOADER)
         return result if isinstance(result, dict) else {}
     except yaml.YAMLError:
         return {}
@@ -104,13 +108,19 @@ class Aprendizado:
         self.owners = {str(Path(a["workspace_path"]).resolve()): a["slug"]
                        for a in agents if a.get("workspace_path")}
         self.cache_seconds = cache_seconds
-        self._lock = threading.RLock()
+        self._lock = threading.Lock()  # estado do cache; nunca segurado varrendo
+        self._scan_lock = threading.Lock()  # uma varredura por vez
         self._cached = None
-        self._expires = 0.0
+        self._scanned_at = 0.0
+        self._generation = 0
+        self._refresh: threading.Thread | None = None
+        self._git_cache: tuple | None = None
 
     def invalidate(self) -> None:
+        """Algo mudou: o que está guardado, e o que está sendo varrido, não vale."""
         with self._lock:
-            self._expires = 0.0
+            self._generation += 1
+            self._cached = None
 
     def memory_location(self, slug: str) -> tuple[Path, str]:
         """Confia só no alias da pasta; safe_path ainda rejeita links abaixo dela."""
@@ -119,11 +129,44 @@ class Aprendizado:
         return folder.parent, folder.name
 
     def snapshot(self) -> tuple[list[dict], dict[str, Asset]]:
+        """Recente sai na hora; vencido sai na hora e é varrido atrás.
+
+        Bloqueia só sem resultado válido: chamar fora do event loop.
+        """
         with self._lock:
-            if self._cached is None or time.monotonic() >= self._expires:
-                self._cached = self.scan()
-                self._expires = time.monotonic() + self.cache_seconds
-            return self._cached
+            cached = self._cached
+            age = time.monotonic() - self._scanned_at
+            if cached is not None and age < self.cache_seconds:
+                return cached
+            if cached is not None and self.cache_seconds > 0 and age < MAX_STALE_SECONDS:
+                if self._refresh is None or not self._refresh.is_alive():
+                    self._refresh = threading.Thread(
+                        target=self._revalidate, name="aprendizado-scan", daemon=True)
+                    self._refresh.start()
+                return cached
+        return self._rescan()
+
+    def _revalidate(self) -> None:
+        try:
+            self._rescan()
+        except Exception:  # O resultado anterior segue valendo até o limite de idade.
+            logger.warning("revalidação do aprendizado falhou", exc_info=True)
+
+    def _rescan(self) -> tuple[list[dict], dict[str, Asset]]:
+        asked = time.monotonic()
+        with self._scan_lock:
+            with self._lock:
+                # Outra varredura, começada depois deste pedido, já respondeu.
+                if self._cached is not None and self._scanned_at >= asked:
+                    return self._cached
+                generation = self._generation
+            # A idade conta do começo: é quando os arquivos foram lidos.
+            started = time.monotonic()
+            result = self.scan()
+            with self._lock:
+                if generation == self._generation:
+                    self._cached, self._scanned_at = result, started
+            return result
 
     def inventory(self) -> list[Asset]:
         assets = []
@@ -212,10 +255,21 @@ class Aprendizado:
         key = asset.agente, Path(asset.relative).name, hashlib.sha256(text.encode()).hexdigest()
         return max(applications.get(key, []), default=None)
 
+    def dates(self, assets: list[Asset]) -> dict[str, tuple[int, int]]:
+        """O histórico só muda com o HEAD ou com a lista: sem isso, não relê."""
+        head = subprocess.run(["git", "-C", str(self.repo), "rev-parse", "HEAD"],
+                              capture_output=True, text=True, timeout=10)
+        if head.returncode:
+            return git_dates(self.repo, assets)
+        key = head.stdout, tuple(a.key for a in assets)
+        if self._git_cache is None or self._git_cache[0] != key:
+            self._git_cache = key, git_dates(self.repo, assets)
+        return self._git_cache[1]
+
     def scan(self) -> tuple[list[dict], dict[str, Asset]]:
         assets = self.inventory()
         try:
-            dates = git_dates(self.repo, [a for a in assets if a.root == self.repo])
+            dates = self.dates([a for a in assets if a.root == self.repo])
         except (OSError, RuntimeError, subprocess.TimeoutExpired, ValueError) as exc:
             logger.warning("histórico Git indisponível; usando datas locais: %s", exc)
             dates = {}

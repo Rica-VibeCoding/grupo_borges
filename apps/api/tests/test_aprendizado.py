@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import subprocess
+import threading
 from collections import Counter
 from pathlib import Path
 
@@ -319,3 +320,85 @@ def test_aplicacoes_carregadas_uma_vez_por_scan(env, monkeypatch):
     monkeypatch.setattr(inventory, 'read_content', measured)
     assert len(nodes(client, agente='pavan', tipo='memoria')) == 9
     assert len(reads) == 2 and set(reads.values()) == {1}
+
+
+def _varredura_contada(reader, monkeypatch, trava=None):
+    real, feitas = reader.scan, []
+
+    def scan():
+        feitas.append(threading.current_thread().name)
+        if trava is not None:
+            assert trava.wait(5)
+        return real()
+
+    monkeypatch.setattr(reader, 'scan', scan)
+    return feitas
+
+
+def test_vencido_sai_na_hora_e_revalida_uma_vez_so(env, monkeypatch):
+    reader, _, _ = env
+    reader.cache_seconds = 15
+    antigo = reader.snapshot()
+    reader._scanned_at -= 60
+    trava = threading.Event()
+    feitas = _varredura_contada(reader, monkeypatch, trava)
+    write(reader.memory_root, 'memory-pavan/nova.md', '# Nova\n')
+    # Com a varredura presa, quem pede recebe o anterior sem esperar.
+    assert reader.snapshot() is antigo
+    assert reader.snapshot() is antigo
+    trava.set()
+    reader._refresh.join(5)
+    assert feitas == ['aprendizado-scan']
+    assert len(reader.snapshot()[0]) == len(antigo[0]) + 1
+
+
+def test_velho_demais_ou_invalidado_espera_a_varredura(env, monkeypatch):
+    reader, _, _ = env
+    reader.cache_seconds = 15
+    antigo = reader.snapshot()
+    feitas = _varredura_contada(reader, monkeypatch)
+    reader._scanned_at -= inventory.MAX_STALE_SECONDS + 1
+    write(reader.memory_root, 'memory-pavan/nova.md', '# Nova\n')
+    assert len(reader.snapshot()[0]) == len(antigo[0]) + 1
+    reader.invalidate()
+    write(reader.memory_root, 'memory-pavan/outra.md', '# Outra\n')
+    assert len(reader.snapshot()[0]) == len(antigo[0]) + 2
+    assert len(feitas) == 2 and 'aprendizado-scan' not in feitas
+
+
+def test_varredura_que_cruzou_a_invalidacao_nao_e_guardada(env, monkeypatch):
+    reader, _, _ = env
+    reader.cache_seconds = 15
+    antigo = reader.snapshot()
+    reader._scanned_at -= 60
+    real, leu, trava = reader.scan, threading.Event(), threading.Event()
+
+    def lenta():
+        resultado = real()
+        leu.set()
+        assert trava.wait(5)
+        return resultado
+
+    monkeypatch.setattr(reader, 'scan', lenta)
+    reader.snapshot()
+    assert leu.wait(5)
+    write(reader.memory_root, 'memory-pavan/nova.md', '# Nova\n')
+    reader.invalidate()  # não espera a varredura em curso
+    trava.set()
+    reader._refresh.join(5)
+    monkeypatch.setattr(reader, 'scan', real)
+    assert len(reader.snapshot()[0]) == len(antigo[0]) + 1
+
+
+def test_historico_git_so_e_relido_quando_o_head_muda(env, monkeypatch):
+    reader, _, _ = env
+    real, leituras = inventory.git_dates, []
+    monkeypatch.setattr(inventory, 'git_dates', lambda *a: leituras.append(1) or real(*a))
+    reader.scan()
+    assert reader.scan()[0] == reader.scan()[0]
+    assert len(leituras) == 1
+    write(reader.repo, 'ze-shared/memory/shared_regra.md', '# Regra nova\n')
+    git(reader.repo, 'commit', '-qam', 'muda', when='2026-04-01T10:00:00Z')
+    nos = reader.scan()[0]
+    assert len(leituras) == 2
+    assert any(n['tipo'] == 'memoria_compartilhada' and n['acao'] == 'mudou' for n in nos)
