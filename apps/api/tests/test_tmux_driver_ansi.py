@@ -7,6 +7,7 @@ quebrando o pipeline ANSI ponta a ponta (front recebia `[31m...` literal).
 from __future__ import annotations
 
 import asyncio
+import threading
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -161,3 +162,42 @@ def test_static_named_socket_is_inventoried(monkeypatch) -> None:
     monkeypatch.setattr(tmux_driver, "_TMUX_SOCKET_TEMPLATE", "borges-frota")
 
     assert tmux_driver._configured_named_socket_names() == ["borges-frota"]
+
+
+def test_session_inventory_reads_sockets_in_parallel(monkeypatch) -> None:
+    # A barreira só abre com dois `list-panes` em voo; em série ela estoura o prazo.
+    juntos = threading.Barrier(2, timeout=2)
+
+    class FakeServer:
+        def __init__(self, socket_name=None):
+            self.socket_name = socket_name or "default"
+
+        def cmd(self, *_args):
+            juntos.wait()
+            return SimpleNamespace(
+                returncode=0, stdout=[f"{self.socket_name}\t0\tclaude"], stderr=[]
+            )
+
+    monkeypatch.setattr(tmux_driver, "_configured_named_socket_names", lambda: ["a"])
+    monkeypatch.setattr(tmux_driver.libtmux, "Server", FakeServer)
+
+    assert tmux_driver._list_session_inventory_sync().sessions == {"a", "default"}
+
+
+def test_session_inventory_of_one_agent_reads_only_its_socket(monkeypatch) -> None:
+    lidos = []
+
+    class FakeServer:
+        def __init__(self, socket_name=None):
+            self.socket_name = socket_name
+
+        def cmd(self, *_args):
+            lidos.append(self.socket_name)
+            return SimpleNamespace(returncode=0, stdout=[], stderr=[])
+
+    monkeypatch.setattr(tmux_driver, "_TMUX_SOCKET_TEMPLATE", "borges-{session}")
+    monkeypatch.setattr(tmux_driver.libtmux, "Server", FakeServer)
+
+    asyncio.run(tmux_driver.list_session_inventory("daniel"))
+
+    assert sorted(lidos, key=str) == [None, "borges-daniel"]

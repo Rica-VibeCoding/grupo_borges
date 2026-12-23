@@ -466,7 +466,11 @@ def _session_inventory_from_server(server: libtmux.Server) -> TmuxSessionInvento
     raise libtmux_exc.LibTmuxException(error or "falha ao listar sessões tmux")
 
 
-def _list_session_inventory_sync() -> TmuxSessionInventory:
+#: `list-panes` em voo ao mesmo tempo: cada um é um subprocesso.
+_INVENTARIO_EM_PARALELO = 4
+
+
+def _list_session_inventory_sync(session_name: str | None = None) -> TmuxSessionInventory:
     """Inventaria sessões e CLIs dos sockets sem consulta por agente.
 
     Na Hostinger, lê somente o server default. Na Oracle, descobre de uma vez
@@ -476,25 +480,29 @@ def _list_session_inventory_sync() -> TmuxSessionInventory:
     Erro de observação é propagado: falha de permissão/comando não pode virar
     conjunto vazio e marcar falsamente toda a frota como offline. Socket ou
     server comprovadamente ausente equivale corretamente a zero sessões.
+
+    Com ``session_name``, lê só o socket dela e o default: serve para quem
+    pergunta por um agente e não responde nada sobre os outros.
     """
-    sessions: set[str] = set()
-    claude_process_sessions: set[str] = set()
-    named_socket_names = _configured_named_socket_names()
-    for socket_name in named_socket_names:
-        server = libtmux.Server(socket_name=socket_name)
-        inventory = _session_inventory_from_server(server)
-        sessions.update(inventory.sessions)
-        claude_process_sessions.update(inventory.claude_process_sessions)
+    if session_name and (_TMUX_SOCKET_TEMPLATE or get_settings().tmux_socket_overrides):
+        named_socket_names = [_named_socket(session_name)]
+    else:
+        named_socket_names = _configured_named_socket_names()
+    servers = [libtmux.Server(socket_name=name) for name in named_socket_names]
+    servers.append(libtmux.Server())
+    # `map` relança a falha de qualquer socket: nunca sai inventário parcial.
+    with ThreadPoolExecutor(max_workers=_INVENTARIO_EM_PARALELO) as pool:
+        inventories = list(pool.map(_session_inventory_from_server, servers))
+    return TmuxSessionInventory(
+        set().union(*(i.sessions for i in inventories)),
+        set().union(*(i.claude_process_sessions for i in inventories)),
+    )
 
-    inventory = _session_inventory_from_server(libtmux.Server())
-    sessions.update(inventory.sessions)
-    claude_process_sessions.update(inventory.claude_process_sessions)
-    return TmuxSessionInventory(sessions, claude_process_sessions)
 
-
-async def list_session_inventory() -> TmuxSessionInventory:
+async def list_session_inventory(session_name: str | None = None) -> TmuxSessionInventory:
     """Retorna presença de sessões e CLIs sem bloquear o event loop."""
-    return await asyncio.to_thread(_list_session_inventory_sync)
+    args = (session_name,) if session_name else ()
+    return await asyncio.to_thread(_list_session_inventory_sync, *args)
 
 
 def _list_session_names_sync() -> set[str]:

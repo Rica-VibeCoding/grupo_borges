@@ -888,7 +888,7 @@ async def _build_painel_vida(agent: dict[str, Any]) -> AgentPainelVida:
     resposta é a que preserva os controles.
     """
     try:
-        inventario = await tmux_driver.list_session_inventory()
+        inventario = await tmux_driver.list_session_inventory(agent["tmux_session"])
     except libtmux_exc.LibTmuxException:
         log.warning("painel: inventário tmux indisponível para %s", agent.get("slug"))
         return AgentPainelVida(sessao=True, processo=True)
