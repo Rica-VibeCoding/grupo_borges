@@ -17,6 +17,7 @@ import { LinkFechaPainel } from '../shell/superficie-otimista';
 import { LinkDaGaveta } from '../shell/vista-da-gaveta';
 import { Andamento } from './andamento-da-troca';
 import { Escolher } from './escolha-do-motor';
+import { noArNaTela } from './escolha-na-tela';
 import { Bloco, Pilula } from './pecas';
 import { usaVidaDoAgente } from './usa-vida-do-agente';
 
@@ -58,6 +59,7 @@ export function PainelDoMotor({ agentSlug, fecharHref }: { agentSlug: string; fe
   }
 
   const painel = vida.painel;
+  const noAr = noArNaTela(vida);
   const catalogos = painel?.catalogo;
   const rotulaComCatalogo = (id: string) => {
     for (const f of FAMILIAS) {
@@ -101,6 +103,13 @@ export function PainelDoMotor({ agentSlug, fecharHref }: { agentSlug: string; fe
         ) : null}
       </header>
 
+      {vida.falhou && painel ? (
+        <Bloco>
+          <p role="status" style={{ fontSize: 'var(--ck-text-sm)', color: 'var(--ck-state-attention)' }}>Não consegui atualizar o motor deste agente.</p>
+          <div className="flex"><Pilula aoTocar={() => vida.buscar()}>Tentar de novo</Pilula></div>
+        </Bloco>
+      ) : null}
+
       {momento === 'escolher' ? (
         vida.carga !== 'pronto' || !painel ? (
           <Bloco>
@@ -117,15 +126,14 @@ export function PainelDoMotor({ agentSlug, fecharHref }: { agentSlug: string; fe
           </Bloco>
         ) : (
           <Escolher
-            // O motor de agora entra na chave: a releitura que desmentir o painel
-            // guardado recomeça a escolha, em vez de deixar o motor velho marcado.
-            key={[troca?.id ?? 'sem-troca', painel.motor.familia, painel.model?.value, painel.effort.value].join(':')}
+            key={troca?.id ?? 'sem-troca'}
             agentSlug={agentSlug}
             nome={nome}
             catalogos={catalogos}
             ultimoPorFamilia={painel.motor.ultimo_por_familia}
             agora={{ familia: painel.motor.familia, modelo: painel.model?.value ?? null, esforco: painel.effort.value ?? null }}
-            noAr={vida.dePe}
+            noAr={noAr}
+            fresco={vida.fresco}
           />
         )
       ) : null}
@@ -137,8 +145,9 @@ export function PainelDoMotor({ agentSlug, fecharHref }: { agentSlug: string; fe
           nome={nome}
           nomeDoAlvo={nomeDoAlvo}
           agora={agora}
-          previsaoQuente={troca.escolha.familia === 'anthropic' && painel?.motor?.familia === 'anthropic' && vida.dePe}
-          noAr={vida.dePe}
+          previsaoQuente={troca.escolha.familia === 'anthropic' && painel?.motor?.familia === 'anthropic' && noAr}
+          noAr={noAr}
+          fresco={vida.fresco}
           rotulaModelo={rotulaComCatalogo}
           fecharHref={fecharHref}
           aoDispensar={dispensa}

@@ -16,13 +16,13 @@ import {
   esforcoCurto,
   esforcoPorExtenso,
   esforcoQueCabe,
-  escolhaInicial,
   mesmaEscolha,
   modeloAoVoltar,
   nomeDaFamilia,
   previsaoDoAplicar,
 } from '../shell/regua-da-troca';
 import { pedirTroca } from '../shell/troca-de-motor-cliente';
+import { escolhaNaTela } from './escolha-na-tela';
 import { ACAO_PRINCIPAL, NOTA } from './estilo-da-troca';
 import { Bloco, Cartao, Pilula } from './pecas';
 
@@ -51,15 +51,18 @@ function Segmento<T extends string>({ nome, itens, marcado, escolhe }: {
   );
 }
 
-export function Escolher({ agentSlug, nome, catalogos, ultimoPorFamilia, agora, noAr }: {
+export function Escolher({ agentSlug, nome, catalogos, ultimoPorFamilia, agora, noAr, fresco }: {
   agentSlug: string;
   nome: string;
   catalogos: Partial<Record<MotorFamilia, ModeloDoCatalogo[]>>;
   ultimoPorFamilia?: Partial<Record<MotorFamilia, string>>;
   agora: { familia: MotorFamilia; modelo: string | null; esforco: string | null };
   noAr: boolean;
+  /** `false`: o que está na tela é painel guardado — dá para escolher, não aplicar. */
+  fresco: boolean;
 }) {
-  const [escolha, setEscolha] = useState<EscolhaDeMotor | null>(() => escolhaInicial(catalogos, agora, ultimoPorFamilia));
+  const [tocada, setEscolha] = useState<EscolhaDeMotor | null>(null);
+  const escolha = escolhaNaTela(tocada, catalogos, agora, ultimoPorFamilia);
   const [enviando, setEnviando] = useState(false);
   const [pergunta, setPergunta] = useState<'ocupado' | null>(null);
   const [recusa, setRecusa] = useState<string | null>(null);
@@ -88,7 +91,9 @@ export function Escolher({ agentSlug, nome, catalogos, ultimoPorFamilia, agora, 
   }
 
   async function aplicar(force: boolean) {
-    if (!escolha || enviando) return;
+    if (!escolha || enviando || !fresco) return;
+    // A resposta do servidor (a pergunta, a recusa) é sobre ESTA escolha.
+    setEscolha(escolha);
     setEnviando(true);
     setRecusa(null);
     const resposta = await pedirTroca(agentSlug, escolha, force);
@@ -182,10 +187,10 @@ export function Escolher({ agentSlug, nome, catalogos, ultimoPorFamilia, agora, 
           <button
             type="button"
             onClick={() => void aplicar(false)}
-            disabled={!escolha || !modelo || igual || enviando}
+            disabled={!escolha || !modelo || igual || enviando || !fresco}
             aria-busy={enviando}
             className="ck-veil flex shrink-0 items-center justify-center"
-            style={{ ...ACAO_PRINCIPAL, opacity: !escolha || !modelo || igual ? 0.45 : 1 }}
+            style={{ ...ACAO_PRINCIPAL, opacity: !escolha || !modelo || igual || !fresco ? 0.45 : 1 }}
           >
             {enviando ? 'Enviando…' : 'Aplicar'}
           </button>

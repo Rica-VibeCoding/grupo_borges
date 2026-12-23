@@ -72,7 +72,7 @@ function Cabecalho({ estado, titulo, texto }: { estado: 'ok' | 'falhou'; titulo:
 }
 
 export function Andamento({
-  troca, momento, nome, nomeDoAlvo, agora, previsaoQuente, noAr, rotulaModelo: rotula, fecharHref, aoDispensar, aoLigar, agentSlug,
+  troca, momento, nome, nomeDoAlvo, agora, previsaoQuente, noAr, fresco, rotulaModelo: rotula, fecharHref, aoDispensar, aoLigar, agentSlug,
 }: {
   troca: TrocaDeMotor;
   momento: 'acompanhar' | 'pronto' | 'falhou';
@@ -81,6 +81,8 @@ export function Andamento({
   agora: number;
   previsaoQuente: boolean;
   noAr: boolean;
+  /** Ligar e Tentar de novo esperam a leitura fresca do agente. */
+  fresco: boolean;
   rotulaModelo: (id: string) => string;
   fecharHref: string;
   aoDispensar: () => void;
@@ -142,10 +144,10 @@ export function Andamento({
         <button
           type="button"
           onClick={() => (falha.acao === 'ligar' ? aoLigar() : void tentar(pedeForce))}
-          disabled={repetindo}
+          disabled={repetindo || !fresco}
           aria-busy={repetindo}
           className="ck-veil flex flex-1 items-center justify-center"
-          style={ACAO_PRINCIPAL}
+          style={{ ...ACAO_PRINCIPAL, opacity: fresco ? 1 : 0.45 }}
         >
           {falha.acao === 'ligar' ? 'Ligar' : repetindo ? 'Enviando…' : pedeForce ? 'Trocar agora' : 'Tentar de novo'}
         </button>
