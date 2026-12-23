@@ -11,7 +11,7 @@ description: Troca de motor (família, modelo, esforço) dos agentes pelo cockpi
 
 ## Dois caminhos
 
-- **Quente** (Anthropic → Anthropic com sessão viva): manda `/model` e depois `/effort` na sessão, sem religar. Modelo confirmado pela tela/statusline (ou pelo gancho `PostModelSwitch`); esforço só fecha com o nível lido na statusline.
+- **Quente** (Anthropic → Anthropic com sessão viva): manda `/model` e depois `/effort` na sessão, sem religar. Modelo confirmado pelo que chegar primeiro: gancho `PostModelSwitch`, rodapé na tela ou `model.id` do JSON da statusline (lido a cada 0,25 s); esforço só fecha com o nível lido na statusline.
 - **Boot** (outra família, ou agente desligado): desliga e sobe. VPS: `subir-frota.sh` (`FROTA_TROCA_ID`). Arsenal: `COCKPIT_LANCADOR` → `maquina/agentes.py --troca-motor-id=` (lê o card na API local). Confirmação pela statusline da sessão nova.
 
 ## Confirmação — o que vale como prova
@@ -20,7 +20,7 @@ description: Troca de motor (família, modelo, esforço) dos agentes pelo cockpi
 - **O `SessionStart` do CC (2.1.337) não traz `model`** — o gancho `ze-shared/hooks/sessao-iniciada-cockpit.py` nunca confirma boot. Não "consertar" esperando o gancho.
 - Vincular pela sessão do runtime do agente (pid → `sessions/<pid>.json`), nunca por `pane` (`%0` se repete com socket por agente) nem por cwd (há sessões extras na mesma pasta).
 - **Diálogo de conta.** Conversa retomada com outra credencial (`ANTHROPIC_AUTH_TOKEN`/`ANTHROPIC_API_KEY` do OpenCode ou do proxy × OAuth) abre "This session belongs to another account" (foco em `Exit Claude Code`) e depois "Copy this session to …?" (foco em `Go Back`). `tmux_driver.responder_dialogo_de_conta` copia e segue (D1/D2 do Rica, 10/12): `Down`+`Enter`, depois `Up`+`Enter`. **Esc na 1ª tela FECHA o CC.** Vale na troca e no Ligar; no Retomar (`--resume <id>`) não, porque a cópia ganha outro ID. Com o diálogo, a troca de família leva ~50 s. O rodapé das duas telas se casa sem diferenciar maiúscula: no 2.1.347 virou "enter to confirm · esc to exit" e o Canário ficou dois dias parado no aviso (14/12); sintoma no Nova = "o canal não conseguiu verificar o campo de mensagem".
-- O modal "Switch model?" não deveria mais aparecer: o hook `PreModelSwitch` com `permissionDecision: "allow"` no `~/.claude/settings.json` da VPS e do Arsenal pula a pergunta (doc oficial: hooks › PreModelSwitch; medido 10/12 no CC 2.1.341, com controle sem o hook mostrando o modal). Modal de volta na tela = o hook sumiu do settings daquela máquina.
+- O modal "Switch model?" não deveria mais aparecer: o hook `PreModelSwitch` com `permissionDecision: "allow"` no `~/.claude/settings.json` da VPS, do Arsenal e do notebook (desde 23/12) pula a pergunta (doc oficial: hooks › PreModelSwitch; medido 10/12 no CC 2.1.341, com controle sem o hook mostrando o modal). Modal de volta na tela = o hook sumiu do settings daquela máquina.
 - Rede de segurança se ele aparecer: `services/pergunta_motor.py` aceita qualquer rodapé de uma linha curta com enter/esc/confirm/cancel, sem diferenciar maiúscula — o texto mudou no 2.1.337 e no 2.1.341.
 - `/model` grava o modelo como padrão no `~/.claude/settings.json` mesmo com `--setting-sources ""`: teste descartável de troca suja o `"model"` da máquina; conferir e voltar depois.
 
@@ -41,6 +41,8 @@ description: Troca de motor (família, modelo, esforço) dos agentes pelo cockpi
 
 ## Armadilhas
 
+- **Máquina nova precisa dos DOIS ganchos** no `~/.claude/settings.json`: `PreModelSwitch` (allow) e `PostModelSwitch` (`sessao-iniciada-cockpit.py`). Sem o primeiro, a pergunta cobre a caixa e o envio gasta os 6 s do teto ("tmux Enter sem confirmação" no log). O notebook ficou sem os dois até 23/12 e toda troca quente real caía em 60 s com o modelo já trocado.
+- Mudou o rodapé do `statusline.sh`? Conferir `_CC_MODEL_STATUSLINE` em `tmux_driver.py`: esforço e conta entre o modelo e o relógio cegaram a leitura da tela (23/12).
 - "Não confirmou em 60 s" com o agente certo no ar = confirmação, não troca: conferir `/tmp/cc-status-<sid>.json` antes de religar.
 - Troca que religou à toa: o runtime não achou a sessão (registro `sessions/<pid>.json`) e o executor tratou como desligado.
 - Gaveta só mostra recibo de sucesso para a aba que viu a troca andar; falha continua aparecendo.

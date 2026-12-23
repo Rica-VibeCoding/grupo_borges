@@ -522,6 +522,45 @@ async def test_anthropic_mesmo_opus_sem_relato(cockpit, monkeypatch, fonte_model
     assert comandos == (["/model opus", "/effort high"] if fonte_modelo == "resposta" else ["/effort high"])
 
 
+@pytest.mark.parametrize("rodape", [
+    "  Opus 5.6 - 01:17 - [█░░░] 17%",
+    "  Opus 5.6 - médio - woodpro - 02:46:20 - [█░░░] 12%",
+    "  Opus 5.6 (1M context) - muito alto - 00:03 - [█░░░] 12%",
+])
+def test_rodape_com_esforco_e_conta_confirma_o_modelo(rodape):
+    assert agents.tmux_driver.parse_confirmed_model_from_pane(rodape) == "claude-opus-5-6"
+
+
+def test_frase_com_nome_de_modelo_nao_vira_rodape():
+    frase = "  Opus 5.6 - médio foi o que ele pediu às 02:46"
+    assert agents.tmux_driver.parse_confirmed_model_from_pane(frase) is None
+
+
+async def test_quente_confirma_pelo_json_da_statusline_sem_tela_nem_gancho(cockpit, monkeypatch, statusline):
+    client, _, _, desligar, boot = cockpit
+    claude_runtime.runtime_for_agent.return_value = claude_runtime.ClaudeRuntime("viva", "idle")
+    statusline("viva", int(time.time()), model={"id": "claude-opus-5-6"})
+
+    async def modelar(*_args, **_kwargs):
+        statusline("viva", int(time.time()), model={"id": "claude-sonnet-5-6"})
+        return agents.ModelChangeResponse(
+            model="sonnet", tmux_delivered=True, state_persisted=False, confirmed=False, runtime_switch=True,
+        )
+
+    monkeypatch.setattr(agents, "_change_agent_model", modelar)
+    monkeypatch.setattr(agents, "patch_agent_effort", AsyncMock(return_value=agents.AgentPainelEffortPatchResponse(
+        slug="pavan", effort="medium", source="teste", tmux_delivered=True, confirmed=True,
+    )))
+    payload = {"familia": "anthropic", "modelo": "sonnet", "esforco": "medium"}
+    assert (await client.post(TROCA, json=payload)).status_code == 202
+    terminou = await esperar(client, lambda op: op["estado"] != "andando")
+    assert terminou["estado"] == "ok", terminou
+    assert terminou["modelo_confirmado"] == "claude-sonnet-5-6"
+    assert "statusline do Claude Code" in terminou["passos"][-1]["detalhe"]
+    desligar.assert_not_called()
+    boot.assert_not_called()
+
+
 @pytest.mark.parametrize("com_historico_anthropic", [False, True])
 async def test_painel_devolve_ultimo_modelo_por_familia(cockpit, monkeypatch, com_historico_anthropic):
     client, db, _, _, _ = cockpit

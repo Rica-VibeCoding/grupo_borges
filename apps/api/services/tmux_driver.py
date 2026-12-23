@@ -1690,8 +1690,9 @@ def parse_session_elapsed_from_pane(excerpt: str | None) -> int | None:
 
 # Modelo curto no statusline do CC (último match — statusline fica no fim do pane).
 _CC_MODEL_NAME = re.compile(r"\b(Fable|Opus|Sonnet|Haiku)\s+(\d+(?:\.\d+)?)\b", re.IGNORECASE)
+# Entre o modelo e o relógio a statusline pode trazer esforço e conta.
 _CC_MODEL_STATUSLINE = re.compile(
-    rf"^[ \t]*{_CC_MODEL_NAME.pattern}(?: \([^)]*\))? [-–] (?:\d+:\d{{2}}|\[)", re.IGNORECASE,
+    rf"^[ \t]*{_CC_MODEL_NAME.pattern}(?: \([^)]*\))?(?: [-–] [^-–\[]{{1,40}}){{0,2}} [-–] (?:\d+:\d{{2}}|\[)", re.IGNORECASE,
 )
 _CC_MODEL_CHANGED = re.compile(rf"^[ \t]*⎿[ \t]+Set model to {_CC_MODEL_NAME.pattern}", re.IGNORECASE)
 

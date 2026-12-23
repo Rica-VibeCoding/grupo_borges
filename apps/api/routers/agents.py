@@ -5431,7 +5431,15 @@ async def _executar_troca_de_motor(
         )
         esforco_boot = None
         while not evento.is_set() and time.time() < prazo:
-            if not quente:
+            if quente:
+                status = await asyncio.to_thread(claude_runtime.read_status, session_id)
+                bloco = status.get("model") if status else None
+                relatado = bloco.get("id") if isinstance(bloco, dict) else None
+                if isinstance(relatado, str) and motor_catalog.resolver_relato(relatado) == escolha.modelo_resolvido:
+                    if await db.registrar_relato_motor(slug, session_id, relatado, "tela", operacao_id=op_id):
+                        origem = "statusline do Claude Code"
+                    break
+            else:
                 if await tmux_driver.responder_dialogo_de_conta(session):
                     detalhe_dialogo = " Diálogo de troca de conta respondido no Claude Code."
                     await registrar("andando", aguardando_modelo)
@@ -5447,7 +5455,7 @@ async def _executar_troca_de_motor(
                         esforco_boot = nivel
                         break
             restante = max(0, prazo - time.time())
-            intervalo = restante if quente else min(restante, _TROCA_STATUSLINE_INTERVALO_S)
+            intervalo = min(restante, _TROCA_LEITURA_INTERVALO_S if quente else _TROCA_STATUSLINE_INTERVALO_S)
             try:
                 await asyncio.wait_for(evento.wait(), intervalo)
             except TimeoutError:
