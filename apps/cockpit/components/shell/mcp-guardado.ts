@@ -39,3 +39,10 @@ export function comecaMudancaDoMcp(slug: string): () => void {
     invalida(slug);
   };
 }
+
+export type CargaDoMcp = 'carregando' | 'pronto' | 'indisponivel';
+
+/** Leitura que falhou: a lista que já está na tela fica; sem lista, é o erro. */
+export function depoisDaFalha(carga: CargaDoMcp): CargaDoMcp {
+  return carga === 'pronto' ? carga : 'indisponivel';
+}

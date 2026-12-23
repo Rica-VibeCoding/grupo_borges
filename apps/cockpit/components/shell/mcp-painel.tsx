@@ -38,18 +38,18 @@ import { Busca } from '../gaveta/filtros-de-conversa';
 import { Bloco, Cartao, Pilula } from '../gaveta/pecas';
 import { IconeReenviar } from './icones';
 import { LinhaDeServidor } from './linha-de-servidor-mcp';
-import { comecaMudancaDoMcp, guardaMcp, marcaDoMcp, mcpGuardado } from './mcp-guardado';
+import { comecaMudancaDoMcp, depoisDaFalha, guardaMcp, marcaDoMcp, mcpGuardado, type CargaDoMcp as Carga } from './mcp-guardado';
 import { combinaBusca, servidoresMcp } from './mcp-servidores';
 import { textoDaPergunta } from './pergunta-motor';
 
 const chaveDe = (s: McpServer) => `${s.kind}::${s.id}`;
 
-type Carga = 'carregando' | 'pronto' | 'indisponivel';
 type FaseReload = 'ocioso' | 'enviando' | 'entregue';
 
 export function PainelMcp({ agentSlug }: { agentSlug: string }) {
   const [servers, setServers] = useState<McpServer[] | null>(() => mcpGuardado(agentSlug) ?? null);
   const [carga, setCarga] = useState<Carga>(() => (mcpGuardado(agentSlug) ? 'pronto' : 'carregando'));
+  const [falhouLeitura, setFalhouLeitura] = useState(false);
   const [busca, setBusca] = useState('');
   const [emVoo, setEmVoo] = useState<ReadonlySet<string>>(new Set());
   const [falha, setFalha] = useState<string | null>(null);
@@ -86,11 +86,12 @@ export function PainelMcp({ agentSlug }: { agentSlug: string }) {
           const vale = guardaMcp(agentSlug, res.servers, marca);
           setServers((atual) => (vale || !atual ? res.servers : atual));
           setCarga('pronto');
+          setFalhouLeitura(false);
         })
         .catch(() => {
           if (signal?.aborted) return;
-          // Revalidação que falha mantém a lista que já está na tela.
-          setCarga((atual) => (atual === 'pronto' ? atual : 'indisponivel'));
+          setFalhouLeitura(true);
+          setCarga(depoisDaFalha);
         });
     },
     [agentSlug],
@@ -161,6 +162,8 @@ export function PainelMcp({ agentSlug }: { agentSlug: string }) {
       setReload('ocioso');
     } finally {
       terminaMudanca();
+      // A recarga descarta a revalidação que cruzou com ela: relê.
+      buscarServidores();
     }
   }
 
@@ -177,6 +180,10 @@ export function PainelMcp({ agentSlug }: { agentSlug: string }) {
       <div className="flex min-h-0 flex-auto flex-col overflow-y-auto" style={{ gap: 'var(--ck-space-2)' }}>
         {carga === 'indisponivel' ? (
           <Recado texto="Não consegui ler os MCPs deste agente." aoTentar={() => buscarServidores()} />
+        ) : null}
+
+        {falhouLeitura && carga === 'pronto' ? (
+          <Recado texto="Não consegui atualizar a lista de MCPs." aoTentar={() => buscarServidores()} />
         ) : null}
 
         {carga !== 'indisponivel' ? (

@@ -5,7 +5,7 @@ import { describe, it } from 'node:test';
 
 import type { McpServer } from '@grupo_borges/cockpit-core/api';
 
-import { comecaMudancaDoMcp, guardaMcp, marcaDoMcp, mcpGuardado } from './mcp-guardado.ts';
+import { comecaMudancaDoMcp, depoisDaFalha, guardaMcp, marcaDoMcp, mcpGuardado } from './mcp-guardado.ts';
 
 const lista = (id: string) => [{ kind: 'mcp_json', id, name: id, enabled: true }] as McpServer[];
 
@@ -37,5 +37,13 @@ describe('mcp guardado', () => {
     assert.equal(guardaMcp('c', lista('x'), marcaDoMcp('c')), false);
     b();
     assert.equal(guardaMcp('c', lista('x'), marcaDoMcp('c')), true);
+  });
+});
+
+describe('depoisDaFalha', () => {
+  it('com lista na tela ela fica; sem lista, é o erro inteiro', () => {
+    assert.equal(depoisDaFalha('pronto'), 'pronto');
+    assert.equal(depoisDaFalha('carregando'), 'indisponivel');
+    assert.equal(depoisDaFalha('indisponivel'), 'indisponivel');
   });
 });
