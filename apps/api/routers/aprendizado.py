@@ -53,8 +53,12 @@ async def timeline(
     tipo: Literal["memoria", "memoria_compartilhada", "skill"] | None = None,
     desde: int | None = Query(None, ge=0), ate: int | None = Query(None, ge=0),
     offset: int = Query(0, ge=0), limite: int = Query(100, ge=1, le=500),
+    esperar: bool = False,
 ) -> dict:
-    nodes, _ = await asyncio.to_thread(service(request).snapshot)
+    reader = service(request)
+    if esperar:  # a tela que recebeu `revalidando` pede o resultado da varredura
+        await asyncio.to_thread(reader.wait_refresh)
+    (nodes, _), revalidando = await asyncio.to_thread(reader.snapshot_state)
     counts = Counter(n["agente"] for n in nodes if tipo is None or n["tipo"] == tipo)
     filtered = [n for n in nodes if (agente is None or n["agente"] == agente)
                 and (tipo is None or n["tipo"] == tipo)
@@ -63,7 +67,8 @@ async def timeline(
     end = offset + limite
     return {"itens": filtered[offset:end], "total": len(filtered),
             "por_agente": dict(sorted(counts.items())), "total_geral": sum(counts.values()),
-            "proximo_offset": end if end < len(filtered) else None}
+            "proximo_offset": end if end < len(filtered) else None,
+            "revalidando": revalidando}
 
 
 async def resolve(request: Request, node_id: str):
@@ -106,6 +111,8 @@ def skill_response(item: dict) -> dict:
 @router.post("/{node_id}/arquivar")
 async def archive_skill(node_id: str, body: Confirmation, request: Request) -> dict:
     confirmed(body)
+    # O pedido grava a data do último commit: resultado vencido gravaria a errada.
+    await asyncio.to_thread(service(request).fresh)
     reader, asset = await resolve(request, node_id)
     if asset.tipo != "skill":
         raise HTTPException(status_code=403, detail="somente skill pode ser arquivada por esta rota")

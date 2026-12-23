@@ -34,7 +34,18 @@ export type ListaAprendizado = {
   /** Soma de `por_agente`. */
   total_geral: number;
   proximo_offset: number | null;
+  /** Veio o resultado anterior e há varredura em curso. */
+  revalidando?: boolean;
 };
+
+/** A primeira página nova entra por cima sem derrubar o que já foi paginado
+ *  (mais antigo que o fim dela): a lista não encolhe sob o dedo. */
+export function juntaPrimeiraPagina(pagina: ListaAprendizado, naTela: NoAprendizado[]): NoAprendizado[] {
+  const fim = pagina.itens.at(-1)?.data;
+  if (pagina.proximo_offset === null || fim === undefined) return pagina.itens;
+  const vistos = new Set(pagina.itens.map((n) => n.id));
+  return [...pagina.itens, ...naTela.filter((n) => n.data < fim && !vistos.has(n.id))];
+}
 
 export type Filtros = { agente: string | null; tipo: TipoAprendizado | null };
 
@@ -105,6 +116,12 @@ async function exigirOk<T>(res: Response): Promise<T> {
 export async function fetchAprendizado(filtros: Filtros, offset = 0, limite = LIMITE_DA_PAGINA) {
   const res = await fetch(`${base()}/api/aprendizado?${consulta(filtros, offset, limite)}`, { cache: 'no-store' });
   return exigirOk<ListaAprendizado>(res);
+}
+
+/** Segura a resposta até a varredura em curso no servidor terminar. */
+export async function esperaVarredura(filtros: Filtros): Promise<void> {
+  const res = await fetch(`/api/aprendizado?${consulta(filtros, 0, 1)}&esperar=true`, { cache: 'no-store' });
+  await exigirOk(res);
 }
 
 export async function fetchConteudo(id: string): Promise<{ caminho: string; texto: string }> {

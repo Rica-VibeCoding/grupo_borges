@@ -54,7 +54,7 @@ export function NoDaLinha({
   const idDoDetalhe = `detalhe-${no.id}`;
 
   return (
-    <li className="flex" style={{ gap: 'var(--ck-space-3)', padding: '0 var(--ck-space-3)' }}>
+    <li data-no={no.id} className="flex" style={{ gap: 'var(--ck-space-3)', padding: '0 var(--ck-space-3)' }}>
       {/* O trilho: ícone no topo, fio até o próximo do mesmo dia. */}
       <div aria-hidden className="flex shrink-0 flex-col items-center" style={{ width: 32, paddingTop: 'var(--ck-space-3)' }}>
         <span

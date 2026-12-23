@@ -101,3 +101,13 @@ test('podas guardadas: descarta lixo e o que passou de 7 dias', () => {
   assert.deepEqual(lerPodas('não é json', PAVAN), []);
   assert.deepEqual(lerPodas(null, PAVAN), []);
 });
+
+test('releitura: a primeira página nova entra sem derrubar o que já foi paginado', async () => {
+  const { juntaPrimeiraPagina } = await import('./aprendizado.ts');
+  const no = (id: string, data: number) => ({ id, data }) as never;
+  const pagina = (itens: never[], proximo_offset: number | null) => ({ itens, proximo_offset }) as never;
+  const naTela = [no('b', 20), no('c', 10), no('d', 5)];
+  assert.deepEqual(juntaPrimeiraPagina(pagina([no('a', 30), no('b', 20)], 2), naTela), [no('a', 30), no('b', 20), no('c', 10), no('d', 5)]);
+  // Página única: ela é a lista inteira, e o que saiu do inventário sai.
+  assert.deepEqual(juntaPrimeiraPagina(pagina([no('a', 30)], null), naTela), [no('a', 30)]);
+});

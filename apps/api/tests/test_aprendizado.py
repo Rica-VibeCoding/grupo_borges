@@ -233,7 +233,7 @@ def test_contagens_globais_aplicam_so_tipo_e_contam_nos(env):
 def test_contagens_sem_teto_de_paginas_e_inventario_vazio(env, monkeypatch):
     reader, _, client = env
     listed = [dict(id=str(i), agente='sobral', tipo='memoria', data=1) for i in range(3007)]
-    monkeypatch.setattr(reader, 'snapshot', lambda: (listed, {}))
+    monkeypatch.setattr(reader, 'snapshot_state', lambda: ((listed, {}), False))
     page = client.get('/api/aprendizado?limite=1').json()
     assert len(page['itens']) == 1 and page['proximo_offset'] == 1
     assert page['por_agente'] == {'sobral': 3007} and page['total_geral'] == 3007
@@ -402,3 +402,29 @@ def test_historico_git_so_e_relido_quando_o_head_muda(env, monkeypatch):
     nos = reader.scan()[0]
     assert len(leituras) == 2
     assert any(n['tipo'] == 'memoria_compartilhada' and n['acao'] == 'mudou' for n in nos)
+
+
+def test_resposta_avisa_que_revalida_e_esperar_traz_o_novo(env):
+    reader, _, client = env
+    reader.cache_seconds = 15
+    antigo = client.get('/api/aprendizado').json()
+    assert antigo['revalidando'] is False
+    reader._scanned_at -= 60
+    write(reader.memory_root, 'memory-pavan/nova.md', '# Nova\n')
+    vencido = client.get('/api/aprendizado').json()
+    assert vencido['revalidando'] is True and vencido['total'] == antigo['total']
+    novo = client.get('/api/aprendizado', params={'esperar': True}).json()
+    assert novo['revalidando'] is False and novo['total'] == antigo['total'] + 1
+
+
+def test_arquivar_skill_varre_antes_de_gravar_a_data(env):
+    reader, db, client = env
+    reader.cache_seconds = 15
+    skill = nodes(client, tipo='skill')[0]
+    write(reader.repo, 'pavan/.claude/skills/rotina/novo.py', '# mudou agora\n')
+    git(reader.repo, 'add', '.')
+    git(reader.repo, 'commit', '-qm', 'mexe', when='2026-05-01T10:00:00Z')
+    reader._scanned_at -= 60
+    resposta = client.post(f"/api/aprendizado/{skill['id']}/arquivar", json={'confirmar': True})
+    assert resposta.status_code == 200, resposta.text
+    assert resposta.json()['faxina_item']['ultimo_commit'] == 1777629600

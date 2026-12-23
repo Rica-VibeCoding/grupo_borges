@@ -129,7 +129,22 @@ class Aprendizado:
         return folder.parent, folder.name
 
     def snapshot(self) -> tuple[list[dict], dict[str, Asset]]:
-        """Recente sai na hora; vencido sai na hora e é varrido atrás.
+        return self.snapshot_state()[0]
+
+    def fresh(self) -> tuple[list[dict], dict[str, Asset]]:
+        """Para quem grava a partir do que leu: varre agora."""
+        return self._rescan()
+
+    def wait_refresh(self) -> None:
+        with self._lock:
+            refresh = self._refresh
+        if refresh is not None:
+            refresh.join(60)
+
+    def snapshot_state(self) -> tuple[tuple[list[dict], dict[str, Asset]], bool]:
+        """O resultado e se há uma varredura em curso para substituí-lo.
+
+        Recente sai na hora; vencido sai na hora e é varrido atrás.
 
         Bloqueia só sem resultado válido: chamar fora do event loop.
         """
@@ -137,14 +152,14 @@ class Aprendizado:
             cached = self._cached
             age = time.monotonic() - self._scanned_at
             if cached is not None and age < self.cache_seconds:
-                return cached
+                return cached, False
             if cached is not None and self.cache_seconds > 0 and age < MAX_STALE_SECONDS:
                 if self._refresh is None or not self._refresh.is_alive():
                     self._refresh = threading.Thread(
                         target=self._revalidate, name="aprendizado-scan", daemon=True)
                     self._refresh.start()
-                return cached
-        return self._rescan()
+                return cached, True
+        return self._rescan(), False
 
     def _revalidate(self) -> None:
         try:

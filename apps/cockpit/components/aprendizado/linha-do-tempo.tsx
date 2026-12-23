@@ -10,11 +10,13 @@ import { useEffect, useState } from 'react';
 
 import { NoDaLinha } from '@/components/aprendizado/no-da-linha';
 import { PodasRecentes } from '@/components/aprendizado/podas-recentes';
+import { usaReleitura } from '@/components/aprendizado/usa-releitura';
 import { RetornoDoToque } from '@/components/shell/retorno-do-toque';
 import {
   agruparPorDia,
   CHAVE_DAS_PODAS,
   fetchAprendizado,
+  juntaPrimeiraPagina,
   lerPodas,
   rotuloDoDia,
   type Filtros,
@@ -32,12 +34,14 @@ export function LinhaDoTempo({ inicial, filtros, agora }: { inicial: ListaAprend
   // nova: quem anuncia é esta, que existe desde o começo.
   const [anuncio, setAnuncio] = useState('');
 
-  // `router.refresh()` (memória restaurada fora da tela) traz uma primeira
-  // página nova do servidor: ela substitui a lista, voltando ao topo.
+  // `router.refresh()` (memória restaurada fora da tela, ou a varredura que
+  // acabou) traz uma primeira página nova: ela entra sem mover o que se lê.
+  const ancora = usaReleitura(inicial, filtros, itens);
   useEffect(() => {
-    setItens(inicial.itens);
+    ancora();
+    setItens((atuais) => juntaPrimeiraPagina(inicial, atuais));
     setProximo(inicial.proximo_offset);
-  }, [inicial]);
+  }, [inicial, ancora]);
 
   // Depois da hidratação: o servidor não conhece o localStorage.
   useEffect(() => {
@@ -158,7 +162,7 @@ export function LinhaDoTempo({ inicial, filtros, agora }: { inicial: ListaAprend
         </section>
       ))}
 
-      {proximo !== null ? (
+      {proximo !== null && restantes > 0 ? (
         <div className="flex flex-col items-center" style={{ gap: 'var(--ck-space-2)' }}>
           <button
             type="button"
