@@ -818,6 +818,8 @@ async def post_nova(request: Request, slug: str, pedido: NovaPedido | None = Non
     ocupado = _esta_ocupado(agent)
     if ocupado and not forcar:
         raise HTTPException(status_code=409, detail="ocupado")
+    if slug in operacao.recarregando_mcp:
+        raise HTTPException(status_code=409, detail=operacao.AVISO_RECARGA_MCP)
     try:
         op = operacao.comecar(slug, pedido.operacao_id if pedido else None)
         op.forcar = forcar
@@ -1134,6 +1136,8 @@ async def post_retomar(
     ocupado = viva and _esta_ocupado(agent)
     if ocupado and not forcar:
         raise HTTPException(status_code=409, detail="ocupado")
+    if slug in operacao.recarregando_mcp:
+        raise HTTPException(status_code=409, detail=operacao.AVISO_RECARGA_MCP)
     try:
         op = operacao.comecar(slug, pedido.operacao_id if pedido else None)
         op.forcar = forcar

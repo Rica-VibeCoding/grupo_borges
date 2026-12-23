@@ -32,7 +32,7 @@
  * composer.
  */
 import { useCallback, useEffect, useState } from 'react';
-import { ErroDaTrocaDeMotor, getAgentMcp, patchAgentMcp, postAgentMcpReload } from '@grupo_borges/cockpit-core/api';
+import { getAgentMcp, patchAgentMcp } from '@grupo_borges/cockpit-core/api';
 import type { McpServer } from '@grupo_borges/cockpit-core/api';
 import { Busca } from '../gaveta/filtros-de-conversa';
 import { Bloco, Cartao, Pilula } from '../gaveta/pecas';
@@ -40,11 +40,10 @@ import { IconeReenviar } from './icones';
 import { LinhaDeServidor } from './linha-de-servidor-mcp';
 import { comecaMudancaDoMcp, depoisDaFalha, guardaMcp, marcaDoMcp, mcpGuardado, type CargaDoMcp as Carga } from './mcp-guardado';
 import { combinaBusca, servidoresMcp } from './mcp-servidores';
-import { textoDaPergunta } from './pergunta-motor';
+import { TEXTO_DA_FASE } from './regua-da-recarga';
+import { usaRecargaDoMcp } from './usa-recarga-do-mcp';
 
 const chaveDe = (s: McpServer) => `${s.kind}::${s.id}`;
-
-type FaseReload = 'ocioso' | 'enviando' | 'entregue';
 
 export function PainelMcp({ agentSlug }: { agentSlug: string }) {
   const [servers, setServers] = useState<McpServer[] | null>(() => mcpGuardado(agentSlug) ?? null);
@@ -52,29 +51,6 @@ export function PainelMcp({ agentSlug }: { agentSlug: string }) {
   const [falhouLeitura, setFalhouLeitura] = useState(false);
   const [busca, setBusca] = useState('');
   const [emVoo, setEmVoo] = useState<ReadonlySet<string>>(new Set());
-  const [falha, setFalha] = useState<string | null>(null);
-  const [requerReload, setRequerReloadLocal] = useState(false);
-  const [reload, setReload] = useState<FaseReload>('ocioso');
-
-  // A recarga pendente sobrevive a sair do painel: o 409 da pergunta aberta manda
-  // responder pela barra do chat, e fechar a gaveta desmonta este componente.
-  const chaveReload = `mcp-reload-pendente:${agentSlug}`;
-  const setRequerReload = useCallback(
-    (pendente: boolean) => {
-      setRequerReloadLocal(pendente);
-      try {
-        if (pendente) sessionStorage.setItem(chaveReload, '1');
-        else sessionStorage.removeItem(chaveReload);
-      } catch {}
-    },
-    [chaveReload],
-  );
-  useEffect(() => {
-    try {
-      if (sessionStorage.getItem(chaveReload) === '1') setRequerReloadLocal(true);
-    } catch {}
-  }, [chaveReload]);
-
   const buscarServidores = useCallback(
     (signal?: AbortSignal) => {
       setCarga((atual) => (atual === 'pronto' ? atual : 'carregando'));
@@ -103,6 +79,15 @@ export function PainelMcp({ agentSlug }: { agentSlug: string }) {
     return () => controlador.abort();
   }, [buscarServidores]);
 
+  const rele = useCallback(() => {
+    // Invalida a leitura que cruzou com a recarga antes de pedir a nova.
+    comecaMudancaDoMcp(agentSlug)();
+    buscarServidores();
+  }, [agentSlug, buscarServidores]);
+  const { requerReload, recarga, enviando, andando, falha, setFalha, recarregar, marcaPendente } =
+    usaRecargaDoMcp(agentSlug, rele);
+  const estados = new Map(recarga?.servidores.map((s) => [`${s.kind}::${s.id}`, s.estado]));
+
   async function alternar(server: McpServer) {
     const chave = chaveDe(server);
     if (emVoo.has(chave)) return;
@@ -120,7 +105,7 @@ export function PainelMcp({ agentSlug }: { agentSlug: string }) {
     const terminaMudanca = comecaMudancaDoMcp(agentSlug);
     try {
       const resposta = await patchAgentMcp(agentSlug, server.kind, server.id, proximo);
-      if (resposta.requires_reload) setRequerReload(true);
+      if (resposta.requires_reload) marcaPendente();
     } catch {
       setServers(anterior);
       setFalha(`não consegui ${proximo ? 'ativar' : 'desativar'} ${server.name}`);
@@ -133,37 +118,6 @@ export function PainelMcp({ agentSlug }: { agentSlug: string }) {
         proximoConjunto.delete(chave);
         return proximoConjunto;
       });
-    }
-  }
-
-  async function aplicarReload() {
-    if (reload === 'enviando') return;
-    setReload('enviando');
-    setFalha(null);
-    const terminaMudanca = comecaMudancaDoMcp(agentSlug);
-    try {
-      const resposta = await postAgentMcpReload(agentSlug);
-      if (!resposta.tmux_delivered) {
-        setFalha('o reload não chegou à sessão do agente');
-        setReload('ocioso');
-        return;
-      }
-      setRequerReload(false);
-      setReload('entregue');
-      setTimeout(() => setReload('ocioso'), 2200);
-    } catch (erro) {
-      if (erro instanceof ErroDaTrocaDeMotor && erro.detail === 'pergunta_motor_aberta' && erro.pergunta) {
-        setFalha(
-          `Tem uma pergunta aberta na tela do agente (${textoDaPergunta(erro.pergunta)}). Responda pela barra do chat e recarregue de novo.`,
-        );
-      } else {
-        setFalha('falha ao mandar o reload');
-      }
-      setReload('ocioso');
-    } finally {
-      terminaMudanca();
-      // A recarga descarta a revalidação que cruzou com ela: relê.
-      buscarServidores();
     }
   }
 
@@ -208,6 +162,7 @@ export function PainelMcp({ agentSlug }: { agentSlug: string }) {
                       key={chaveDe(server)}
                       server={server}
                       emVoo={emVoo.has(chaveDe(server))}
+                      recarga={estados.get(chaveDe(server))}
                       onToggle={() => void alternar(server)}
                     />
                   ))}
@@ -224,21 +179,23 @@ export function PainelMcp({ agentSlug }: { agentSlug: string }) {
         </p>
       ) : null}
 
-      {requerReload ? (
+      {requerReload || enviando || recarga ? (
         <Bloco>
-          <p style={{ fontSize: 'var(--ck-text-sm)', color: 'var(--ck-text-secondary)' }}>
-            Mudança aplicada — falta recarregar a sessão pra valer.
+          <p role="status" style={{ fontSize: 'var(--ck-text-sm)', color: 'var(--ck-text-secondary)' }}>
+            {enviando || andando
+              ? 'Recarregando os MCPs. Pode fechar este painel.'
+              : requerReload
+                ? 'Mudança aplicada — falta recarregar a sessão pra valer.'
+                : recarga?.fase === 'concluida' ? recarga.detail : 'A recarga não terminou.'}
           </p>
-          <div className="flex">
-            <Pilula
-              aoTocar={() => void aplicarReload()}
-              ocupado={reload === 'enviando'}
-              cor={reload === 'entregue' ? 'var(--ck-state-ok)' : undefined}
-            >
-              <IconeReenviar tamanho={13} />
-              {reload === 'enviando' ? 'Enviando…' : reload === 'entregue' ? 'Enviado' : 'Recarregar'}
-            </Pilula>
-          </div>
+          {requerReload || enviando || andando ? (
+            <div className="flex">
+              <Pilula aoTocar={() => void recarregar()} ocupado={enviando || andando}>
+                <IconeReenviar tamanho={13} />
+                {enviando ? 'Enviando…' : andando && recarga ? TEXTO_DA_FASE[recarga.fase] : 'Recarregar'}
+              </Pilula>
+            </div>
+          ) : null}
         </Bloco>
       ) : null}
     </section>

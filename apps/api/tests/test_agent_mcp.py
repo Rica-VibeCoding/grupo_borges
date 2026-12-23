@@ -13,6 +13,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from routers import agents as agents_router
+from services import claude_runtime, mcp_recarga, operacao_conversa
 from services import tmux_driver
 from services import agent_mcp_config
 
@@ -31,9 +32,25 @@ DANIEL = {
 }
 
 
+@pytest.fixture(autouse=True)
+def _recargas_limpas(monkeypatch, tmp_path):
+    mcp_recarga.esquecer_tudo()
+    operacao_conversa.recarregando_mcp.clear()
+    monkeypatch.setattr(mcp_recarga, "PASTA_DE_CACHE", tmp_path / "cache")
+
+    async def sem_sessao(_agent):
+        return None
+
+    monkeypatch.setattr(claude_runtime, "runtime_for_agent", sem_sessao)
+
+
 class FakeDB:
     def __init__(self, agent: dict) -> None:
         self.agent = agent
+        self.troca: dict | None = None
+
+    async def troca_motor_atual(self, slug: str) -> dict | None:
+        return self.troca
 
     async def get_agent(self, slug: str) -> dict | None:
         if slug == self.agent["slug"]:
@@ -48,6 +65,16 @@ def _write_json(path: Path, payload: object) -> None:
 
 def _run(coro):
     return asyncio.run(coro)
+
+
+def _recarrega(request):
+    """POST da recarga e a condução em segundo plano até o fim."""
+    async def tudo():
+        aceita = await agents_router.reload_agent_mcp("daniel", request)
+        await asyncio.gather(*agents_router._recargas_mcp)
+        return aceita, await agents_router.get_agent_mcp_reload("daniel", request)
+
+    return _run(tudo())
 
 
 def _build_request(tmp_path: Path, monkeypatch) -> tuple[SimpleNamespace, Path, Path, Path]:
@@ -422,14 +449,15 @@ def test_reload_mcp_sends_reload_plugins_to_tmux(tmp_path: Path, monkeypatch) ->
         patch("routers.agents.tmux_driver.send_message", return_value=tmux_driver.DELIVERED) as send_message,
         patch("routers.agents.tmux_driver.press_enter") as press_enter,
     ):
-        response = _run(agents_router.reload_agent_mcp("daniel", request))
+        aceita, fim = _recarrega(request)
 
+    assert aceita.tmux_delivered and aceita.fase == "enviando" and aceita.id == fim.id
+    assert fim.fase == "concluida"
     assert send_message.await_args_list == [
         call("daniel", "/reload-plugins --force"), call("daniel", "/mcp reconnect all"),
     ]
     press_enter.assert_not_called()
-    assert response.tmux_delivered
-    assert "/mcp" in response.detail
+    assert "/mcp" in aceita.detail
 
 
 def test_reload_mcp_nao_confirma_reconexao_recusada(tmp_path, monkeypatch):
@@ -440,11 +468,10 @@ def test_reload_mcp_nao_confirma_reconexao_recusada(tmp_path, monkeypatch):
             tmux_driver.DELIVERED, tmux_driver.DeliveryResult(outcome="refused"),
         ]),
         patch.object(tmux_driver, "press_enter"),
-        pytest.raises(agents_router.HTTPException) as exc,
     ):
-        _run(agents_router.reload_agent_mcp("daniel", request))
-    assert exc.value.status_code == 409
-    assert "Reconnect" in exc.value.detail
+        _, fim = _recarrega(request)
+    assert fim.fase == "falhou" and not fim.tmux_delivered
+    assert "Reconnect" in fim.detail
 
 
 @pytest.mark.parametrize("abre_depois_do_envio", [False, True])
@@ -467,19 +494,23 @@ def test_reload_mcp_recusa_pergunta_motor_aberta(tmp_path: Path, monkeypatch, ab
         patch("routers.agents.tmux_driver.send_message", return_value=tmux_driver.DELIVERED) as send_message,
         patch("routers.agents.asyncio.sleep", side_effect=abrir_pergunta),
         patch("routers.agents.tmux_driver.press_enter") as press_enter,
-        pytest.raises(agents_router.HTTPException) as erro,
     ):
-        _run(agents_router.reload_agent_mcp("daniel", request))
+        if abre_depois_do_envio:
+            _, fim = _recarrega(request)
+        else:
+            with pytest.raises(agents_router.HTTPException) as erro:
+                _recarrega(request)
 
-    assert erro.value.status_code == 409
-    assert erro.value.detail == {
-        "code": "pergunta_motor_aberta",
-        "pergunta": {"tipo": "modelo", "destino": "Haiku 4.5", "opcao_em_foco": "sim"},
-    }
+    pergunta = {"tipo": "modelo", "destino": "Haiku 4.5", "opcao_em_foco": "sim"}
     if abre_depois_do_envio:
+        assert fim.fase == "falhou"
+        assert fim.pergunta.model_dump() == pergunta
         assert capture.await_count >= 2
         send_message.assert_awaited_once_with("daniel", "/reload-plugins --force")
     else:
+        assert erro.value.status_code == 409
+        assert erro.value.detail == {"code": "pergunta_motor_aberta", "pergunta": pergunta}
+        assert mcp_recarga.atual("daniel") is None
         capture.assert_awaited_once_with("daniel")
         send_message.assert_not_called()
     press_enter.assert_not_called()
@@ -495,11 +526,10 @@ def test_reload_mcp_informa_falha_visivel_apos_reconectar(tmp_path, monkeypatch,
         ]),
         patch.object(tmux_driver, "send_message", return_value=tmux_driver.DELIVERED),
         patch("routers.agents.asyncio.sleep"),
-        pytest.raises(agents_router.HTTPException) as exc,
     ):
-        _run(agents_router.reload_agent_mcp("daniel", request))
-    assert exc.value.status_code == 409
-    assert "/mcp" in exc.value.detail and "Reconnect" in exc.value.detail
+        _, fim = _recarrega(request)
+    assert fim.fase == "falhou"
+    assert "/mcp" in fim.detail and "Reconnect" in fim.detail
 
 
 def test_reload_aceito_nao_confirma_conexao_nem_reusa_erro_antigo(tmp_path, monkeypatch):
@@ -522,8 +552,15 @@ def test_reload_aceito_nao_confirma_conexao_nem_reusa_erro_antigo(tmp_path, monk
         TestClient(app) as client,
     ):
         response = client.post("/api/agents/daniel/mcp/reload")
+        for _ in range(200):
+            fim = client.get("/api/agents/daniel/mcp/reload/atual").json()
+            if fim["fase"] in mcp_recarga.FINAIS:
+                break
     assert response.status_code == 202
-    assert "não confirmadas" in response.json()["detail"]
+    assert response.json()["tmux_delivered"]
+    # O erro antigo no histórico não vira falha, e sem log não há sucesso.
+    assert fim["fase"] == "concluida"
+    assert not fim["servidores"] and "voltaram" not in fim["detail"]
 
 
 def test_reload_mcp_espera_a_recarga_antes_do_reconnect(tmp_path, monkeypatch):
@@ -549,7 +586,7 @@ def test_reload_mcp_espera_a_recarga_antes_do_reconnect(tmp_path, monkeypatch):
         patch.object(tmux_driver, "send_message", side_effect=enviar),
         patch("routers.agents.asyncio.sleep", return_value=None),
     ):
-        _run(agents_router.reload_agent_mcp("daniel", request))
+        _recarrega(request)
     assert eventos.index("/mcp reconnect all") > eventos.index("Reloaded")
 
 
@@ -585,6 +622,6 @@ def test_reload_mcp_so_aceita_o_reloaded_de_um_eco_novo(tmp_path, monkeypatch, a
         patch.object(tmux_driver, "send_message", side_effect=enviar),
         patch("routers.agents.asyncio.sleep"),
     ):
-        _run(agents_router.reload_agent_mcp("daniel", request))
+        _recarrega(request)
     # Quatro leituras do laço e a checagem de pergunta antes do /mcp.
     assert visto_no_mcp == [5]

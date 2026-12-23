@@ -6,17 +6,28 @@
  * (`gaveta/pecas.tsx`) à direita. Mesma anatomia da `LinhaDeConversa`: sem
  * emblema, sem aviso por linha, alvo de 44px.
  */
-import type { McpServer } from '@grupo_borges/cockpit-core/api';
+import type { McpReloadEstado, McpServer } from '@grupo_borges/cockpit-core/api';
 import { Interruptor } from '../gaveta/pecas';
 import { podeAlternarServidor, rotuloDaOrigem } from './mcp-servidores';
+import { TEXTO_DO_ESTADO } from './regua-da-recarga';
+
+const COR_DO_ESTADO: Record<McpReloadEstado, string> = {
+  aguardando: 'var(--ck-text-secondary)',
+  voltou: 'var(--ck-state-ok)',
+  falhou: 'var(--ck-state-attention)',
+  sem_confirmacao: 'var(--ck-text-secondary)',
+};
 
 export function LinhaDeServidor({
   server,
   emVoo,
+  recarga,
   onToggle,
 }: {
   server: McpServer;
   emVoo: boolean;
+  /** Como o servidor saiu da recarga; toma o lugar da origem na linha. */
+  recarga?: McpReloadEstado;
   onToggle: () => void;
 }) {
   return (
@@ -30,10 +41,10 @@ export function LinhaDeServidor({
         </span>
         <span
           className="min-w-0 flex-1 truncate"
-          style={{ flexBasis: 0, fontSize: 'var(--ck-text-xs)', color: 'var(--ck-text-secondary)' }}
+          style={{ flexBasis: 0, fontSize: 'var(--ck-text-xs)', color: recarga ? COR_DO_ESTADO[recarga] : 'var(--ck-text-secondary)' }}
           title={server.command_redacted ?? server.description ?? server.id}
         >
-          {rotuloDaOrigem(server.kind)}
+          {recarga ? TEXTO_DO_ESTADO[recarga] : rotuloDaOrigem(server.kind)}
         </span>
       </div>
       <Interruptor

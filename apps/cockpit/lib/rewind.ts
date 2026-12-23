@@ -92,6 +92,7 @@ export function horaDoPonto(horario: string | null, agora: Date = new Date()): s
 
 const FRASE_DO_ERRO: Record<string, string> = {
   agente_ocupado: 'O agente está trabalhando. Espere ele terminar e tente de novo.',
+  recarga_mcp_em_curso: 'Os MCPs estão recarregando. Tente de novo em alguns segundos.',
   campo_ocupado: 'Tem texto esperando no campo do agente. Esvazie e tente de novo.',
   troca_de_conversa_em_curso: 'Uma troca de conversa está em andamento. Tente em instantes.',
   sem_conversa_atual: 'Este agente não tem conversa aberta.',

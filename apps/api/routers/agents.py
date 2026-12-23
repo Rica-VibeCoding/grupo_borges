@@ -99,7 +99,7 @@ from services.feed_enxuto import enxuga_para_feed
 from services.agent_mcp_config import load_config as _load_mcp_config
 from services.residuo_de_troca import eh_residuo_de_troca as _eh_residuo_de_troca
 from services.session_reset import session_reset_events_since
-from services import operacao_conversa
+from services import mcp_recarga, operacao_conversa
 
 router = APIRouter()
 log = logging.getLogger(__name__)
@@ -1145,9 +1145,24 @@ class McpToggleResponse(BaseModel):
     requires_reload: bool
 
 
+class McpServidorRecarregado(BaseModel):
+    kind: str
+    id: str
+    nome: str
+    estado: mcp_recarga.Estado
+
+
 class McpReloadResponse(BaseModel):
     tmux_delivered: bool
     detail: str
+    id: str
+    fase: mcp_recarga.Fase
+    iniciada_em: int
+    encerrada_em: int | None = None
+    #: O POST achou outra recarga andando e devolveu essa.
+    ja_em_curso: bool = False
+    pergunta: PerguntaMotorOut | None = None
+    servidores: list[McpServidorRecarregado] = []
 
 
 def _read_json_file(path: Path, default: Any) -> Any:
@@ -2571,22 +2586,130 @@ async def patch_agent_mcp(
     )
 
 
+_MCP_CONFIRMACAO_LEITURAS = 60  # x 0,25 s: cerca de 15 s esperando o log
+_recargas_mcp: set[asyncio.Task] = set()
+
+
+def _recarga_out(recarga: mcp_recarga.Recarga, *, ja_em_curso: bool = False) -> McpReloadResponse:
+    return McpReloadResponse(
+        tmux_delivered=recarga.fase != "falhou",
+        detail=recarga.detalhe,
+        ja_em_curso=ja_em_curso,
+        **{k: v for k, v in recarga.como_dict().items() if k != "detalhe"},
+    )
+
+
 @router.post("/{slug}/mcp/reload", response_model=McpReloadResponse, status_code=202)
 async def reload_agent_mcp(slug: str, request: Request) -> McpReloadResponse:
     agent = await _get_agent_or_404(request, slug)
-    session = agent["tmux_session"]
-    _, aberta = await _le_pergunta_motor(session)
+    if (andando := mcp_recarga.em_curso(slug)) is not None:
+        return _recarga_out(andando, ja_em_curso=True)
+    _, aberta = await _le_pergunta_motor(agent["tmux_session"])
     if aberta is not None:
         raise _recusa_pergunta_de_outro_destino(aberta)
+    # Daqui até registrar não há `await`: duas chamadas juntas não passam.
+    if (andando := mcp_recarga.em_curso(slug)) is not None:
+        return _recarga_out(andando, ja_em_curso=True)
+    if _operacao_em_curso(slug) or slug in operacao_conversa.relancando:
+        raise HTTPException(status_code=409, detail="operacao_em_curso")
+    recarga = mcp_recarga.comecar(slug)
+    # Registra antes de ler o banco: a troca de motor confere este conjunto.
+    operacao_conversa.recarregando_mcp.add(slug)
+    try:
+        if await _troca_de_motor_andando(request, slug):
+            raise HTTPException(status_code=409, detail="troca_de_motor_em_curso")
+    except BaseException:
+        operacao_conversa.recarregando_mcp.discard(slug)
+        recarga.avancar("falhou", "Recarga não iniciada.")
+        raise
+    tarefa = asyncio.create_task(_conduz_recarga_mcp(request, agent, recarga))
+    _recargas_mcp.add(tarefa)
+    tarefa.add_done_callback(_recargas_mcp.discard)
+    return _recarga_out(recarga)
 
+
+@router.get("/{slug}/mcp/reload/atual", response_model=McpReloadResponse | None)
+async def get_agent_mcp_reload(slug: str, request: Request) -> McpReloadResponse | None:
+    await _get_agent_or_404(request, slug)
+    recarga = mcp_recarga.atual(slug)
+    return None if recarga is None else _recarga_out(recarga)
+
+
+async def _troca_de_motor_andando(request: Request, slug: str) -> bool:
+    troca = await request.app.state.db.troca_motor_atual(slug)
+    return troca is not None and troca["estado"] == "andando"
+
+
+async def _conduz_recarga_mcp(
+    request: Request, agent: dict[str, Any], recarga: mcp_recarga.Recarga,
+) -> None:
+    slug = agent["slug"]
+    try:
+        try:
+            enviado_em, cwd = await _envia_recarga_mcp(request, agent, recarga)
+        finally:
+            # A confirmação só lê log: não segura troca, Nova nem Retomar.
+            operacao_conversa.recarregando_mcp.discard(slug)
+        runtime = await claude_runtime.runtime_for_agent(agent)
+        if runtime is not None and runtime.session_id and recarga.servidores:
+            for _ in range(_MCP_CONFIRMACAO_LEITURAS):
+                if await asyncio.to_thread(
+                    mcp_recarga.confere, recarga, cwd, runtime.session_id, enviado_em,
+                ):
+                    break
+                await asyncio.sleep(_TROCA_LEITURA_INTERVALO_S)
+        recarga.avancar("concluida", mcp_recarga.resumo(recarga))
+    except HTTPException as exc:
+        detalhe = exc.detail
+        if isinstance(detalhe, dict):
+            recarga.pergunta = detalhe.get("pergunta")
+            detalhe = "Tem uma pergunta aberta na tela do agente. Responda pela barra do chat e recarregue de novo."
+        elif detalhe == "agent_tmux_busy":
+            detalhe = "A sessão do agente está ocupada com outro envio. Recarregue de novo."
+        recarga.avancar("falhou", str(detalhe))
+    except asyncio.CancelledError:
+        recarga.avancar("falhou", "A recarga foi interrompida.")
+        raise
+    except Exception:
+        log.exception("recarga de MCP de %s falhou", slug)
+        recarga.avancar("falhou", "A recarga falhou no servidor. Confira /mcp.")
+
+
+async def _mcps_para_confirmar(slug: str, request: Request) -> list[dict[str, str]]:
+    try:
+        listados = (await list_agent_mcp(slug, request))["servers"]
+    except Exception:  # Sem a lista a recarga segue, só não há o que confirmar.
+        log.warning("recarga de MCP de %s: lista de servidores indisponível", slug, exc_info=True)
+        return []
+    return [
+        {"kind": s["kind"], "id": s["id"], "nome": s["name"], "estado": "aguardando"}
+        for s in listados
+        if s["enabled"] and s["kind"] != "agent_user"
+        and (s["kind"] != "plugin" or "mcp" in s.get("provides", []))
+    ]
+
+
+async def _envia_recarga_mcp(
+    request: Request, agent: dict[str, Any], recarga: mcp_recarga.Recarga,
+) -> tuple[float, Path]:
+    """Manda os dois comandos. Devolve o instante do envio e a pasta do processo."""
+    slug, session = agent["slug"], agent["tmux_session"]
+    recarga.servidores = await _mcps_para_confirmar(slug, request)
+    try:
+        config = await asyncio.to_thread(_load_mcp_config, agent, _CLAUDE_HOME, _read_json_file)
+        cwd = config.cwd
+    except Exception:  # Só serve para achar o log: não impede a recarga.
+        cwd = Path(agent["workspace_path"])
     # --force aplica mudanças de ferramentas. Só /mcp tenta de novo os
     # servidores em falha. send_message já submete cada comando com Enter.
-    recarga = "/reload-plugins --force"
+    comando_recarga = "/reload-plugins --force"
     # Janela funda, com histórico: o eco anterior precisa continuar contável.
     janela = {"line_limit": 400, "max_chars": 40_000}
     antes_da_recarga = await tmux_driver.capture_pane_excerpt(session, **janela)
-    if not await _send_tmux_or_409(session, recarga):
+    enviado_em = time.time()
+    if not await _send_tmux_or_409(session, comando_recarga):
         raise HTTPException(status_code=409, detail="Envio da recarga não confirmado. Reconexão não solicitada.")
+    recarga.avancar("recarregando")
     # O segundo comando enviado com a recarga ainda em curso some sem rastro
     # (medido no Arsenal, 17/12): esperar o "Reloaded:" dela antes do /mcp.
     # Só vale o "Reloaded:" abaixo de um eco NOVO: o de uma recarga anterior pode
@@ -2596,19 +2719,22 @@ async def reload_agent_mcp(slug: str, request: Request) -> McpReloadResponse:
         tela = await tmux_driver.capture_pane_excerpt(session, **janela) or ""
         if (
             antes_da_recarga is not None
-            and tela.count(recarga) > antes_da_recarga.count(recarga)
-            and "Reloaded:" in tela.rpartition(recarga)[2]
+            and tela.count(comando_recarga) > antes_da_recarga.count(comando_recarga)
+            and "Reloaded:" in tela.rpartition(comando_recarga)[2]
         ):
             break
     antes, aberta = await _le_pergunta_motor(session)
     if aberta is not None:
         raise _recusa_pergunta_de_outro_destino(aberta)
+    if await _troca_de_motor_andando(request, slug):
+        raise HTTPException(status_code=409, detail="Começou uma troca de motor. Reconexão não solicitada.")
     comando = "/mcp reconnect all"
     if not await _send_tmux_or_409(session, comando):
         raise HTTPException(
             status_code=409,
             detail="Recarga enviada, mas o envio da reconexão falhou. Abra /mcp e escolha Reconnect no servidor em falha.",
         )
+    recarga.avancar("reconectando")
     # Antes da 2.1.284, "all" é interpretado como nome de servidor.
     # Não atribuir ao envio atual mensagens antigas no histórico do pane.
     await asyncio.sleep(0.3)
@@ -2620,10 +2746,7 @@ async def reload_agent_mcp(slug: str, request: Request) -> McpReloadResponse:
                 status_code=409,
                 detail="A reconexão automática falhou. Abra /mcp e escolha Reconnect no servidor em falha.",
             )
-    return McpReloadResponse(
-        tmux_delivered=True,
-        detail="Comandos enviados. Recarga e reconexão não confirmadas. Confira /mcp e use Reconnect se ainda houver falha.",
-    )
+    return enviado_em, cwd
 
 
 # ----- Chat / Pane endpoints (DS-2) ---------------------------------------
@@ -5017,6 +5140,8 @@ async def post_agent_relaunch(
 
     if _operacao_em_curso(slug) or slug in operacao_conversa.relancando:
         raise HTTPException(status_code=409, detail="operacao_em_curso")
+    if slug in operacao_conversa.recarregando_mcp:
+        raise HTTPException(status_code=409, detail=operacao_conversa.AVISO_RECARGA_MCP)
     operacao_conversa.relancando.add(slug)
     try:
         return await _relancar(request, agent)
@@ -5241,6 +5366,8 @@ async def post_troca_de_motor(
     if _esta_ocupado(agent) and not payload.force:
         raise HTTPException(status_code=409, detail="agent_busy_confirm_required")
     db: GrupoBorgesDB = request.app.state.db
+    if slug in operacao_conversa.recarregando_mcp:
+        raise HTTPException(status_code=409, detail="recarga_mcp_em_curso")
     operacao = await db.criar_troca_motor(
         slug, payload.familia, escolha.modelo, payload.esforco, payload.force,
     )
@@ -5735,6 +5862,8 @@ async def post_agent_rewind(slug: str, body: RewindPedido, request: Request) -> 
         operacao = operacao_conversa.estado(slug)
         if operacao is not None and operacao.fase in operacao_conversa.EM_CURSO:
             raise rewind.RewindError("troca_de_conversa_em_curso")
+        if slug in operacao_conversa.recarregando_mcp:
+            raise rewind.RewindError("recarga_mcp_em_curso")
 
     registros = await asyncio.to_thread(rewind.ler_registros, caminho)
     ocultos = await db.rewind_hidden_uuids(slug, caminho.stem)

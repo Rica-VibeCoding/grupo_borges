@@ -76,6 +76,10 @@ class Operacao:
 
 _operacoes: dict[str, Operacao] = {}
 relancando: set[str] = set()
+#: Agentes com os comandos da recarga de MCP saindo: outro comando na sessão
+#: agora some ou faz o `/mcp reconnect` sumir.
+recarregando_mcp: set[str] = set()
+AVISO_RECARGA_MCP = "Os MCPs estão recarregando. Tente de novo em alguns segundos."
 
 
 class OperacaoEmCurso(RuntimeError):

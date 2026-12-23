@@ -924,7 +924,21 @@ export type AgentMcpResponse = { servers: McpServer[] };
 
 export type AgentMcpPatchResponse = { applied: boolean; requires_reload: boolean };
 
-export type AgentMcpReloadResponse = { tmux_delivered: boolean };
+export type McpReloadFase = 'enviando' | 'recarregando' | 'reconectando' | 'concluida' | 'falhou';
+export type McpReloadEstado = 'aguardando' | 'voltou' | 'falhou' | 'sem_confirmacao';
+
+export type AgentMcpReloadResponse = {
+  tmux_delivered: boolean;
+  detail: string;
+  id: string;
+  fase: McpReloadFase;
+  iniciada_em: number;
+  encerrada_em: number | null;
+  /** O POST achou outra recarga andando e devolveu essa. */
+  ja_em_curso: boolean;
+  pergunta: PerguntaMotor | null;
+  servidores: { kind: McpServerKind; id: string; nome: string; estado: McpReloadEstado }[];
+};
 
 export type AgentCommand = {
   comando: string;
@@ -972,6 +986,13 @@ export async function postAgentMcpReload(slug: string): Promise<AgentMcpReloadRe
   });
   if (res.status === 409) throw await erroDaTrocaDeMotor(res, `postAgentMcpReload failed: ${res.status}`);
   if (!res.ok) throw new Error(await errorDetail(res, `postAgentMcpReload failed: ${res.status}`));
+  return res.json();
+}
+
+/** A recarga mais recente do agente, ou `null`. */
+export async function getAgentMcpReload(slug: string, signal?: AbortSignal): Promise<AgentMcpReloadResponse | null> {
+  const res = await fetch(`/api/agents/${encodeURIComponent(slug)}/mcp/reload/atual`, { cache: 'no-store', signal });
+  if (!res.ok) throw new Error(await errorDetail(res, `getAgentMcpReload failed: ${res.status}`));
   return res.json();
 }
 

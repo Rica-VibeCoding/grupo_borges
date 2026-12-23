@@ -106,6 +106,9 @@ export async function pedirTroca(slug: string, escolha: EscolhaDeMotor, force = 
       await releiaTroca(slug);
       return { tipo: 'aceita' };
     }
+    if (erro instanceof AgentInputError && erro.detail === 'recarga_mcp_em_curso') {
+      return { tipo: 'recusada', motivo: 'Os MCPs estão recarregando. Tente de novo em alguns segundos.' };
+    }
     const motivo = erro instanceof AgentInputError && erro.status === 422 && erro.detail && !erro.detail.startsWith('postTrocaDeMotor')
       ? erro.detail
       : 'O pedido não chegou ao servidor. Tente de novo.';
