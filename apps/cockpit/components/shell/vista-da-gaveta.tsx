@@ -47,6 +47,7 @@ export function LinkDaGaveta({
   return (
     <Link
       href={href}
+      prefetch={false} // só muda a URL no cliente: nada a buscar
       onClick={(e) => {
         if (!cliqueSimples(e)) return;
         if (levaSoNoCliente(window.history, href, window.location.href, false)) e.preventDefault();

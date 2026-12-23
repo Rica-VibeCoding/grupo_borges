@@ -76,6 +76,7 @@ export function LinkFechaPainel({
   return (
     <Link
       href={href}
+      prefetch={false} // só muda a URL no cliente: nada a buscar
       onClick={
         ctx
           ? (e) => {
@@ -127,6 +128,7 @@ export function LinkAbrePainel({
   return (
     <Link
       href={href}
+      prefetch={false} // só muda a URL no cliente: nada a buscar
       onClick={
         ctx
           ? (e) => {
@@ -181,6 +183,7 @@ export function GavetaPainel({
           quebraria a animação de entrada/saída do véu. */}
       <Link
         href={fecharHref}
+        prefetch={false} // só muda a URL no cliente: nada a buscar
         onClick={
           ctx
             ? (e) => {

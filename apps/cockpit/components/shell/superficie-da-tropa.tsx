@@ -36,6 +36,7 @@ export function BotaoNav({
   return (
     <Link
       href={href}
+      prefetch={false} // só muda a URL no cliente: nada a buscar
       onClick={
         ctx
           ? (e) => {
@@ -107,6 +108,7 @@ export function GavetaNav({
           do painel: elemento removido não anima a saída. */}
       <Link
         href={fecharHref}
+        prefetch={false} // só muda a URL no cliente: nada a buscar
         replace
         onClick={fechar}
         aria-label="Fechar lista de agentes"
