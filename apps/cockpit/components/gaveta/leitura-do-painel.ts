@@ -7,13 +7,18 @@ import type { AgentPainelResponse } from '@grupo_borges/cockpit-core/cockpit-typ
 
 export type Carga = 'ocioso' | 'carregando' | 'pronto' | 'indisponivel';
 
+/** `falhou`: a última leitura que terminou deu errado. Com painel na mão, ele
+ *  fica parado na tela (as novas tentativas não o tiram) e deixa de ser fresco:
+ *  `fresco` quer dizer "a última leitura própria deu certo". */
 export function leituraDoPainel(
   slug: string,
   lido: AgentPainelResponse | null,
   guardado: AgentPainelResponse | undefined,
   carga: Carga,
-): { painel: AgentPainelResponse | null; carga: Carga; fresco: boolean } {
-  if (lido?.slug === slug) return { painel: lido, carga, fresco: true };
-  if (guardado) return { painel: guardado, carga: carga === 'indisponivel' ? carga : 'pronto', fresco: false };
-  return { painel: null, carga: carga === 'pronto' ? 'carregando' : carga, fresco: false };
+  falhou: boolean,
+): { painel: AgentPainelResponse | null; carga: Carga; fresco: boolean; falhou: boolean } {
+  const proprio = lido?.slug === slug ? lido : null;
+  const painel = proprio ?? guardado ?? null;
+  if (painel) return { painel, carga: 'pronto', fresco: proprio !== null && !falhou, falhou };
+  return { painel: null, carga: carga === 'pronto' ? 'carregando' : carga, fresco: false, falhou };
 }

@@ -53,7 +53,7 @@ function InterruptorDaSessao({ v }: { v: Vida }) {
     return <Interruptor ligado={false} rotulo="…" descricao="Lendo o estado do agente" desabilitado aoAlternar={() => {}} />;
   }
   if (!v.fresco) {
-    return <Interruptor ligado={v.dePe} rotulo={v.dePe ? 'Ativo' : 'Desligado'} descricao="Conferindo o estado do agente" desabilitado aoAlternar={() => {}} />;
+    return <Interruptor ligado={v.dePe} rotulo={v.dePe ? 'Ativo' : 'Desligado'} descricao={v.falhou ? 'Sem leitura do agente agora' : 'Conferindo o estado do agente'} desabilitado aoAlternar={() => {}} />;
   }
   if (v.aplicandoMotor) {
     return <Interruptor ligado rotulo="Trocando" descricao="Trocando o motor — os passos estão em Trocar motor" ocupado desabilitado aoAlternar={() => {}} />;
@@ -79,6 +79,20 @@ function InterruptorDaSessao({ v }: { v: Vida }) {
       ocupado={v.ligar === 'enviando'}
       aoAlternar={() => void v.acionarLigar()}
     />
+  );
+}
+
+/** A releitura falhou e o que está na tela é o de antes. */
+function AvisoDeLeitura({ v }: { v: Vida }) {
+  return (
+    <Bloco>
+      <span role="status" style={{ fontSize: 'var(--ck-text-xs)', color: 'var(--ck-state-attention)' }}>
+        não consegui atualizar os controles deste agente
+      </span>
+      <div className="flex">
+        <Pilula aoTocar={() => v.buscar()}>Tentar de novo</Pilula>
+      </div>
+    </Bloco>
   );
 }
 
@@ -149,6 +163,8 @@ function CartaoDaSessao({ v, agentSlug, fecharHref }: { v: Vida; agentSlug: stri
           dedo no ar (o incidente de 09/08). É a altura do bloco do pulso. */}
       {!pronto && v.carga !== 'indisponivel' ? <div aria-hidden style={{ height: '122px' }} /> : null}
 
+      {pronto && v.falhou ? <AvisoDeLeitura v={v} /> : null}
+
       {pronto && v.aplicandoMotor ? (
         <Bloco>
           <p role="status" aria-live="polite" aria-busy style={{ fontSize: 'var(--ck-text-sm)', color: 'var(--ck-text-secondary)', textAlign: 'center' }}>
@@ -190,7 +206,7 @@ function CartaoDaSessao({ v, agentSlug, fecharHref }: { v: Vida; agentSlug: stri
 export function GavetaNova({ agente, fecharHref, agora }: { agente: Agent; fecharHref: string; agora: number }) {
   const v = usaVidaDoAgente(agente.slug, false);
   const pronto = v.carga === 'pronto';
-  const alerta = v.carga === 'indisponivel' || v.semSinal || v.falha !== null;
+  const alerta = v.carga === 'indisponivel' || v.falhou || v.semSinal || v.falha !== null;
   const conversa = mostraConversaNoPainel(usePathname() ?? '', useSearchParams()?.toString() ?? '');
 
   return (

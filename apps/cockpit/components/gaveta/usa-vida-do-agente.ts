@@ -56,6 +56,7 @@ export function usaVidaDoAgente(agentSlug: string, abertoDoServidor: boolean) {
   const guardado = useSyncExternalStore(semAssinatura, () => painelGuardado(agentSlug), semGuardado);
   const [carga, setCarga] = useState<Carga>('ocioso');
   const [falha, setFalha] = useState<Impedimento | null>(null);
+  const [falhou, setFalhou] = useState(false);
   const [destrava, setDestrava] = useState<FaseDestrava>('ocioso');
   const [ligar, setLigar] = useState<FaseDestrava>('ocioso');
   const [retentativa, setRetentativa] = useState(0);
@@ -107,10 +108,12 @@ export function usaVidaDoAgente(agentSlug: string, abertoDoServidor: boolean) {
           setPainel(novo);
           publicarPainel(novo, { marca });
           setCarga('pronto');
+          setFalhou(false);
         })
         .catch(() => {
           if (signal?.aborted || !leituras.ativa || minha !== leituras.sequencia) return;
           setCarga('indisponivel');
+          setFalhou(true);
         });
     },
     [agentSlug, leituras],
@@ -230,7 +233,7 @@ export function usaVidaDoAgente(agentSlug: string, abertoDoServidor: boolean) {
     }
   }
 
-  const visto = leituraDoPainel(agentSlug, lido, guardado, carga);
+  const visto = leituraDoPainel(agentSlug, lido, guardado, carga, falhou);
   const painel = visto.painel;
   const dePe = painel?.vida.processo ?? true;
 
@@ -246,6 +249,7 @@ export function usaVidaDoAgente(agentSlug: string, abertoDoServidor: boolean) {
     painel,
     carga: visto.carga,
     fresco: visto.fresco,
+    falhou: visto.falhou,
     falha,
     setFalha,
     buscar,
