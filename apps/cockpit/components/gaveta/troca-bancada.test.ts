@@ -1,3 +1,4 @@
+import * as relogio from '../shell/relogio-ancorado.ts';
 import { readFileSync } from 'node:fs';
 import ts from 'typescript';
 import * as api from '@grupo_borges/cockpit-core/api';
@@ -77,6 +78,7 @@ export function monta(arquivo: string, nome: string, rede: Partial<typeof api> =
     if (n.endsWith('turno-vivo')) return turno;
     if (n.endsWith('frota-activity')) return atividade;
     if (n.endsWith('frota-releitura')) return releitura;
+    if (n.endsWith('relogio-ancorado')) return relogio;
     throw new Error(`import inesperado: ${n}`);
   };
   new Function('require', 'exports', compilado)(requer, modulo.exports);

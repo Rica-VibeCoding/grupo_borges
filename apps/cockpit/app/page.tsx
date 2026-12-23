@@ -1,6 +1,7 @@
 import type { Viewport } from 'next';
-import { fetchFleet } from '@grupo_borges/cockpit-core/api';
 import { AppShell } from '@/components/shell/app-shell';
+import { SeloDaFaxina } from '@/components/faxina/selo-da-faxina';
+import { ContagemDaFrota } from '@/components/shell/contagem-da-frota';
 import { SeloDeMaquinas } from '@/components/maquinas/selo-de-maquinas';
 import { IconeBroto } from '@/components/aprendizado/icones';
 import { IconeMaquina, IconeVassoura } from '@/components/shell/icones';
@@ -8,9 +9,8 @@ import { TropaAoVivo } from '@/components/shell/tropa-ao-vivo';
 import { AtalhosDeTelas } from '@/components/telas/atalhos-de-telas';
 import { fetchFaxina } from '@/lib/faxina';
 
-// Server Component de propósito: `fetchFleet` monta URL absoluta a partir de
-// `API_BACKEND_URL`, o que só resolve no servidor. No cliente o caminho é
-// relativo (`/api/...`) e quem resolve é o rewrite do next.config.
+// Esta página chega PRÉ-CARREGADA pelo "← Início" e vale até 5 min: o que
+// envelhece (números, selo, relógio) se corrige no cliente.
 export const dynamic = 'force-dynamic';
 
 // A regra do contrato (§10) é que o `theme-color` bata com a cor que
@@ -21,13 +21,8 @@ export const dynamic = 'force-dynamic';
 export const viewport: Viewport = { themeColor: '#222222' };
 
 export default async function Home() {
-  const fleet = await fetchFleet();
-  // Relógio do servidor: `force-dynamic` re-renderiza a cada visita, então a
-  // duração de sessão vem fresca sem precisar de relógio no cliente (que daria
-  // divergência de hidratação).
+  // Primeiro quadro do relógio; o `Tropa` acerta antes da pintura.
   const agora = Math.floor(Date.now() / 1000);
-  const chamando = fleet.agents.filter((a) => a.status === 'aguardando').length;
-  const trabalhando = fleet.agents.filter((a) => a.status === 'trabalhando').length;
   // A faxina fora do ar não pode derrubar a raiz: sem resposta, some só o selo.
   const faxinaPendentes = await fetchFaxina('pendente')
     .then((lista) => lista.resumo.pendentes)
@@ -73,25 +68,19 @@ export default async function Home() {
             >
               Cockpit
             </p>
-            <p
-              className="ck-tabular"
-              style={{ fontSize: 'var(--ck-text-xs)', color: 'var(--ck-text-secondary)' }}
-            >
-              {fleet.agents.length} na frota · {trabalhando} trabalhando
-              {chamando > 0 ? (
-                <>
-                  {' · '}
-                  <span style={{ color: 'var(--ck-state-attention)' }}>{chamando} chamando</span>
-                </>
-              ) : null}
-            </p>
+            <ContagemDaFrota />
           </header>
 
           {/* A faxina fora do ar tira só o selo: o atalho continua levando à tela. */}
           <div style={{ padding: 'var(--ck-space-1) var(--ck-space-3) var(--ck-space-3)' }}>
             <AtalhosDeTelas
               atalhos={[
-                { href: '/faxina', rotulo: 'Faxina', icone: <IconeVassoura tamanho={16} />, contagem: faxinaPendentes },
+                {
+                  href: '/faxina',
+                  rotulo: 'Faxina',
+                  icone: <IconeVassoura tamanho={16} />,
+                  selo: <SeloDaFaxina doServidor={faxinaPendentes} />,
+                },
                 {
                   href: '/abertos',
                   rotulo: 'Abertos',

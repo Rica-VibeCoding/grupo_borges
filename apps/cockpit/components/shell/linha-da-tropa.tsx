@@ -77,6 +77,9 @@ export function LinhaDaTropa({
       <TracoDeSoltura borda={borda} />
       <Link
         href={href}
+        // A tela do agente chega antes do toque (a rota é dinâmica e sem
+        // `loading.tsx`: sem isto nada se pré-carrega). Vale 5 min.
+        prefetch
         onClick={escolheNoToque(agente.slug, href, aoEscolher)}
         draggable={false}
         className="ck-tl-linha relative flex min-w-0 flex-1 items-center"

@@ -153,3 +153,17 @@ export function descreveMotor(motor: Motor): string {
     ? `${base}. Lido da configuração — a sessão em execução pode estar em outro valor.`
     : base;
 }
+
+/** O motor do chip enquanto o `/painel` não responde. O da página pode ter
+ *  minutos (ela chega pré-carregada): a frota viva vence no modelo, e o esforço
+ *  da página só aparece se o modelo bate e não houve troca nesta aba. */
+export function motorAntesDoPainel(
+  daPagina: Motor,
+  daFrota: { state_model: string | null; model_default: string } | undefined,
+  houveTroca: boolean,
+): Motor {
+  if (!daFrota) return daPagina;
+  const vivo = leMotor({ modeloSessao: daFrota.state_model, modeloPadrao: daFrota.model_default, esforco: null });
+  if (vivo.modelo !== daPagina.modelo) return vivo;
+  return houveTroca ? { ...daPagina, esforco: null } : daPagina;
+}

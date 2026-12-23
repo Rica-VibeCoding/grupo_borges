@@ -12,8 +12,9 @@ import { fetchAgentPainel } from '@grupo_borges/cockpit-core/api';
 import type { AgentPainelResponse } from '@grupo_borges/cockpit-core/cockpit-types';
 
 import { ALVO_DE_TOQUE_VERTICAL, MARGEM_INFERIOR_DA_BASE } from '../../lib/alvo-de-toque';
-import { rotulaEsforco, rotulaModelo, type Motor } from './motor';
-import { painelGuardado, sincronizarPainel, tomarPreaquecimento } from './sincronizacao-painel';
+import { usaFrota } from './frota-provider';
+import { motorAntesDoPainel, rotulaEsforco, rotulaModelo, type Motor } from './motor';
+import { houveTroca, painelGuardado, sincronizarPainel, tomarPreaquecimento } from './sincronizacao-painel';
 import { LinkAbrePainel } from './superficie-otimista';
 import { usaTrocaDeMotor } from './usa-troca-de-motor';
 
@@ -32,9 +33,11 @@ export function ChipDoMotor({ agentSlug, agentName, motor }: { agentSlug: string
     );
   }, [agentSlug]);
 
-  // O painel é a verdade do back; sem ele, o motor que o servidor da página leu.
-  const modelo = painel?.model?.value ? rotulaModelo(painel.model.value, painel.model.labels) : motor.modelo;
-  const esforco = painel ? rotulaEsforco(painel.effort.value) : motor.esforco;
+  // O painel é a verdade do back; sem ele, a frota viva e a página.
+  const { agents } = usaFrota();
+  const semPainel = motorAntesDoPainel(motor, agents.find((a) => a.slug === agentSlug), houveTroca(agentSlug));
+  const modelo = painel?.model?.value ? rotulaModelo(painel.model.value, painel.model.labels) : semPainel.modelo;
+  const esforco = painel ? rotulaEsforco(painel.effort.value) : semPainel.esforco;
 
   return (
     <LinkAbrePainel

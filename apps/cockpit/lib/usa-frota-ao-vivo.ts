@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { AgentActivityOverride, FleetResponse } from '@grupo_borges/cockpit-core/cockpit-types';
+import { acertaRelogio } from '../components/shell/relogio-ancorado';
 import { publicaTurnoVivo } from './turno-vivo';
 import {
   ACTIVITY_MIN_VISIBLE_MS,
@@ -37,7 +38,11 @@ function reconnectDelay(attempt: number): number {
 }
 
 export function useFrotaAoVivo(initialFleet: FleetResponse): FleetResponse {
-  const [fleet, setFleet] = useState(initialFleet);
+  // Acertado no render, antes dos efeitos de quem lê a hora (os filhos rodam primeiro).
+  const [fleet, setFleet] = useState(() => {
+    if (typeof window !== 'undefined') acertaRelogio(initialFleet.health?.server_now);
+    return initialFleet;
+  });
   const [overrides, setOverrides] = useState<Record<string, AgentActivityOverride>>({});
   const requestSequence = useRef(0);
   // O último snapshot do SERVIDOR (sem realce): é contra ele que um evento
@@ -48,6 +53,7 @@ export function useFrotaAoVivo(initialFleet: FleetResponse): FleetResponse {
     const sequence = ++requestSequence.current;
     const next = await fetchFleetClient();
     if (sequence !== requestSequence.current) return;
+    acertaRelogio(next.health?.server_now);
     if (mesmaFrota(fleetRef.current, next)) return;
     fleetRef.current = next;
     setFleet(next);

@@ -2,7 +2,6 @@ import Link from 'next/link';
 import type { ReactNode } from 'react';
 
 import { RetornoDoToque } from '@/components/shell/retorno-do-toque';
-import { Badge } from '@/components/ui/badge';
 
 // A fileira de telas da raiz. Nasceu com a Faxina (23/09) e é lista de
 // propósito: tela nova entra como mais um item, lado a lado, sem redesenho.
@@ -14,9 +13,7 @@ export type AtalhoDeTela = {
   href: string;
   rotulo: string;
   icone: ReactNode;
-  /** Quanto espera por ele. Zero ou ausente não mostra selo. */
-  contagem?: number | null;
-  /** Selo vivo, de componente cliente — no lugar da contagem do servidor. */
+  /** Selo vivo, de componente cliente: a página chega pré-carregada. */
   selo?: ReactNode;
   /** `false` para tela pouco usada: sem pré-carga quando o atalho aparece. */
   prefetch?: boolean;
@@ -49,14 +46,6 @@ export function AtalhosDeTelas({ atalhos }: { atalhos: AtalhoDeTela[] }) {
           <span className="flex shrink-0">{atalho.icone}</span>
           <span className="min-w-0 truncate">{atalho.rotulo}</span>
           {atalho.selo ?? null}
-          {atalho.contagem ? (
-            <Badge
-              className="ck-tabular px-1.5"
-              style={{ background: 'var(--ck-atalho-fg)', color: 'var(--ck-surface-nav)' }}
-            >
-              {atalho.contagem}
-            </Badge>
-          ) : null}
           <RetornoDoToque />
         </Link>
       ))}

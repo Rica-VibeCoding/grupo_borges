@@ -22,12 +22,12 @@
 // cc-status) e traz o que a frota não tem — permissão, cota, vida. As
 // duas convivem de propósito: telemetria pela frota, botão pelo painel.
 
-import { useEffect, useState } from 'react';
+import { useLayoutEffect, useState } from 'react';
 
 import type { Agent } from '@grupo_borges/cockpit-core/cockpit-types';
 
 import { usaFrota } from './frota-provider';
-import { relogioAncorado } from './relogio-ancorado';
+import { horaDoServidor } from './relogio-ancorado';
 import { Statusline } from './statusline';
 
 /** DEZ segundos, não um. O relógio da gaveta é `HH:MM` (`formatDuration` com
@@ -52,19 +52,21 @@ export function StatuslineAoVivo({
 
   // O tique é local porque o servidor emite uma vez e cala — mesmo desenho da
   // linha viva do feed (`components/feed/linha-viva.tsx`). O que ele
-  // re-renderiza é uma linha de texto.
-  const [montouEmMs] = useState(() => Date.now());
-  const [agoraMs, setAgoraMs] = useState(montouEmMs);
+  // re-renderiza é uma linha de texto. O valor da página é só o primeiro quadro:
+  // ela pode ter sido pré-carregada minutos antes (`relogio-ancorado.ts`).
+  const [agora, setAgora] = useState(agoraDoServidor);
 
-  useEffect(() => {
-    const relogio = setInterval(() => setAgoraMs(Date.now()), TICK_MS);
+  useLayoutEffect(() => {
+    const tique = () => setAgora(horaDoServidor());
+    tique();
+    const relogio = setInterval(tique, TICK_MS);
     return () => clearInterval(relogio);
   }, []);
 
   return (
     <Statusline
       agente={vivo}
-      agora={relogioAncorado(agoraDoServidor, montouEmMs, agoraMs)}
+      agora={agora}
       larguraDaBarra={larguraDaBarra}
     />
   );

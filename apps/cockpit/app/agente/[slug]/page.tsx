@@ -68,11 +68,8 @@ export default async function AgentePage({
     modeloPadrao: agente.model_default,
     esforco: agente.codex_reasoning_effort,
   });
-  // Relógio do servidor, na mesma régua da rota `/`: `force-dynamic`
-  // re-renderiza a cada navegação ao agente (abrir a gaveta não navega mais
-  // desde 28/09 — a gaveta fica montada). Daqui pra frente quem faz o ponteiro ANDAR é o
-  // `StatuslineAoVivo`, que usa este valor como âncora e conta o resto pelo
-  // cronômetro do browser — nunca pela hora dele.
+  // Só o primeiro quadro do relógio: esta página chega pré-carregada e pode ter
+  // até 5 min. Quem acerta a hora é o `StatuslineAoVivo` (`relogio-ancorado.ts`).
   const agora = Math.floor(Date.now() / 1000);
   // Qual visão a gaveta desenha NÃO se decide aqui desde 28/09: o `?painel=` é
   // lido no cliente (`VistaDaGaveta`), e nada neste servidor lê `?painel`/`?nav`

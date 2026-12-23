@@ -17,6 +17,7 @@ export default function AgenteLayout({ children }: { children: React.ReactNode }
         <div className="flex min-h-0 flex-1 flex-col">
           <Link
             href="/"
+            prefetch
             className="relative inline-flex items-center self-start"
             style={{
               minHeight: 'var(--ck-touch-min)',

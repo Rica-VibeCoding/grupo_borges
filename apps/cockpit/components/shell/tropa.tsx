@@ -42,6 +42,7 @@ import {
 import { LinhasDasMaquinas } from '@/components/maquinas/linhas-das-maquinas';
 import { TIPO_ARRASTO } from './arrasto-da-tropa';
 import { deslizaAsLinhas, type FotoDoDeslize } from './deslize-da-tropa';
+import { horaDoServidor } from './relogio-ancorado';
 import { LinhaDaTropa, type EscolheAgente } from './linha-da-tropa';
 
 export type { EscolheAgente };
@@ -68,11 +69,12 @@ export function Tropa({
   // em `lib/ordena-tropa.ts` virou a ordem de fábrica.
   const doServidor = useMemo(() => ordenaTropa(agents), [agents]);
 
-  // O `agora` do servidor é o instante da renderização e congela: a "última
-  // atividade" de cada linha ("12 min") anda com este relógio, de 30 em 30 s.
+  // O `agora` do servidor é o instante da renderização e congela (a página pode
+  // ter sido pré-carregada minutos antes): a "última atividade" de cada linha
+  // ("12 min") anda com este relógio, de 30 em 30 s, acertado antes da pintura.
   const [agora, setAgora] = useState(agoraDoServidor);
-  useEffect(() => {
-    const tique = () => setAgora(Math.floor(Date.now() / 1000));
+  useLayoutEffect(() => {
+    const tique = () => setAgora(horaDoServidor());
     tique();
     const relogio = window.setInterval(tique, 30_000);
     return () => window.clearInterval(relogio);

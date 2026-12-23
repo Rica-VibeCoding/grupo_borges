@@ -67,6 +67,11 @@ export function painelGuardado(slug: string): AgentPainelResponse | undefined {
   return quieto(slug) ? guardados.get(slug) : undefined;
 }
 
+/** Já houve troca de motor deste agente nesta aba? */
+export function houveTroca(slug: string): boolean {
+  return esquecimentos.has(slug);
+}
+
 export function esquecerPainel(slug: string): void {
   guardados.delete(slug);
   esquecimentos.set(slug, (esquecimentos.get(slug) ?? 0) + 1);

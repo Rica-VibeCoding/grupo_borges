@@ -6,19 +6,21 @@
 // (09/08) porque a guarda comparava timestamp do servidor com relógio do
 // cliente, e ficava falsa para sempre.
 //
-// Aqui o cliente entra só como CRONÔMETRO: quanto tempo passou desde a
-// montagem. A hora em si continua sendo a que o servidor mandou. De quebra,
-// isso mantém o primeiro quadro idêntico ao HTML do servidor — o relógio só
-// começa a andar depois que a página monta, então não há divergência de
-// hidratação.
+// Aqui o relógio do cliente anda, e a diferença para o do servidor é acertada a
+// cada leitura da frota (`health.server_now`). A hora NÃO vem da página: a tela
+// do agente chega pré-carregada e pode ter até 5 minutos. O primeiro quadro usa
+// o `agora` do servidor (igual ao HTML, sem divergência de hidratação) e um
+// efeito de layout troca por esta antes da pintura.
 
-/** O `agora` do servidor, avançado pelo tanto que o browser andou desde a
- *  montagem. Nunca recua abaixo da âncora: NTP que ajusta a hora para trás no
- *  meio da aba aberta não pode fazer a sessão do agente encolher. */
-export function relogioAncorado(
-  agoraServidorSeg: number,
-  montouEmMs: number,
-  agoraMs: number,
-): number {
-  return agoraServidorSeg + Math.max(0, Math.floor((agoraMs - montouEmMs) / 1000));
+let desvioSeg = 0;
+
+/** `server_now` de uma leitura que acabou de chegar. */
+export function acertaRelogio(serverNowSeg: number | undefined, agoraMs = Date.now()): void {
+  if (typeof serverNowSeg !== 'number' || !Number.isFinite(serverNowSeg)) return;
+  desvioSeg = serverNowSeg - agoraMs / 1000;
+}
+
+/** A hora do servidor agora, em segundos. */
+export function horaDoServidor(agoraMs = Date.now()): number {
+  return Math.floor(agoraMs / 1000 + desvioSeg);
 }
