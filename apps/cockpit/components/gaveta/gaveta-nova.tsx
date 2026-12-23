@@ -52,6 +52,9 @@ function InterruptorDaSessao({ v }: { v: Vida }) {
   if (v.carga !== 'pronto') {
     return <Interruptor ligado={false} rotulo="…" descricao="Lendo o estado do agente" desabilitado aoAlternar={() => {}} />;
   }
+  if (!v.fresco) {
+    return <Interruptor ligado={v.dePe} rotulo={v.dePe ? 'Ativo' : 'Desligado'} descricao="Conferindo o estado do agente" desabilitado aoAlternar={() => {}} />;
+  }
   if (v.aplicandoMotor) {
     return <Interruptor ligado rotulo="Trocando" descricao="Trocando o motor — os passos estão em Trocar motor" ocupado desabilitado aoAlternar={() => {}} />;
   }
@@ -143,8 +146,8 @@ function CartaoDaSessao({ v, agentSlug, fecharHref }: { v: Vida; agentSlug: stri
       ) : null}
 
       {/* Reserva enquanto o `/painel` não volta: sem ela o cartão cresce com o
-          dedo no ar (o incidente de 09/08). */}
-      {!pronto && v.carga !== 'indisponivel' ? <div aria-hidden style={{ height: '146px' }} /> : null}
+          dedo no ar (o incidente de 09/08). É a altura do bloco do pulso. */}
+      {!pronto && v.carga !== 'indisponivel' ? <div aria-hidden style={{ height: '122px' }} /> : null}
 
       {pronto && v.aplicandoMotor ? (
         <Bloco>
@@ -173,7 +176,8 @@ function CartaoDaSessao({ v, agentSlug, fecharHref }: { v: Vida; agentSlug: stri
         </Bloco>
       ) : null}
 
-      {pronto ? <PortaDasConversas fecharHref={fecharHref} /> : null}
+      {/* A porta não depende do `/painel`: aparece com o cartão. */}
+      <PortaDasConversas fecharHref={fecharHref} />
 
       {pronto && v.dePe && !v.aplicandoMotor && podePesquisar(agentSlug) ? <LinhaDaPesquisa agentSlug={agentSlug} /> : null}
 

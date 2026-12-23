@@ -117,7 +117,9 @@ export function PainelDoMotor({ agentSlug, fecharHref }: { agentSlug: string; fe
           </Bloco>
         ) : (
           <Escolher
-            key={troca?.id ?? 'sem-troca'}
+            // O motor de agora entra na chave: a releitura que desmentir o painel
+            // guardado recomeça a escolha, em vez de deixar o motor velho marcado.
+            key={[troca?.id ?? 'sem-troca', painel.motor.familia, painel.model?.value, painel.effort.value].join(':')}
             agentSlug={agentSlug}
             nome={nome}
             catalogos={catalogos}

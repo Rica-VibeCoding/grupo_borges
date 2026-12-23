@@ -121,7 +121,7 @@ export function PainelDeConversas({ agentSlug, fecharHref }: { agentSlug: string
   const emTroca = trocaEmCurso(acoes.estado);
   const podeTrocar = !emTroca && !vida.aplicandoMotor && acoes.estado.fase !== 'excluindo';
   const porQueNao = vida.aplicandoMotor ? 'O motor está sendo trocado. Continuar volta quando ele religar.' : emTroca ? 'Há uma troca de conversa em andamento.' : null;
-  const dePe = vida.carga === 'pronto' ? vida.dePe : true;
+  const dePe = vida.fresco ? vida.dePe : true;
   const recusou = (tipo: 'retomar' | 'nova', id: string | null) =>
     acoes.estado.fase === 'ocupado' && acoes.estado.troca.tipo === tipo && acoes.estado.troca.alvo === id;
   const suportado = lidaBase && base?.suportado === true;

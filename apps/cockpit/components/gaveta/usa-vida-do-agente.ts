@@ -8,7 +8,7 @@
  * moram nos comentários dele, no `git log`. Aqui o
  * hook devolve só o que a forma nova precisa desenhar.
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import {
   fetchAgentPainel,
   postAgentDestrava,
@@ -32,7 +32,8 @@ import { usaPulso } from '../shell/faixa-do-pulso';
 import { usaTrocaDeMotor } from '../shell/usa-troca-de-motor.ts';
 import { usaCompact } from '../../lib/compact';
 import { usePainelAberto } from '../shell/superficie-otimista';
-import { publicarPainel } from '../shell/sincronizacao-painel';
+import { marcaDaLeitura, painelGuardado, publicarPainel } from '../shell/sincronizacao-painel';
+import { leituraDoPainel, type Carga } from './leitura-do-painel';
 import { usaAcaoBruta } from './usa-acao-bruta';
 
 const CONFIRMA_COMPACT_MS = 4_000;
@@ -43,12 +44,16 @@ const REDE = {
   liga: postAgentLigar,
 };
 
-export type Carga = 'ocioso' | 'carregando' | 'pronto' | 'indisponivel';
+const semAssinatura = () => () => {};
+const semGuardado = () => undefined;
 
 export function usaVidaDoAgente(agentSlug: string, abertoDoServidor: boolean) {
   const aberto = usePainelAberto(abertoDoServidor);
 
-  const [painel, setPainel] = useState<AgentPainelResponse | null>(null);
+  const [lido, setPainel] = useState<AgentPainelResponse | null>(null);
+  // `useSyncExternalStore`, não o valor inicial do estado: na hidratação (página
+  // aberta direto em `?painel=`) vale o do servidor, que não tem guardado.
+  const guardado = useSyncExternalStore(semAssinatura, () => painelGuardado(agentSlug), semGuardado);
   const [carga, setCarga] = useState<Carga>('ocioso');
   const [falha, setFalha] = useState<Impedimento | null>(null);
   const [destrava, setDestrava] = useState<FaseDestrava>('ocioso');
@@ -93,13 +98,14 @@ export function usaVidaDoAgente(agentSlug: string, abertoDoServidor: boolean) {
     (signal?: AbortSignal) => {
       if (!leituras.ativa) return;
       const minha = ++leituras.sequencia;
+      const marca = marcaDaLeitura(agentSlug);
       setCarga((atual) => (atual === 'pronto' ? atual : 'carregando'));
       REDE
         .lePainel(agentSlug, signal)
         .then((novo) => {
           if (signal?.aborted || !leituras.ativa || minha !== leituras.sequencia || novo.slug !== agentSlug) return;
           setPainel(novo);
-          publicarPainel(novo);
+          publicarPainel(novo, { marca });
           setCarga('pronto');
         })
         .catch(() => {
@@ -224,8 +230,9 @@ export function usaVidaDoAgente(agentSlug: string, abertoDoServidor: boolean) {
     }
   }
 
+  const visto = leituraDoPainel(agentSlug, lido, guardado, carga);
+  const painel = visto.painel;
   const dePe = painel?.vida.processo ?? true;
-
 
   const avisoConfirmacao =
     confirmaCompact && compactEmVoo
@@ -237,7 +244,8 @@ export function usaVidaDoAgente(agentSlug: string, abertoDoServidor: boolean) {
   return {
     aberto,
     painel,
-    carga,
+    carga: visto.carga,
+    fresco: visto.fresco,
     falha,
     setFalha,
     buscar,
