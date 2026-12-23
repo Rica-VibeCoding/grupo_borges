@@ -228,6 +228,9 @@ async def test_pc_systemd_comando_exato_sem_bloquear_por_tres_minutos(cliente, b
     assert next(e for e in estados if e["id"] == "pc")["em_andamento"] == andamento
     executor.ligadas["100.118.54.91"] = acao == "ligar"
     agora[0] += 15
+    # A primeira leitura vencida devolve o valor velho e revalida; a seguinte já vê.
+    await cliente.get("/api/energia")
+    await asyncio.gather(*bancada[2]._sondas.values())
     estados = (await cliente.get("/api/energia")).json()
     assert next(e for e in estados if e["id"] == "pc")["em_andamento"] is None
 
@@ -624,3 +627,63 @@ async def test_qwen_falha_na_acao_nao_marca_andamento(cliente, bancada):
     assert resposta.status_code == 502
     assert resposta.json() == {"mensagem": "o acesso por SSH foi recusado; confira a chave e a permissão"}
     assert servico._andamento == {}
+
+
+async def test_leitura_devolve_o_ultimo_valor_e_revalida_uma_vez_por_maquina(cliente, bancada):
+    executor, agora, servico = bancada
+    executor.ligar("pc")
+    await cliente.get("/api/energia")
+    agora[0] += 60
+    solta = asyncio.Event()
+    sondas = []
+
+    async def lento(pedido):
+        sondas.append(pedido.argumentos[0])
+        await solta.wait()
+        return energia.Resultado(codigo=1)
+
+    servico._executor = lento
+    async with asyncio.timeout(0.3):
+        primeira = (await cliente.get("/api/energia")).json()
+        segunda = (await cliente.get("/api/energia")).json()
+    assert [m["ligado"] for m in primeira] == [False, True, False]
+    assert segunda == primeira
+    assert len(sondas) == 3
+    solta.set()
+    await asyncio.gather(*servico._sondas.values())
+    assert [m["ligado"] for m in (await cliente.get("/api/energia")).json()] == [False] * 3
+
+
+async def test_leitura_sem_valor_conhecido_nao_espera_o_tcp(cliente, bancada, monkeypatch):
+    executor, _, servico = bancada
+    monkeypatch.setattr(energia, "ESPERA_SEM_VALOR", 0.01)
+    solta = asyncio.Event()
+
+    async def lento(pedido):
+        await solta.wait()
+        return energia.Resultado()
+
+    servico._executor = lento
+    servico._andamento["pc"] = (10_000, "desligando")
+    async with asyncio.timeout(0.3):
+        estados, *_ = [r.json() for r in await asyncio.gather(
+            *(cliente.get("/api/energia") for _ in range(50))
+        )]
+        qwen = (await cliente.get(ROTA_QWEN)).json()
+    assert [m["ligado"] for m in estados] == [False] * 3
+    # Sem resposta ainda não é prova de que desligou.
+    assert estados[1]["em_andamento"] == "desligando"
+    assert qwen["estado"] == "pc_desligado"
+    solta.set()
+    await asyncio.gather(*servico._sondas.values())
+
+
+async def test_acionar_confere_de_verdade_e_ignora_o_valor_velho(cliente, bancada):
+    executor, agora, _ = bancada
+    executor.ligar("pc")
+    await cliente.get("/api/energia")
+    agora[0] += 60
+    executor.ligadas["100.118.54.91"] = False
+    resposta = await cliente.post("/api/energia/pc/desligar", json={"confirmo": True})
+    assert resposta.status_code == 409
+    assert executor.comandos == []

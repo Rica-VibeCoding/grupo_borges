@@ -35,6 +35,8 @@ PC_SCRIPT = os.environ.get(
 )
 CACHE_SEGUNDOS = 15
 TCP_TIMEOUT = 3.0
+# Leitura sem valor conhecido (API recém-subida): o que a tela aceita esperar.
+ESPERA_SEM_VALOR = 0.5
 COMANDO_TIMEOUT = 10.0
 ACAO_TIMEOUT = 600.0
 MAQUINAS_COM_PAINEL = {"arsenal"}
@@ -237,6 +239,7 @@ class ServicoEnergia:
         self._cache_qwen: tuple[float, Literal["ligado", "ligando", "desligado"]] | None = None
         self._andamento: dict[str, tuple[float, Literal["ligando", "desligando"]]] = {}
         self._travas: dict[str, asyncio.Lock] = {}
+        self._sondas: dict[str, asyncio.Task[bool]] = {}
 
     async def _chromes_da_lista(self, maquina: str) -> int | None:
         """Conta pela MESMA lista que a aba mostra: a confirmação não pode dizer outro número."""
@@ -255,19 +258,43 @@ class ServicoEnergia:
             raise FalhaEnergia("máquina desconhecida", 404)
         return MAQUINAS[maquina]
 
-    async def _ligado(self, maquina: str) -> bool:
+    def _sonda(self, maquina: str) -> asyncio.Task[bool]:
+        """O teste TCP em voo desta máquina; um por vez, com a referência guardada."""
+        tarefa = self._sondas.get(maquina)
+        if tarefa is None or tarefa.done():
+            tarefa = self._sondas[maquina] = asyncio.create_task(self._sondar(maquina))
+        return tarefa
+
+    async def _sondar(self, maquina: str) -> bool:
         config = self._configuracao(maquina)
-        cache = self._cache.get(maquina)
-        if cache and self._relogio() < cache[0]:
-            return cache[1]
         pedido = Execucao("tcp", (config["host"].split("@", 1)[1], "22"), TCP_TIMEOUT)
         try:
             resultado = await self._executor(pedido)
             ligado = resultado.codigo == 0
         except (OSError, TimeoutError):
             ligado = False
-        self._cache[maquina] = (self._relogio() + CACHE_SEGUNDOS, ligado)
+        # Sonda descartada por um ligar/desligar mediu o antes: não vai para o cache.
+        if self._sondas.get(maquina) is asyncio.current_task():
+            self._cache[maquina] = (self._relogio() + CACHE_SEGUNDOS, ligado)
         return ligado
+
+    async def _ligado(self, maquina: str) -> bool:
+        """Estado conferido (cache no prazo ou teste agora): é o que ligar e desligar usam."""
+        cache = self._cache.get(maquina)
+        if cache and self._relogio() < cache[0]:
+            return cache[1]
+        return await asyncio.shield(self._sonda(maquina))
+
+    async def _ligado_na_tela(self, maquina: str) -> bool | None:
+        """Para leitura: o último valor na hora, revalidando atrás. `None` = ainda sem valor."""
+        cache = self._cache.get(maquina)
+        if cache and self._relogio() < cache[0]:
+            return cache[1]
+        tarefa = self._sonda(maquina)
+        if cache:
+            return cache[1]
+        prontas, _ = await asyncio.wait({tarefa}, timeout=ESPERA_SEM_VALOR)
+        return tarefa.result() if prontas else None
 
     def _em_andamento(self, maquina: str, ligado: bool | None) -> Literal["ligando", "desligando"] | None:
         andamento = self._andamento.get(maquina)
@@ -279,14 +306,14 @@ class ServicoEnergia:
         return None
 
     async def _estado(self, maquina: str) -> EstadoEnergia:
-        async with self._travas.setdefault(maquina, asyncio.Lock()):
-            config = self._configuracao(maquina)
-            ligado = await self._ligado(maquina)
-            return EstadoEnergia(
-                id=maquina, nome=config["nome"], ligado=ligado,
-                ligar=CaminhoLigar(pode=config["motivo"] is None, motivo=config["motivo"]),
-                em_andamento=self._em_andamento(maquina, ligado),
-            )
+        # Sem a trava das ações: leitura não faz fila atrás do SSH nem da espera de outra leitura.
+        config = self._configuracao(maquina)
+        ligado = await self._ligado_na_tela(maquina)
+        return EstadoEnergia(
+            id=maquina, nome=config["nome"], ligado=bool(ligado),
+            ligar=CaminhoLigar(pode=config["motivo"] is None, motivo=config["motivo"]),
+            em_andamento=self._em_andamento(maquina, ligado),
+        )
 
     async def listar(self) -> list[EstadoEnergia]:
         return list(await asyncio.gather(*(self._estado(id) for id in MAQUINAS)))
@@ -384,6 +411,7 @@ class ServicoEnergia:
             self._andamento[maquina] = (self._relogio() + ACAO_TIMEOUT, destino)
             # A próxima leitura acompanha a realidade, sem esperar o cache anterior.
             self._cache.pop(maquina, None)
+            self._sondas.pop(maquina, None)
             return 202, AcaoEnergia(mensagem=f"pedido de {acao} enviado", em_andamento=destino)
 
     async def _ler_qwen(self) -> Literal["ligado", "ligando", "desligado"]:
@@ -396,8 +424,10 @@ class ServicoEnergia:
         self._cache_qwen = (self._relogio() + CACHE_SEGUNDOS, estado)
         return estado
 
-    async def _estado_qwen(self) -> EstadoQwen:
-        if not await self._ligado("pc"):
+    async def _estado_qwen(self, *, leitura: bool = False) -> EstadoQwen:
+        ligado_pc = await self._ligado_na_tela("pc") if leitura else True
+        # "Ligado" velho não basta: o passo seguinte é um SSH, que falharia num PC já desligado.
+        if not ligado_pc or not await self._ligado("pc"):
             self._cache_qwen = None
             self._andamento.pop("pc:qwen", None)
             return EstadoQwen(estado="pc_desligado", em_andamento=None)
@@ -407,7 +437,7 @@ class ServicoEnergia:
 
     async def qwen(self) -> EstadoQwen:
         async with self._travas.setdefault("pc:qwen", asyncio.Lock()):
-            estado = await self._estado_qwen()
+            estado = await self._estado_qwen(leitura=True)
             if estado.em_andamento == "ligando" and estado.estado == "desligado":
                 estado.estado = "ligando"
             return estado
