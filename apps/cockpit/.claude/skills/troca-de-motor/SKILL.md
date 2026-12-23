@@ -38,6 +38,7 @@ description: Troca de motor (família, modelo, esforço) dos agentes pelo cockpi
 - O `agentes.py` em uso é a cópia em `~/.local/share/cockpit-maquina/`: mudou no repo, rodar `install -m644 maquina/agentes.py` para lá.
 - Agentes do Arsenal: o id `note` aparece como **Arsenal** na tela — falar pelo nome (`maquina/README.md`).
 - Levar mudança ao Arsenal: `~/ars-build.sh` (rebase da branch `arsenal` + build do front) e `systemctl --user restart cockpit-api` (a API leva ~20 s para responder).
+- Levar mudança só de API ao notebook (`ricardo@100.116.209.95`, branch `notebook-local`): `git fetch && git cherry-pick <hash>` e `systemctl --user restart cockpit-api`. Lá a troca quente fecha em menos de 1 s (medido 23/12).
 
 ## Armadilhas
 
