@@ -10,8 +10,9 @@ Instalar uma mudança: `scp` dos arquivos para `~/.local/share/cockpit-maquina/`
 
 ## Vigia da frota
 
-`vigia.timer` chama `vigia.py` a cada 30 s (no ar na VPS desde 21/12; Arsenal
-e notebook seguem com `fila-presa`/`telegram-parado` até a instalação de 24/12).
+`vigia.timer` chama `vigia.py` a cada 30 s (no ar na VPS desde 21/12 e no
+Arsenal desde 23/12; o notebook segue com `fila-presa`/`telegram-parado`). No Arsenal
+o `ressuscitar.sh` não age: os caminhos dele são os da VPS.
 Usa os sockets de `agentes.json` e faz no máximo uma intervenção por agente sob
 trava. Cancela a tela de login (o CC abre `/login` sozinho depois de um OAuth 401),
 verifica fila parada há 45 s, recupera o Telegram e mede o progresso do spinner a
