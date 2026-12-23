@@ -1,7 +1,7 @@
 import type { Viewport } from 'next';
 import Link from 'next/link';
 
-import { AbasDasMaquinas } from '@/components/maquinas/abas-das-maquinas';
+import { AbasDasMaquinas, ConteudoDaAba, TrocaDeAba } from '@/components/maquinas/abas-das-maquinas';
 import { AbaComEnergia } from '@/components/maquinas/faixa-de-energia';
 import { PainelDaMaquina } from '@/components/maquinas/painel-da-maquina';
 import { PainelLocal } from '@/components/maquinas/painel-local';
@@ -62,60 +62,64 @@ export default async function Abertos({ searchParams }: { searchParams: Promise<
             paddingLeft: 'calc(var(--ck-space-2) + var(--ck-safe-left))',
           }}
         >
-          <header className="flex flex-col" style={{ gap: 'var(--ck-space-2)', padding: '0 var(--ck-space-3)' }}>
-            {/* Alvo de 44px com o mesmo desenho do link da Faxina. */}
-            <Link
-              href={deFora ?? '/'}
-              className="inline-flex items-center self-start"
-              style={{
-                minHeight: 'var(--ck-touch-min)',
-                marginBlock: 'calc((var(--ck-touch-min) - 1lh) / -2)',
-                fontSize: 'var(--ck-text-xs)',
-                color: 'var(--ck-text-secondary)',
-              }}
-            >
-              {deFora ? `← Cockpit do ${atual?.nome}` : '← Cockpit'}
-            </Link>
-            <h1
-              style={{
-                fontSize: 'var(--ck-text-lg)',
-                fontWeight: 400,
-                letterSpacing: 'var(--ck-track-title)',
-                color: 'var(--ck-text-primary)',
-              }}
-            >
-              Abertos
-            </h1>
-            {/* Abas só com duas máquinas ou mais; com uma, o nome mora no cartão. */}
-            {maquinas && maquinas.length > 1 ? (
-              <AbasDasMaquinas abas={maquinas} atual={atual?.id} />
-            ) : null}
-            {maquinas && remotas !== null ? null : (
-              <p style={{ fontSize: 'var(--ck-text-xs)', color: 'var(--ck-text-secondary)' }}>
-                {maquinas
-                  ? 'Não consegui ler as outras máquinas agora. Recarregue a página para tentar de novo.'
-                  : 'Não consegui ler a lista de máquinas agora. Recarregue a página para tentar de novo.'}
-              </p>
-            )}
-          </header>
-
-          {/* `key`: trocar de aba começa a leitura do zero, sem número da outra máquina. */}
-          {atual?.local ? (
-            <PainelLocal key={atual.id} nome={atual.nome} nomeNoCartao={maquinas?.length === 1} />
-          ) : atual?.energia ? (
-            // Com energia, a faixa de Ligar/Desligar vem antes; desligada, a aba é só ela.
-            <AbaComEnergia key={atual.id} id={atual.id} nome={atual.nome}>
-              {comPainel(atual.id) ? (
-                <PainelDaMaquina id={atual.id} nome={atual.nome} nomeNoCartao={maquinas?.length === 1} />
+          <TrocaDeAba atual={atual?.id}>
+            <header className="flex flex-col" style={{ gap: 'var(--ck-space-2)', padding: '0 var(--ck-space-3)' }}>
+              {/* Alvo de 44px com o mesmo desenho do link da Faxina. */}
+              <Link
+                href={deFora ?? '/'}
+                className="inline-flex items-center self-start"
+                style={{
+                  minHeight: 'var(--ck-touch-min)',
+                  marginBlock: 'calc((var(--ck-touch-min) - 1lh) / -2)',
+                  fontSize: 'var(--ck-text-xs)',
+                  color: 'var(--ck-text-secondary)',
+                }}
+              >
+                {deFora ? `← Cockpit do ${atual?.nome}` : '← Cockpit'}
+              </Link>
+              <h1
+                style={{
+                  fontSize: 'var(--ck-text-lg)',
+                  fontWeight: 400,
+                  letterSpacing: 'var(--ck-track-title)',
+                  color: 'var(--ck-text-primary)',
+                }}
+              >
+                Abertos
+              </h1>
+              {/* Abas só com duas máquinas ou mais; com uma, o nome mora no cartão. */}
+              {maquinas && maquinas.length > 1 ? (
+                <AbasDasMaquinas abas={maquinas} />
               ) : null}
-            </AbaComEnergia>
-          ) : atual ? (
-            <PainelDaMaquina key={atual.id} id={atual.id} nome={atual.nome} nomeNoCartao={maquinas?.length === 1} />
-          ) : maquinas && maquinas.length === 0 ? (
-            <p style={{ padding: '0 var(--ck-space-3)', fontSize: 'var(--ck-text-sm)', color: 'var(--ck-text-secondary)' }}>
-              Nenhuma máquina cadastrada.
-            </p>
-          ) : null}
+              {maquinas && remotas !== null ? null : (
+                <p style={{ fontSize: 'var(--ck-text-xs)', color: 'var(--ck-text-secondary)' }}>
+                  {maquinas
+                    ? 'Não consegui ler as outras máquinas agora. Recarregue a página para tentar de novo.'
+                    : 'Não consegui ler a lista de máquinas agora. Recarregue a página para tentar de novo.'}
+                </p>
+              )}
+            </header>
+
+            <ConteudoDaAba>
+              {/* `key`: trocar de aba começa a leitura do zero, sem número da outra máquina. */}
+              {atual?.local ? (
+                <PainelLocal key={atual.id} nome={atual.nome} nomeNoCartao={maquinas?.length === 1} />
+              ) : atual?.energia ? (
+                // Com energia, a faixa de Ligar/Desligar vem antes; desligada, a aba é só ela.
+                <AbaComEnergia key={atual.id} id={atual.id} nome={atual.nome}>
+                  {comPainel(atual.id) ? (
+                    <PainelDaMaquina id={atual.id} nome={atual.nome} nomeNoCartao={maquinas?.length === 1} />
+                  ) : null}
+                </AbaComEnergia>
+              ) : atual ? (
+                <PainelDaMaquina key={atual.id} id={atual.id} nome={atual.nome} nomeNoCartao={maquinas?.length === 1} />
+              ) : maquinas && maquinas.length === 0 ? (
+                <p style={{ padding: '0 var(--ck-space-3)', fontSize: 'var(--ck-text-sm)', color: 'var(--ck-text-secondary)' }}>
+                  Nenhuma máquina cadastrada.
+                </p>
+              ) : null}
+            </ConteudoDaAba>
+          </TrocaDeAba>
         </div>
       </div>
     </AppShell>
