@@ -1,11 +1,11 @@
 import type { Viewport } from 'next';
 import Link from 'next/link';
 
+import { AbasDasMaquinas } from '@/components/maquinas/abas-das-maquinas';
 import { AbaComEnergia } from '@/components/maquinas/faixa-de-energia';
 import { PainelDaMaquina } from '@/components/maquinas/painel-da-maquina';
 import { PainelLocal } from '@/components/maquinas/painel-local';
 import { AppShell } from '@/components/shell/app-shell';
-import { MIOLO_ACESO, MIOLO_DA_PASTILHA, TRILHO_DA_PASTILHA } from '@/components/shell/pastilha-do-chrome';
 import { abasDaCasa, fetchEnergia, type Aba } from '@/lib/energia';
 import { maquinasDaCasa } from '@/lib/linhas-das-maquinas';
 import { fetchMaquinas, fetchNomeLocal } from '@/lib/maquinas';
@@ -88,23 +88,7 @@ export default async function Abertos({ searchParams }: { searchParams: Promise<
             </h1>
             {/* Abas só com duas máquinas ou mais; com uma, o nome mora no cartão. */}
             {maquinas && maquinas.length > 1 ? (
-              <nav aria-label="Escolher máquina" className="flex self-start" style={{ ...TRILHO_DA_PASTILHA, gap: '2px' }}>
-                {maquinas.map((m) => (
-                  <Link
-                    key={m.id}
-                    href={`/abertos?m=${encodeURIComponent(m.id)}`}
-                    aria-current={m.id === atual?.id ? 'page' : undefined}
-                    className="flex items-center"
-                    style={{
-                      ...MIOLO_DA_PASTILHA,
-                      background: m.id === atual?.id ? MIOLO_ACESO : 'transparent',
-                      color: m.id === atual?.id ? 'var(--ck-text-primary)' : 'var(--ck-text-secondary)',
-                    }}
-                  >
-                    {m.nome}
-                  </Link>
-                ))}
-              </nav>
+              <AbasDasMaquinas abas={maquinas} atual={atual?.id} />
             ) : null}
             {maquinas && remotas !== null ? null : (
               <p style={{ fontSize: 'var(--ck-text-xs)', color: 'var(--ck-text-secondary)' }}>
