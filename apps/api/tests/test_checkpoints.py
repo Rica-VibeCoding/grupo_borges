@@ -101,13 +101,13 @@ def estado(medicao, tmp_path):
 
 
 @pytest.mark.parametrize("fase, tela, prazo", [
-    ("preparando", "guardando", 900), ("limpando", "guardando", 900), ("adiado", "esperando", 7200),
-    ("limpo", "guardando", 900), ("entregue", "feito", 30), ("reprovada", "falhou", 180), ("vazia", "falhou", 180),
+    ("preparando", "guardando", 300), ("limpando", "guardando", 300), ("adiado", "esperando", 7200),
+    ("limpo", "guardando", 300), ("entregue", "feito", 30), ("reprovada", "falhou", 180), ("vazia", "falhou", 180),
 ])
 def test_andamento_traduz_a_fase_e_vence(estado, fase, tela, prazo):
     estado("a", fase, motivo="porque sim")
     visto = checkpoints.andamento("a")
-    assert (visto["fase"], visto["motivo"]) == (tela, "porque sim")
+    assert (visto["fase"], visto["etapa"], visto["motivo"]) == (tela, fase, "porque sim")
     estado("a", fase, ha=prazo + 5)
     assert checkpoints.andamento("a") is None
 

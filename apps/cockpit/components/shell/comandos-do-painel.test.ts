@@ -140,7 +140,16 @@ describe('o checkpoint diz em que pé está (Rica, 24/12)', () => {
     assert.match(sub?.detalhe ?? '', /^Revisa: o diff\./);
     assert.match(avisoDoCheckpoint('falhou', em('falhou', 1, 'nota reprovada'))?.detalhe ?? '', /nota reprovada/);
     assert.match(avisoDoCheckpoint('ocioso', null, true)?.titulo ?? '', /não respondeu/);
-    assert.equal(avisoDoCheckpoint('guardando', em('guardando'), false), null);
     assert.equal(avisoDoCheckpoint('ocioso', null), null);
+  });
+
+  it('cada etapa diz numa linha o que está acontecendo', () => {
+    const linha = (etapa?: string) => avisoDoCheckpoint('guardando', { ...em('guardando'), etapa })?.titulo;
+    assert.equal(avisoDoCheckpoint('entregue', null)?.titulo, 'Pedindo ao agente');
+    assert.equal(linha('preparando'), 'Escrevendo a nota da conversa');
+    assert.equal(linha('limpando'), 'Nota pronta, limpando a conversa');
+    assert.equal(linha('limpo'), 'Entregando a nota ao agente');
+    assert.equal(linha(), 'Guardando a conversa', 'API antiga, sem etapa');
+    assert.equal(avisoDoCheckpoint('feito', em('feito'))?.marca, 'feito');
   });
 });

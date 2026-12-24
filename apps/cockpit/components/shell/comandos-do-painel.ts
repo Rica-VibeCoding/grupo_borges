@@ -176,10 +176,25 @@ export function faseDoCheckpoint(
 
 export type AvisoDoCheckpoint = {
   titulo: string;
-  detalhe: string;
-  falhou: boolean;
+  detalhe?: string;
+  marca: 'gira' | 'feito' | 'falhou';
   dispensavel: boolean;
 };
+
+/** Uma linha por etapa (Rica, 24/12: saber o que acontece "já vai tirar minha ansiedade"). */
+const LINHA_DA_ETAPA: Record<string, string> = {
+  preparando: 'Escrevendo a nota da conversa',
+  recusada: 'Corrigindo a nota',
+  nota_ok: 'Nota pronta, limpando a conversa',
+  limpando: 'Nota pronta, limpando a conversa',
+  limpo: 'Entregando a nota ao agente',
+};
+
+const emUmaLinha = (titulo: string, marca: AvisoDoCheckpoint['marca'] = 'gira'): AvisoDoCheckpoint => ({
+  titulo,
+  marca,
+  dispensavel: false,
+});
 
 /** O balão acima da faixa: o botão tem ~73 px e não cabe o porquê. O motivo vem do
  *  mod como "o subagente terminar: Revisa o diff"; depois dos dois-pontos é detalhe. */
@@ -188,12 +203,15 @@ export function avisoDoCheckpoint(
   emCurso: CheckpointEmCurso | null | undefined,
   semSinal = false,
 ): AvisoDoCheckpoint | null {
+  if (fase === 'enviando' || fase === 'entregue') return emUmaLinha('Pedindo ao agente');
+  if (fase === 'guardando') return emUmaLinha(LINHA_DA_ETAPA[emCurso?.etapa ?? ''] ?? 'Guardando a conversa');
+  if (fase === 'feito') return emUmaLinha('Pronto, ele já retomou', 'feito');
   if (fase === 'esperando') {
     const [, espera, nome] = /^([^:]*)(?::\s*(.*))?$/s.exec(emCurso?.motivo ?? 'a vez') ?? [];
     return {
       titulo: `Esperando ${espera}`,
       detalhe: nome ? `${nome}. Depois ele roda sozinho.` : 'Ele roda sozinho em seguida.',
-      falhou: false,
+      marca: 'gira',
       dispensavel: false,
     };
   }
@@ -201,7 +219,7 @@ export function avisoDoCheckpoint(
     return {
       titulo: 'O checkpoint não rodou',
       detalhe: `A conversa segue como estava. Motivo: ${emCurso?.motivo ?? 'não registrado'}.`,
-      falhou: true,
+      marca: 'falhou',
       dispensavel: true,
     };
   }
@@ -209,7 +227,7 @@ export function avisoDoCheckpoint(
     return {
       titulo: 'O agente ainda não respondeu',
       detalhe: 'Se ele está trabalhando, o checkpoint roda no fim. Se está parado, desligue e ligue o agente.',
-      falhou: false,
+      marca: 'gira',
       dispensavel: true,
     };
   }

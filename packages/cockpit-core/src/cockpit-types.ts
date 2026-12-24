@@ -33,6 +33,8 @@ export type AgentModel =
 
 export type CheckpointEmCurso = {
   fase: 'guardando' | 'esperando' | 'feito' | 'falhou';
+  /** A fase crua do mod: `guardando` junta várias, e o balão conta cada uma. */
+  etapa?: string;
   motivo: string | null;
   mudou: number;
 };

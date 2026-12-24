@@ -71,7 +71,7 @@ def quantos(session_id: str | None) -> int:
 # `limpo` ainda não é feito: a conversa trocou, mas a nota não entrou nela.
 # Sem prazo, um agente morto no meio da nota diria "guardando" para sempre.
 _ANDAMENTO = {
-    **dict.fromkeys(("preparando", "nota_ok", "recusada", "limpando", "limpo"), ("guardando", 15 * 60)),
+    **dict.fromkeys(("preparando", "nota_ok", "recusada", "limpando", "limpo"), ("guardando", 5 * 60)),
     "adiado": ("esperando", 2 * 3600),
     "entregue": ("feito", 30),
     **dict.fromkeys(("reprovada", "pausa", "vazia"), ("falhou", 3 * 60)),
@@ -92,7 +92,12 @@ def _para_a_tela(estado: dict) -> dict | None:
     if fase is None or not isinstance(mudou, int | float) or time.time() - mudou > prazo:
         return None
     motivo = estado.get("motivo")
-    return {"fase": fase, "motivo": motivo if isinstance(motivo, str) else None, "mudou": float(mudou)}
+    return {
+        "fase": fase,
+        "etapa": estado["fase"],
+        "motivo": motivo if isinstance(motivo, str) else None,
+        "mudou": float(mudou),
+    }
 
 
 def andamento(session_id: str | None) -> dict | None:

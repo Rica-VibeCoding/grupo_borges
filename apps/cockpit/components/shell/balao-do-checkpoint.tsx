@@ -1,6 +1,6 @@
 'use client';
 
-// O que o checkpoint está esperando, ou por que não rodou, num balão que sai do
+// Em que etapa o checkpoint está, o que espera ou por que não rodou, num balão que sai do
 // próprio botão (Rica, 24/12: a frase amarela solta "parece que tá dando erro").
 
 import { AnimatePresence, motion } from 'motion/react';
@@ -29,10 +29,10 @@ export function BalaoDoCheckpoint({
             exit={{ opacity: 0, y: 4, scale: 0.98, transition: { duration: 0.12 } }}
             transition={{ type: 'spring', duration: 0.32, bounce: 0.18 }}
           >
-            <Marca falhou={aviso.falhou} />
+            <Marca tipo={aviso.marca} />
             <span className={styles.texto}>
               <span className={styles.titulo}>{aviso.titulo}</span>
-              <span className={styles.detalhe}>{aviso.detalhe}</span>
+              {aviso.detalhe ? <span className={styles.detalhe}>{aviso.detalhe}</span> : null}
             </span>
             {aviso.dispensavel ? (
               <button type="button" onClick={aoDispensar} aria-label="Dispensar aviso" className={`ck-veil ${styles.fecha}`}>
@@ -46,12 +46,15 @@ export function BalaoDoCheckpoint({
   );
 }
 
-function Marca({ falhou }: { falhou: boolean }) {
+function Marca({ tipo }: { tipo: AvisoDoCheckpoint['marca'] }) {
+  const falhou = tipo === 'falhou';
   return (
-    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" strokeWidth="1.75" strokeLinecap="round" aria-hidden className={`${styles.marca} ${falhou ? '' : styles.gira}`}>
+    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" strokeWidth="1.75" strokeLinecap="round" aria-hidden className={`${styles.marca} ${tipo === 'gira' ? styles.gira : ''}`}>
       <circle cx="8" cy="8" r="6.5" className={falhou ? styles.xis : styles.trilho} />
       {falhou ? (
         <path d="M5.9 5.9l4.2 4.2M10.1 5.9l-4.2 4.2" className={styles.xis} />
+      ) : tipo === 'feito' ? (
+        <path d="M5.2 8.2l2 2 3.7-4.2" strokeLinejoin="round" className={styles.traco} />
       ) : (
         <path d="M8 1.5A6.5 6.5 0 0 1 14.5 8" className={styles.traco} />
       )}
