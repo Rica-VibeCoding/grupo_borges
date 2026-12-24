@@ -249,3 +249,34 @@ async def test_watcher_registro_ilegivel_ou_atrasado_aplica_linha_e_avanca_offse
         assert conn.execute("SELECT jsonl_path FROM agent_state WHERE slug = 'teste'").fetchone()[0] == str(path)
     assert watcher._offsets[str(path)] == path.stat().st_size
     assert count(db) == 1
+
+
+def crus(db):
+    with db._connect() as conn:
+        return [tuple(r) for r in conn.execute("SELECT json_extract(payload, '$.uuid'), raw_jsonl IS NULL FROM task_events ORDER BY id")]
+
+
+async def test_linha_crua_so_fica_no_evento_sem_uuid(tmp_path):
+    db, watcher, folder = setup(tmp_path)
+    sem_uuid = json.dumps(dict(type="summary", sessionId=SID, summary="oi"))
+    path = folder / (SID + ".jsonl")
+    path.write_text(line("importada") + "\n" + sem_uuid + "\n")
+    with patch("services.claude_runtime.read_runtime", AsyncMock(return_value=ClaudeRuntime(SID, "idle"))):
+        await watcher.backfill_current_conversations()
+        assert crus(db) == [("importada", 1), (None, 0)]
+        watcher._offsets[str(path)] = 0  # sem uuid, a linha crua é o que impede a repetição
+        await watcher.backfill_current_conversations()
+    assert count(db) == 2
+
+
+async def test_evento_ao_vivo_e_recuperado_nao_guardam_copia_nem_repetem(tmp_path):
+    db, watcher, folder = setup(tmp_path, enabled=False)
+    path = folder / (SID + ".jsonl")
+    sem_uuid = json.dumps(dict(type="summary", sessionId=SID, summary="oi"))
+    await watcher._processar_linha("teste", line("viva"), sessao_ativa=None)
+    await watcher._processar_linha("teste", sem_uuid, sessao_ativa=None)
+    assert crus(db) == [("viva", 1), (None, 0)]
+    lote = [(json.loads(l), l) for l in (line("viva"), sem_uuid, line("nova"))]
+    for _ in range(2):  # o lote recuperado repete os dois ao vivo e a si mesmo
+        await db.save_jsonl_offsets([(str(path), 1, 10)], slug="teste", events=lote)
+    assert crus(db) == [("viva", 1), (None, 0), ("nova", 1)]

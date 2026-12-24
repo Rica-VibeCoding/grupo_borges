@@ -293,6 +293,11 @@ def derive_lifecycle_from_event(
 _BUSY_TIMEOUT_SEGUNDOS = 30.0
 
 
+def raw_se_identidade(payload: dict[str, Any] | None, raw: str) -> str | None:
+    """A linha crua repete o payload; só fica guardada quando é ela que identifica o evento (sem uuid)."""
+    return None if payload and payload.get("uuid") else raw
+
+
 class GrupoBorgesDB:
     def __init__(self, db_path: str, *, jsonl_backfill_current: bool = False):
         self.db_path = db_path
@@ -1446,7 +1451,7 @@ class GrupoBorgesDB:
             if identity not in known:
                 conn.execute("""INSERT INTO task_events
                     (agent_slug, kind, payload, raw_jsonl, created_at) VALUES (?, ?, ?, ?, ?)""",
-                    (slug, kind, raw, raw, int(time.time())))
+                    (slug, kind, raw, raw_se_identidade(payload, raw), int(time.time())))
                 known.add(identity)
 
     async def insert_jsonl_event_once(self, *, kind: str, agent_slug: str,
@@ -1476,7 +1481,8 @@ class GrupoBorgesDB:
                                         (slug, kind, raw)).fetchone()
             event_id = existing["id"] if existing else conn.execute("""INSERT INTO task_events
                 (agent_slug, kind, payload, raw_jsonl, created_at) VALUES (?, ?, ?, ?, ?)""",
-                (slug, kind, json.dumps(payload, ensure_ascii=False), raw, int(time.time()))).lastrowid
+                (slug, kind, json.dumps(payload, ensure_ascii=False), raw_se_identidade(payload, raw),
+                 int(time.time()))).lastrowid
             conn.execute("INSERT INTO jsonl_imports VALUES (?, ?, ?)", (slug, key, event_id))
             return None if existing else event_id
 

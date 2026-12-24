@@ -33,6 +33,7 @@ from typing import Any
 
 from watchfiles import Change, awatch
 
+from db.store import raw_se_identidade
 from orchestrator.checkpoint_parser import checkpoint_hash, parse_checkpoint
 from orchestrator.lifecycle_ruido import eh_interrupcao, eh_ruido_de_lifecycle
 from services import claude_runtime, tmux_driver
@@ -1133,7 +1134,8 @@ class JsonlWatcher:
                 update_subagent_state_from_jsonl(slug, payload, event_type)
         else:
             await self._db.insert_task_event(
-                kind=f"jsonl:{event_type}", agent_slug=slug, payload=payload, raw_jsonl=line,
+                kind=f"jsonl:{event_type}", agent_slug=slug, payload=payload,
+                raw_jsonl=raw_se_identidade(payload, line),
             )
         if not da_sessao_ativa:
             return
