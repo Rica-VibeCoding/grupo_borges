@@ -35,6 +35,11 @@ def banco_fora_da_frota(monkeypatch, tmp_path):
 
 
 @pytest.fixture(autouse=True)
+def checkpoints_fora_do_home(monkeypatch, tmp_path):
+    monkeypatch.setenv("CHECKPOINT_DIR", str(tmp_path / "checkpoint"))
+
+
+@pytest.fixture(autouse=True)
 def carimbo_fora_do_home(monkeypatch, tmp_path):
     alvo = tmp_path / "carimbo" / ".desligados-de-proposito.json"
     monkeypatch.setattr(desligamento_deliberado, "CAMINHO", alvo)

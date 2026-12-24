@@ -40,3 +40,18 @@ def test_sem_arquivo_e_linha_quebrada(medicao, tmp_path):
     assert checkpoints.quantos("a") == 0
     (tmp_path / "medicao.jsonl").write_text('{"evento": "lim\n[1]\n', encoding="utf-8")
     assert checkpoints.quantos("a") == 0
+
+
+def test_byte_quebrado_nao_zera_os_outros(medicao, tmp_path):
+    medicao(("limpo", "a", "b"))
+    with (tmp_path / "medicao.jsonl").open("ab") as saida:
+        saida.write(b'{"evento": "limpo", "motivo": "n\xc3')
+    assert checkpoints.quantos("b") == 1
+
+
+def test_voltar_por_copia_mantem_a_conta(medicao):
+    medicao(("limpo", "a", "b"))
+    checkpoints.registrar_copia("b", "copia")
+    assert checkpoints.quantos("copia") == 1
+    medicao(("limpo", "copia", "c"))
+    assert checkpoints.quantos("c") == 2

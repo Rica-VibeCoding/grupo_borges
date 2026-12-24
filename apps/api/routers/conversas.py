@@ -1254,7 +1254,7 @@ async def voltar_por_copia(app, agent: dict, caminho: Path, ponto_id: str, corte
     deixa a original intacta e gravada como "anterior" — dá pra voltar pra ela.
     Falhou a cópia ou a subida, a linha religa na conversa de antes.
     """
-    from services import rewind
+    from services import checkpoints, rewind
 
     db: GrupoBorgesDB = app.state.db
     slug, tmux_session = agent["slug"], agent["tmux_session"]
@@ -1284,6 +1284,7 @@ async def voltar_por_copia(app, agent: dict, caminho: Path, ponto_id: str, corte
                 logger.warning("rewind: subir %s em %s falhou: %s", nova, slug, motivo)
                 await _voltar_para_a_anterior(agent, pasta, sessao_antes)
                 raise rewind.RewindError("religar_falhou")
+            await asyncio.to_thread(checkpoints.registrar_copia, sessao_antes, nova)
             operacao.registrar_troca(slug, sessao_antes, nova)
             await _gravar_anterior(db, slug, sessao_antes)
             await _publicar_troca(app, agent, op, de=sessao_antes, entrou=nova, motivo="voltar")
