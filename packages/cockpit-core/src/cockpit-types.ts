@@ -56,6 +56,8 @@ export type Agent = {
   context_pct: number | null;
   /** O mesmo contexto em tokens, já normalizado no back. */
   context_tokens: number | null;
+  /** Quantas vezes o Checkpoint já rodou nesta conversa. */
+  checkpoints?: number;
   /** Quando o `context_pct` foi medido, e se a medida já não vale como atual. */
   context_updated_at: number | null;
   context_stale: boolean;

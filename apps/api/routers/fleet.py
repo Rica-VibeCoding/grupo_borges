@@ -18,7 +18,7 @@ from pydantic import BaseModel, Field
 from config import get_settings
 
 from db.store import GrupoBorgesDB, RUN_STALE_THRESHOLD_SECONDS
-from services import claude_runtime, tmux_driver
+from services import checkpoints, claude_runtime, tmux_driver
 from services.pergunta_motor import detecta_pergunta_motor
 from services.voo_unico import VooUnico
 
@@ -73,6 +73,8 @@ class FleetAgent(BaseModel):
     # O mesmo contexto em tokens. Vive ao lado do percentual porque a pílula do
     # composer mostra o tamanho, não a fração (Rica, 16/08: "sem teto, só tokens").
     context_tokens: int | None = None
+    # Quantas vezes o Checkpoint já rodou nesta conversa (services/checkpoints.py).
+    checkpoints: int = 0
     # Quando o `context_pct` foi MEDIDO, e se essa medida já não vale como atual.
     # Sem isto o card mostrava número de run morto com cara de leitura de agora.
     context_updated_at: int | None = None
@@ -240,6 +242,7 @@ async def _hydrate_cc_context_pct(db: GrupoBorgesDB, agents: list[dict]) -> None
         if get_settings().local_claude_telemetry:
             if runtime is not None and session_id is None:
                 session_id = await claude_runtime.session_from_db(db, agent["slug"])
+            agent["checkpoints"] = await asyncio.to_thread(checkpoints.quantos, session_id)
             status = await asyncio.to_thread(claude_runtime.read_status, session_id) if session_id else None
             pct, tokens, measured = await asyncio.to_thread(_read_cc_context, session_id) if status else (None, None, None)
             agent["context_pct"] = pct
@@ -261,6 +264,7 @@ async def _hydrate_cc_context_pct(db: GrupoBorgesDB, agents: list[dict]) -> None
             session_id = await claude_runtime.session_from_db(db, agent["slug"])
         if not session_id:
             return
+        agent["checkpoints"] = await asyncio.to_thread(checkpoints.quantos, session_id)
         pct, tokens, medido_em = await asyncio.to_thread(_read_cc_context, session_id)
         # O tamanho em tokens vem do arquivo mesmo quando o percentual já veio do
         # banco: o `context_pct` gravado tem caminho próprio (o POST do hook) e

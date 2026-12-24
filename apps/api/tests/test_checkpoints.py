@@ -1,0 +1,42 @@
+import json
+
+import pytest
+
+from services import checkpoints
+
+
+@pytest.fixture
+def medicao(monkeypatch, tmp_path):
+    monkeypatch.setenv("CHECKPOINT_DIR", str(tmp_path))
+    arquivo = tmp_path / "medicao.jsonl"
+
+    def grava(*itens):
+        with arquivo.open("a", encoding="utf-8") as saida:
+            for evento, sessao, nova in itens:
+                saida.write(json.dumps({"evento": evento, "sessao": sessao, "nova": nova}) + "\n")
+
+    return grava
+
+
+def test_conta_a_corrente_e_zera_em_conversa_nova(medicao):
+    medicao(("limpando", "a", None), ("limpo", "a", "b"), ("entregue", "a", "b"), ("limpo", "b", "c"))
+    assert [checkpoints.quantos(s) for s in ("a", "b", "c", "outra", None)] == [0, 1, 2, 0, 0]
+
+
+def test_ve_o_checkpoint_que_acabou_de_rodar(medicao):
+    medicao(("limpo", "a", "b"))
+    assert checkpoints.quantos("b") == 1
+    medicao(("limpo", "b", "c"))
+    assert checkpoints.quantos("c") == 2
+
+
+def test_cancelado_nao_conta_e_laco_nao_trava(medicao):
+    medicao(("cancelado", "a", "b"), ("limpo", "x", "y"), ("limpo", "y", "x"))
+    assert checkpoints.quantos("b") == 0
+    assert checkpoints.quantos("x") == 2
+
+
+def test_sem_arquivo_e_linha_quebrada(medicao, tmp_path):
+    assert checkpoints.quantos("a") == 0
+    (tmp_path / "medicao.jsonl").write_text('{"evento": "lim\n[1]\n', encoding="utf-8")
+    assert checkpoints.quantos("a") == 0
