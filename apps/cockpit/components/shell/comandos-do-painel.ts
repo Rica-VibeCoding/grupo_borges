@@ -30,6 +30,8 @@
  * máquina da confirmação (`confirma`/`aviso`) fica para o próximo comando que
  * destruir alguma coisa.
  */
+import type { CheckpointEmCurso } from '@grupo_borges/cockpit-core/cockpit-types';
+
 import type { Impedimento } from './acoes-rapidas';
 
 export type ComandoId = 'checkpoint' | 'encerrar' | 'compact';
@@ -87,13 +89,22 @@ export const COMANDOS: readonly Comando[] = [
  * e o botão não pode voltar a "clicável" nesse meio — um segundo `/compact`
  * rearma a espera e joga fora o resumo em produção.
  */
-export type FaseComando = 'ocioso' | 'confirmando' | 'enviando' | 'entregue' | 'aguardando';
+export type FaseComando =
+  | 'ocioso'
+  | 'confirmando'
+  | 'enviando'
+  | 'entregue'
+  | 'aguardando'
+  | CheckpointEmCurso['fase'];
 
 export function rotulaComando(comando: Comando, fase: FaseComando): string {
   if (fase === 'confirmando') return 'confirmar?';
   if (fase === 'enviando') return 'enviando…';
   if (fase === 'entregue') return 'enviado';
   if (fase === 'aguardando') return 'compactando…';
+  if (fase === 'guardando') return 'guardando…';
+  if (fase === 'esperando') return 'esperando…';
+  if (fase === 'feito' || fase === 'falhou') return fase;
   return comando.rotulo;
 }
 
@@ -139,8 +150,38 @@ export function descreveComando(comando: Comando, fase: FaseComando): string {
 /** Toque em botão inerte não é recusa silenciosa — ele simplesmente não existe
  *  como alvo. O `/compact` é o único que sai de circulação sozinho, e sai porque
  *  a espera dele ainda corre. */
+// O `esperando` do checkpoint segue tocável: tocar de novo tenta na hora.
 export function comandoInerte(fase: FaseComando): boolean {
-  return fase === 'enviando' || fase === 'aguardando';
+  return fase === 'enviando' || fase === 'aguardando' || fase === 'guardando';
+}
+
+/** Quanto esperar o mod dar sinal depois do envio. Ele grava o estado em ~1 s e a
+ *  frota relê a cada 5 s; passou disto, com a tela visível, algo segurou o comando. */
+export const SINAL_DO_CHECKPOINT_MS = 20_000;
+
+/**
+ * O CHECKPOINT DIZ EM QUE PÉ ESTÁ (Rica, 24/12: apertou, não viu nada e achou
+ * quebrado; o motivo só existia no terminal). A verdade é o estado que o mod
+ * grava, lido na frota. `visto` é a virada que já estava na tela no toque: sem
+ * ela, o "falhou" de antes responderia pelo pedido novo.
+ */
+export function faseDoCheckpoint(
+  local: FaseComando,
+  emCurso: CheckpointEmCurso | null | undefined,
+  visto: number | null,
+): FaseComando {
+  if (local === 'enviando' || !emCurso || emCurso.mudou === visto) return local;
+  return emCurso.fase;
+}
+
+/** A frase de largura cheia: o botão tem ~73 px e não cabe o porquê. */
+export function avisoDoCheckpoint(
+  fase: FaseComando,
+  emCurso: CheckpointEmCurso | null | undefined,
+): string | null {
+  if (fase === 'esperando') return `checkpoint guardado, esperando ${emCurso?.motivo ?? 'a vez'}`;
+  if (fase === 'falhou') return `checkpoint não rodou: ${emCurso?.motivo ?? 'sem motivo registrado'}`;
+  return null;
 }
 
 /**

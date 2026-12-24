@@ -41,15 +41,19 @@ import { postAgentInput } from '../../lib/acoes-no-agente.ts';
 import { CONFIRMA_ACAO_MS, RECIBO_MS, type Impedimento } from './acoes-rapidas';
 import {
   COMANDOS,
+  SINAL_DO_CHECKPOINT_MS,
+  avisoDoCheckpoint,
   ITENS_DA_FAIXA,
   comandoInerte,
   descreveComando,
   diagnosticaComando,
+  faseDoCheckpoint,
   rotulaComando,
   type Comando,
   type ComandoId,
   type FaseComando,
 } from './comandos-do-painel';
+import { usaFrota } from './frota-provider';
 import { IconeDescartar } from './icones';
 import { usaCompact } from '../../lib/compact';
 import { PilulaDaNova, usaNovaDaFaixa } from './nova-da-faixa';
@@ -73,12 +77,40 @@ export function BlocoDeComandos({ agentSlug }: BlocoDeComandosProps) {
 
   const nova = usaNovaDaFaixa(agentSlug);
 
+  const checkpoint = usaFrota().agents.find((a) => a.slug === agentSlug)?.checkpoint;
+  // Fora do `estado` dos três: tocar em outro comando não pode calar esta espera.
+  const [pedido, setPedido] = useState<'enviando' | 'entregue' | null>(null);
+  const [semSinal, setSemSinal] = useState(false);
+  // A virada que já estava na tela no toque: só uma diferente dela é resposta.
+  const [visto, setVisto] = useState<number | null>(null);
+  const respondeu = checkpoint != null && checkpoint.mudou !== visto;
+  useEffect(() => {
+    if (pedido !== 'entregue' && !semSinal) return;
+    if (respondeu) {
+      const limpa = setTimeout(() => {
+        setPedido(null);
+        setSemSinal(false);
+      }, 0);
+      return () => clearTimeout(limpa);
+    }
+    if (semSinal) return;
+    // Conta só com a tela visível: escondida, a frota não relê e o sinal não chega.
+    let restam = SINAL_DO_CHECKPOINT_MS / 1_000;
+    const conta = setInterval(() => {
+      if (document.hidden || --restam > 0) return;
+      setPedido(null);
+      setSemSinal(true);
+    }, 1_000);
+    return () => clearInterval(conta);
+  }, [pedido, respondeu, semSinal]);
+
   useEffect(() => () => {
     if (timer.current) clearTimeout(timer.current);
   }, []);
 
   function faseDe(comando: Comando): FaseComando {
     if (comando.id === 'compact' && compactEmVoo) return 'aguardando';
+    if (comando.id === 'checkpoint') return faseDoCheckpoint(pedido ?? 'ocioso', checkpoint, visto);
     return estado?.id === comando.id ? estado.fase : 'ocioso';
   }
 
@@ -86,7 +118,7 @@ export function BlocoDeComandos({ agentSlug }: BlocoDeComandosProps) {
     // Um envio em voo trava os TRÊS botões, não só o clicado: o back serializa
     // a colagem no tmux, e dois comandos disputando o mesmo pane chegariam
     // embaralhados no campo do agente.
-    if (estado?.fase === 'enviando') return;
+    if (estado?.fase === 'enviando' || pedido === 'enviando') return;
     if (comandoInerte(faseDe(comando))) return;
 
     // Primeiro toque ARMA quem precisa de confirmação. Tocar em outro comando
@@ -104,11 +136,21 @@ export function BlocoDeComandos({ agentSlug }: BlocoDeComandosProps) {
 
     if (timer.current) clearTimeout(timer.current);
     setFalha(null);
-    setEstado({ id: comando.id, fase: 'enviando' });
+    if (comando.id === 'checkpoint') {
+      setEstado(null);
+      setSemSinal(false);
+      setVisto(checkpoint?.mudou ?? null);
+      setPedido('enviando');
+    } else setEstado({ id: comando.id, fase: 'enviando' });
     // Antes do POST, e não depois: ver o cabeçalho.
     if (comando.id === 'compact') iniciarCompact();
     try {
       await postAgentInput(agentSlug, comando.comando, { limpar_campo: true });
+      // O recibo do checkpoint é o sinal do mod, no efeito acima, e não um pisca.
+      if (comando.id === 'checkpoint') {
+        setPedido('entregue');
+        return;
+      }
       setEstado({ id: comando.id, fase: 'entregue' });
       timer.current = setTimeout(() => setEstado(null), RECIBO_MS);
     } catch (erro) {
@@ -116,11 +158,14 @@ export function BlocoDeComandos({ agentSlug }: BlocoDeComandosProps) {
       // deixá-la de pé travaria o composer por seis minutos por causa de um
       // comando que nunca saiu.
       if (comando.id === 'compact') cancelarCompact();
+      if (comando.id === 'checkpoint') setPedido(null);
       setEstado(null);
       setFalha(diagnosticaComando(erro, comando));
     }
   }
 
+  const faseCheckpoint = faseDe(COMANDOS.find((c) => c.id === 'checkpoint')!);
+  const avisoCheckpoint = avisoDoCheckpoint(faseCheckpoint, checkpoint);
   const armado = estado?.fase === 'confirmando' ? COMANDOS.find((c) => c.id === estado.id) : null;
 
   return (
@@ -137,7 +182,7 @@ export function BlocoDeComandos({ agentSlug }: BlocoDeComandosProps) {
               key={comando.id}
               type="button"
               onClick={() => void acionar(comando)}
-              aria-busy={fase === 'enviando'}
+              aria-busy={fase === 'enviando' || fase === 'guardando'}
               aria-disabled={inerte}
               // Fora do ocioso o rótulo já é a frase inteira — ver
               // `descreveComando`. Estático aqui esconderia "confirmar?" e
@@ -160,6 +205,19 @@ export function BlocoDeComandos({ agentSlug }: BlocoDeComandosProps) {
         <p role="status" className={styles.aviso}>
           {armado.aviso}
         </p>
+      ) : null}
+
+      {avisoCheckpoint ? (
+        <p role="status" className={styles.aviso}>
+          {avisoCheckpoint}
+        </p>
+      ) : null}
+
+      {semSinal && !respondeu ? (
+        <AvisoDaFaixa
+          texto="o agente ainda não deu sinal do checkpoint — no meio de um turno ele roda no fim; parado, desligue e ligue o agente"
+          aoDispensar={() => setSemSinal(false)}
+        />
       ) : null}
 
       {nova.falha ? <AvisoDaFaixa texto={nova.falha} aoDispensar={nova.larga} /> : null}

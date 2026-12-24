@@ -31,6 +31,12 @@ export type AgentModel =
   | 'claude-sonnet-4-6'
   | 'claude-haiku-4-5';
 
+export type CheckpointEmCurso = {
+  fase: 'guardando' | 'esperando' | 'feito' | 'falhou';
+  motivo: string | null;
+  mudou: number;
+};
+
 export type Agent = {
   slug: string;
   name: string;
@@ -58,6 +64,8 @@ export type Agent = {
   context_tokens: number | null;
   /** Quantas vezes o Checkpoint já rodou nesta conversa. */
   checkpoints?: number;
+  /** O Checkpoint em curso; `mudou` identifica a virada de estado. */
+  checkpoint?: CheckpointEmCurso | null;
   /** Quando o `context_pct` foi medido, e se a medida já não vale como atual. */
   context_updated_at: number | null;
   context_stale: boolean;

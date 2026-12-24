@@ -3,9 +3,11 @@ import { describe, it } from 'node:test';
 
 import {
   COMANDOS,
+  avisoDoCheckpoint,
   comandoInerte,
   descreveComando,
   diagnosticaComando,
+  faseDoCheckpoint,
   rotulaComando,
   type Comando,
 } from './comandos-do-painel.ts';
@@ -101,5 +103,39 @@ describe('diagnóstico', () => {
     const impedimento = diagnosticaComando(new Error('coisa nova do back'), acha('encerrar'));
     assert.match(impedimento.resumo, /\/encerrar/);
     assert.match(impedimento.saida, /tente de novo/);
+  });
+});
+
+describe('o checkpoint diz em que pé está (Rica, 24/12)', () => {
+  const em = (fase: 'guardando' | 'esperando' | 'feito' | 'falhou', mudou = 2, motivo: string | null = null) => ({
+    fase,
+    motivo,
+    mudou,
+  });
+
+  it('o estado do mod manda, mesmo sem toque nesta tela', () => {
+    assert.equal(faseDoCheckpoint('ocioso', em('guardando'), null), 'guardando');
+    assert.equal(faseDoCheckpoint('ocioso', null, null), 'ocioso');
+  });
+
+  it('o "falhou" de antes do toque não responde pelo pedido novo', () => {
+    assert.equal(faseDoCheckpoint('enviando', em('falhou', 1), 1), 'enviando');
+    assert.equal(faseDoCheckpoint('entregue', em('falhou', 1), 1), 'entregue');
+    assert.equal(faseDoCheckpoint('entregue', em('guardando', 2), 1), 'guardando');
+    assert.equal(faseDoCheckpoint('ocioso', em('falhou', 1), 1), 'ocioso', 'nem depois de a espera acabar');
+  });
+
+  it('só guardando trava o botão; esperando aceita novo toque', () => {
+    assert.deepEqual(
+      (['guardando', 'esperando', 'feito', 'falhou'] as const).map(comandoInerte),
+      [true, false, false, false],
+    );
+  });
+
+  it('só quem espera ou falhou explica, e com o motivo', () => {
+    assert.match(avisoDoCheckpoint('esperando', em('esperando', 1, 'o turno em curso acabar')) ?? '', /esperando o turno em curso acabar$/);
+    assert.match(avisoDoCheckpoint('falhou', em('falhou', 1, 'nota reprovada')) ?? '', /não rodou: nota reprovada$/);
+    assert.equal(avisoDoCheckpoint('guardando', em('guardando')), null);
+    assert.equal(avisoDoCheckpoint('ocioso', null), null);
   });
 });

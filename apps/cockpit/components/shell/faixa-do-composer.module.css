@@ -22,8 +22,10 @@
   transition: color var(--ck-dur-fast) var(--ck-ease);
 }
 .alvo[aria-disabled='true'] { color: var(--ck-text-secondary); }
-.alvo[data-fase='entregue'] { color: var(--ck-state-ok); }
-.alvo[data-fase='confirmando'] { color: var(--ck-state-attention); }
+.alvo[data-fase='entregue'],
+.alvo[data-fase='feito'] { color: var(--ck-state-ok); }
+.alvo[data-fase='confirmando'],
+.alvo[data-fase='falhou'] { color: var(--ck-state-attention); }
 
 .chip {
   display: inline-flex;

@@ -1,5 +1,6 @@
 import asyncio
 import json
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -87,3 +88,42 @@ def test_copia_que_nao_subiu_ja_tem_a_conta(medicao, monkeypatch):
         asyncio.run(conversas.voltar_por_copia(app, agent, Path("/x/b.jsonl"), "p", "c"))
     assert vista_na_subida == [1]
     assert checkpoints.quantos("copia") == 1
+
+
+@pytest.fixture
+def estado(medicao, tmp_path):
+    def grava(sessao, fase, ha=0, **mais):
+        (tmp_path / sessao).mkdir(exist_ok=True)
+        (tmp_path / sessao / "estado.json").write_text(
+            json.dumps({"sessao": sessao, "fase": fase, "mudou": time.time() - ha, **mais}), encoding="utf-8")
+
+    return grava
+
+
+@pytest.mark.parametrize("fase, tela, prazo", [
+    ("preparando", "guardando", 900), ("limpando", "guardando", 900), ("adiado", "esperando", 7200),
+    ("limpo", "guardando", 900), ("entregue", "feito", 30), ("reprovada", "falhou", 180), ("vazia", "falhou", 180),
+])
+def test_andamento_traduz_a_fase_e_vence(estado, fase, tela, prazo):
+    estado("a", fase, motivo="porque sim")
+    visto = checkpoints.andamento("a")
+    assert (visto["fase"], visto["motivo"]) == (tela, "porque sim")
+    estado("a", fase, ha=prazo + 5)
+    assert checkpoints.andamento("a") is None
+
+
+def test_andamento_feito_aparece_na_conversa_nova(estado, medicao):
+    medicao(("limpo", "a", "b"))
+    estado("a", "entregue", nova="b")
+    assert checkpoints.andamento("b")["fase"] == "feito"
+    estado("b", "adiado", motivo="x")
+    assert checkpoints.andamento("b")["fase"] == "esperando"
+
+
+def test_andamento_sem_nada_a_dizer(estado, tmp_path):
+    assert checkpoints.andamento(None) is None
+    assert checkpoints.andamento("nunca") is None
+    estado("a", "cancelado")
+    assert checkpoints.andamento("a") is None
+    (tmp_path / "a" / "estado.json").write_text("[1", encoding="utf-8")
+    assert checkpoints.andamento("a") is None
