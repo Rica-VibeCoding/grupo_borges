@@ -10,17 +10,8 @@ Instalar uma mudança: `scp` dos arquivos para `~/.local/share/cockpit-maquina/`
 
 ## Vigia da frota
 
-`vigia.timer` chama `vigia.py` a cada 30 s (no ar na VPS desde 21/12, no Arsenal
-e no notebook desde 23/12). Fora da VPS o `ressuscitar.sh` não age: os caminhos dele são
-os de lá. No notebook também não sai aviso urgente: falta `~/.config/avisos-tropa/env`
-e o `ze-shared` fica em `~/ze_claude/ze_claude`, fora da busca do `vigia.py`.
-Usa os sockets de `agentes.json` e faz no máximo uma intervenção por agente sob
-trava. Cancela a tela de login (o CC abre `/login` sozinho depois de um OAuth 401),
-verifica fila parada há 45 s, recupera o Telegram e mede o progresso do spinner a
-cada 5 min. Login e sessão travada agem com qualquer status; fila e Telegram só
-com o Claude ocioso. Só Esc e comandos fixos: nunca Enter, Up ou texto.
-As provas ficam em `~/.local/state/cockpit-maquina/vigia/`. Avisos urgentes e diagnóstico dependem de `resumo/resumo.py`
-e `ressuscitar.sh` em `ze_claude/ze-shared/scripts` sob `~/repos`, `~/Projetos` ou `~`.
+`vigia.timer` chama `vigia.py` a cada 30 s nas três máquinas. Sintomas, provas, publicação e
+diferença por máquina: skill `vigia-da-frota` (`apps/cockpit/.claude/skills/vigia-da-frota/`).
 
 ## Agentes do Arsenal: código interno × nome na tela
 
