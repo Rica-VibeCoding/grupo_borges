@@ -1279,12 +1279,14 @@ async def voltar_por_copia(app, agent: dict, caminho: Path, ponto_id: str, corte
                 logger.warning("rewind: cópia de %s em %s falhou", sessao_antes, slug)
                 await _voltar_para_a_anterior(agent, pasta, sessao_antes)
                 raise
+            # Antes de subir: a frota já lê o id novo no boot, e a cópia fica em disco
+            # mesmo que a subida falhe.
+            await asyncio.to_thread(checkpoints.registrar_copia, sessao_antes, nova)
             motivo = await _subir_e_esperar(agent, pasta, nova)
             if motivo is not None:
                 logger.warning("rewind: subir %s em %s falhou: %s", nova, slug, motivo)
                 await _voltar_para_a_anterior(agent, pasta, sessao_antes)
                 raise rewind.RewindError("religar_falhou")
-            await asyncio.to_thread(checkpoints.registrar_copia, sessao_antes, nova)
             operacao.registrar_troca(slug, sessao_antes, nova)
             await _gravar_anterior(db, slug, sessao_antes)
             await _publicar_troca(app, agent, op, de=sessao_antes, entrou=nova, motivo="voltar")

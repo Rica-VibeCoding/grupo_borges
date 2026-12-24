@@ -1,4 +1,7 @@
+import asyncio
 import json
+from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -55,3 +58,32 @@ def test_voltar_por_copia_mantem_a_conta(medicao):
     assert checkpoints.quantos("copia") == 1
     medicao(("limpo", "copia", "c"))
     assert checkpoints.quantos("c") == 2
+
+
+def test_copia_que_nao_subiu_ja_tem_a_conta(medicao, monkeypatch):
+    from routers import conversas
+    from services import rewind
+
+    medicao(("limpo", "a", "b"))
+    vista_na_subida = []
+
+    async def nada(*_):
+        return None
+
+    async def nao_sobe(_agent, _pasta, nova):
+        vista_na_subida.append(checkpoints.quantos(nova))
+        return "prazo"
+
+    monkeypatch.setattr(conversas, "_pasta_no_app", lambda *_: Path("/x"))
+    monkeypatch.setattr(conversas, "_voltar_para_a_anterior", nada)
+    monkeypatch.setattr(conversas, "_subir_e_esperar", nao_sobe)
+    monkeypatch.setattr(conversas.tmux_driver, "shutdown_agent", nada)
+    monkeypatch.setattr(conversas.desligamento_deliberado, "marcar", lambda *_: None)
+    monkeypatch.setattr(conversas.desligamento_deliberado, "desmarcar", lambda *_: None)
+    monkeypatch.setattr(rewind, "fork_ate", lambda *_: "copia")
+    app = SimpleNamespace(state=SimpleNamespace(db=None))
+    agent = {"slug": "teste-copia", "tmux_session": "teste-copia", "workspace_path": "/x"}
+    with pytest.raises(rewind.RewindError, match="religar_falhou"):
+        asyncio.run(conversas.voltar_por_copia(app, agent, Path("/x/b.jsonl"), "p", "c"))
+    assert vista_na_subida == [1]
+    assert checkpoints.quantos("copia") == 1

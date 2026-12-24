@@ -77,6 +77,7 @@ export function PilulaDeTokens({ agentSlug }: { agentSlug: string }) {
           {rodadas}
         </span>
       ) : null}
+      {rodadas && tokens ? <span>·</span> : null}
       {tokens ? <span>{Math.round(tokens / 1000)}</span> : null}
     </span>
   );
