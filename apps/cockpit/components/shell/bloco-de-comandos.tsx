@@ -53,6 +53,7 @@ import {
   type ComandoId,
   type FaseComando,
 } from './comandos-do-painel';
+import { BalaoDoCheckpoint } from './balao-do-checkpoint';
 import { usaFrota } from './frota-provider';
 import { IconeDescartar } from './icones';
 import { usaCompact } from '../../lib/compact';
@@ -165,11 +166,18 @@ export function BlocoDeComandos({ agentSlug }: BlocoDeComandosProps) {
   }
 
   const faseCheckpoint = faseDe(COMANDOS.find((c) => c.id === 'checkpoint')!);
-  const avisoCheckpoint = avisoDoCheckpoint(faseCheckpoint, checkpoint);
+  const avisoCheckpoint = avisoDoCheckpoint(faseCheckpoint, checkpoint, semSinal && !respondeu);
   const armado = estado?.fase === 'confirmando' ? COMANDOS.find((c) => c.id === estado.id) : null;
 
   return (
     <>
+      <BalaoDoCheckpoint
+        aviso={avisoCheckpoint}
+        aoDispensar={() => {
+          setSemSinal(false);
+          setVisto(checkpoint?.mudou ?? null);
+        }}
+      />
       <div role="group" aria-label="comandos" className={styles.faixa}>
         {ITENS_DA_FAIXA.map((item) => {
           if (item === 'nova') return nova.mostra ? <PilulaDaNova key={item} nova={nova} /> : null;
@@ -205,19 +213,6 @@ export function BlocoDeComandos({ agentSlug }: BlocoDeComandosProps) {
         <p role="status" className={styles.aviso}>
           {armado.aviso}
         </p>
-      ) : null}
-
-      {avisoCheckpoint ? (
-        <p role="status" className={styles.aviso}>
-          {avisoCheckpoint}
-        </p>
-      ) : null}
-
-      {semSinal && !respondeu ? (
-        <AvisoDaFaixa
-          texto="o agente ainda não deu sinal do checkpoint — no meio de um turno ele roda no fim; parado, desligue e ligue o agente"
-          aoDispensar={() => setSemSinal(false)}
-        />
       ) : null}
 
       {nova.falha ? <AvisoDaFaixa texto={nova.falha} aoDispensar={nova.larga} /> : null}

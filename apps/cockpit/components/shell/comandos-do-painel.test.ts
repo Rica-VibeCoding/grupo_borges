@@ -132,10 +132,15 @@ describe('o checkpoint diz em que pé está (Rica, 24/12)', () => {
     );
   });
 
-  it('só quem espera ou falhou explica, e com o motivo', () => {
-    assert.match(avisoDoCheckpoint('esperando', em('esperando', 1, 'o turno em curso acabar')) ?? '', /esperando o turno em curso acabar$/);
-    assert.match(avisoDoCheckpoint('falhou', em('falhou', 1, 'nota reprovada')) ?? '', /não rodou: nota reprovada$/);
-    assert.equal(avisoDoCheckpoint('guardando', em('guardando')), null);
+  it('só quem espera, falhou ou calou explica, e com o motivo', () => {
+    const turno = avisoDoCheckpoint('esperando', em('esperando', 1, 'o turno em curso acabar'));
+    assert.equal(turno?.titulo, 'Esperando o turno em curso acabar');
+    const sub = avisoDoCheckpoint('esperando', em('esperando', 1, 'o subagente terminar: Revisa: o diff'));
+    assert.equal(sub?.titulo, 'Esperando o subagente terminar');
+    assert.match(sub?.detalhe ?? '', /^Revisa: o diff\./);
+    assert.match(avisoDoCheckpoint('falhou', em('falhou', 1, 'nota reprovada'))?.detalhe ?? '', /nota reprovada/);
+    assert.match(avisoDoCheckpoint('ocioso', null, true)?.titulo ?? '', /não respondeu/);
+    assert.equal(avisoDoCheckpoint('guardando', em('guardando'), false), null);
     assert.equal(avisoDoCheckpoint('ocioso', null), null);
   });
 });

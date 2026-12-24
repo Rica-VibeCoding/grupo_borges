@@ -1,0 +1,67 @@
+/* O balão do botão checkpoint: na tinta dele e com a ponta nele, para ler como fala do
+ * botão. Sem âmbar: âmbar é "espera você", e aqui ele espera e roda sozinho. */
+.balao {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--ck-space-3);
+  margin-bottom: var(--ck-space-2);
+  padding: var(--ck-space-2) var(--ck-space-3);
+  border: 1px solid var(--ck-fx-checkpoint-fio);
+  border-radius: var(--ck-radius-caixa);
+  background: var(--ck-fx-checkpoint-fundo);
+  transform-origin: 12% 100%;
+}
+/* A ponta cai no meio da primeira das quatro colunas da faixa. */
+.balao::after {
+  content: '';
+  position: absolute;
+  bottom: -6px;
+  left: calc((100% - 3 * var(--ck-space-2)) / 8 - 5px);
+  width: 10px;
+  height: 10px;
+  border: solid var(--ck-fx-checkpoint-fio);
+  border-width: 0 1px 1px 0;
+  border-bottom-right-radius: 3px;
+  background: inherit;
+  transform: rotate(45deg);
+}
+@media (max-width: 359px) {
+  .balao::after { left: calc(25% - 5px); }
+}
+
+.marca { flex: none; }
+.trilho { stroke: var(--ck-fx-checkpoint-fio); }
+.traco { stroke: var(--ck-text-primary); }
+/* Indicador de progresso: gira também com movimento reduzido (§5); o `!important`
+ * vence a regra global que corta as animações. */
+.gira { animation: gira 1.6s linear infinite !important; }
+@keyframes gira {
+  to { transform: rotate(360deg); }
+}
+.xis { stroke: var(--ck-state-fail); }
+
+.texto {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  line-height: var(--ck-leading-hero);
+}
+.titulo { font-size: var(--ck-text-sm); color: var(--ck-text-primary); }
+.detalhe { font-size: var(--ck-text-xs); color: var(--ck-text-secondary); }
+
+/* 44px de toque sem engordar o balão: a sobra entra no respiro dele. */
+.fecha {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: var(--ck-touch-min);
+  height: var(--ck-touch-min);
+  margin: calc(-1 * var(--ck-space-2)) calc(-1 * var(--ck-space-3)) calc(-1 * var(--ck-space-2)) 0;
+  border-radius: var(--ck-radius-pill);
+  color: var(--ck-text-secondary);
+}

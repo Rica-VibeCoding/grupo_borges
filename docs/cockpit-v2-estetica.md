@@ -53,7 +53,8 @@ vez, consumida pela pílula do agente e pela tela de voz; aponta para os estados
 
 **Faixa do composer** (`--ck-fx-<função>-fundo` / `-fio`, Rica 06/12): uma tinta por função — checkpoint azul 265,
 compact argila 60, encerrar violeta 305, nova verde-água 175 (longe do 150 de "concluído") —, fundo L 0.29 C 0.03 e fio L 0.52 C 0.07, texto branco.
-É identidade, não estado: âmbar e coral ficam de fora. Só a faixa usa.
+É identidade, não estado: âmbar e coral ficam de fora. Só a faixa usa, com o balão do checkpoint (`balao-do-checkpoint.tsx`), que sai do
+botão na tinta dele. Espera que se resolve sozinha não leva âmbar: o Rica lê amarelo como erro (24/12).
 
 **Diff:** `--ck-diff-add`, `--ck-diff-del` (= `state-fail`), fundos `-bg` a 12%, nunca cor cheia. Menos do saldo é U+2212 (`−`); o marcador de linha do diff é `-`.
 

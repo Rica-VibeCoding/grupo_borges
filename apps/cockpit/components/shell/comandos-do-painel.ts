@@ -174,13 +174,45 @@ export function faseDoCheckpoint(
   return emCurso.fase;
 }
 
-/** A frase de largura cheia: o botão tem ~73 px e não cabe o porquê. */
+export type AvisoDoCheckpoint = {
+  titulo: string;
+  detalhe: string;
+  falhou: boolean;
+  dispensavel: boolean;
+};
+
+/** O balão acima da faixa: o botão tem ~73 px e não cabe o porquê. O motivo vem do
+ *  mod como "o subagente terminar: Revisa o diff"; depois dos dois-pontos é detalhe. */
 export function avisoDoCheckpoint(
   fase: FaseComando,
   emCurso: CheckpointEmCurso | null | undefined,
-): string | null {
-  if (fase === 'esperando') return `checkpoint guardado, esperando ${emCurso?.motivo ?? 'a vez'}`;
-  if (fase === 'falhou') return `checkpoint não rodou: ${emCurso?.motivo ?? 'sem motivo registrado'}`;
+  semSinal = false,
+): AvisoDoCheckpoint | null {
+  if (fase === 'esperando') {
+    const [, espera, nome] = /^([^:]*)(?::\s*(.*))?$/s.exec(emCurso?.motivo ?? 'a vez') ?? [];
+    return {
+      titulo: `Esperando ${espera}`,
+      detalhe: nome ? `${nome}. Depois ele roda sozinho.` : 'Ele roda sozinho em seguida.',
+      falhou: false,
+      dispensavel: false,
+    };
+  }
+  if (fase === 'falhou') {
+    return {
+      titulo: 'O checkpoint não rodou',
+      detalhe: `A conversa segue como estava. Motivo: ${emCurso?.motivo ?? 'não registrado'}.`,
+      falhou: true,
+      dispensavel: true,
+    };
+  }
+  if (semSinal) {
+    return {
+      titulo: 'O agente ainda não respondeu',
+      detalhe: 'Se ele está trabalhando, o checkpoint roda no fim. Se está parado, desligue e ligue o agente.',
+      falhou: false,
+      dispensavel: true,
+    };
+  }
   return null;
 }
 
