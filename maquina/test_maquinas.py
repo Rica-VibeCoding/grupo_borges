@@ -14,6 +14,7 @@ import socket
 import subprocess
 import sys
 import threading
+import time
 import types
 
 import pytest
@@ -1156,6 +1157,20 @@ def http_painel(linux, tmp_path, monkeypatch):
     servidor.shutdown()
     servidor.server_close()
     thread.join(timeout=2)
+
+
+def test_coleta_lenta_sem_plateia_acorda_com_o_primeiro_pedido(http_painel):
+    painel = http_painel.painel
+    painel.INTERVALO, painel.INTERVALO_SEM_PLATEIA = 0.2, 30
+    acordou = threading.Event()
+    thread = threading.Thread(target=lambda: (painel.esperar(time.monotonic()), acordou.set()), daemon=True)
+    thread.start()
+    assert not acordou.wait(0.5)  # ninguém olhando: segue na volta lenta
+    http_painel("GET", "/api/maquina/resumo")
+    assert acordou.wait(2)
+    inicio = time.monotonic()
+    painel.esperar(inicio)  # com plateia, volta ao ritmo normal
+    assert time.monotonic() - inicio < 2
 
 
 @pytest.mark.parametrize("metodo,rota", [("GET", "resumo"), ("GET", "abertos"), ("POST", "fechar")])

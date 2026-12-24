@@ -1,8 +1,8 @@
 [Unit]
-Description=Consulta decisões da Faxina a cada minuto
+Description=Consulta decisões da Faxina a cada 10 min
 
 [Timer]
-OnCalendar=*-*-* *:*:00
+OnCalendar=*:0/10
 AccuracySec=1s
 Persistent=true
 Unit=faxina-executor.service

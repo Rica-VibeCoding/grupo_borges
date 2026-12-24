@@ -23,7 +23,7 @@
 
 `python scripts/faxina_executor.py --db /caminho/absoluto/banco.db --repo /caminho/ze_claude`
 
-- Executa uma passagem. As unidades em `scripts/systemd/faxina-executor.{service,timer}` chamam a passagem a cada minuto, como usuário `clawd`.
+- Executa uma passagem. As unidades em `scripts/systemd/faxina-executor.{service,timer}` chamam a passagem a cada 10 min, como usuário `clawd`.
 - A unidade usa o mesmo diretório de trabalho e `get_settings()` da API, inclusive o `.env`. Isso preserva a interpretação de `GB_DB_PATH` relativo.
 - Origem precisa ser arquivo regular versionado, sem alterações locais ou preparadas para commit. Uma skill é uma pasta inteira com `SKILL.md`; arquivos ignorados, não versionados, especiais e links simbólicos internos bloqueiam o movimento. Outros diretórios e links simbólicos não são movidos. O destino não pode existir. Links simbólicos externos apontando à skill entram em `citado_em`, pois seriam quebrados pelo movimento.
 - Consulta `citado_em` e relê índices `CLAUDE.md`, `README.md`, `SKILL.md`, `MEMORY.md` versionados ou não ignorados. Índices dentro de `arquivo/` são excluídos. Índices com link simbólico interno são consultados; não segue índices para fora do repositório.

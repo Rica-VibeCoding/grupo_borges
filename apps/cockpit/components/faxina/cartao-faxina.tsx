@@ -1,7 +1,7 @@
 'use client';
 
 // Um doc parado. O toque é otimista: o status muda no mesmo frame e volta se o
-// back recusar. Quem move o arquivo é o executor do back, a cada minuto — por
+// back recusar. Quem move o arquivo é o executor do back, a cada 10 min — por
 // isso "arquivar" mostra "arquivando…" e não finge que já saiu do lugar.
 
 import { useState } from 'react';

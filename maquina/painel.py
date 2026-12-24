@@ -16,7 +16,13 @@ import contas_claude
 from maquinas import Falha, IDENT, Maquinas
 
 INTERVALO = 3
+# Sem ninguém olhando, a VPS mede a cada 15 s: a coleta de 3 s custava 4,5% de um núcleo o dia todo.
+# Nas máquinas de mesa fica em 3 s, onde a régua de "Chrome parado" foi medida.
+INTERVALO_SEM_PLATEIA = 15 if CONFIG.get("frota_vps", False) else INTERVALO
+PLATEIA_S = 90  # o cockpit pergunta de 30 em 30 s
 TRAVA = threading.Lock()
+PEDIDO = threading.Condition()
+ULTIMO_PEDIDO = -math.inf
 FOTO = {"maquina": [], "agentes": [], "atualizado": None}
 GPU = None
 _GPU_EM = None
@@ -133,6 +139,22 @@ def maquina(cpu_pct):
     return campos
 
 
+def alguem_olhou():
+    global ULTIMO_PEDIDO
+    with PEDIDO:
+        agora = time.monotonic()
+        if agora - ULTIMO_PEDIDO > PLATEIA_S:
+            PEDIDO.notify_all()  # quem abre a tela não espera a volta lenta terminar
+        ULTIMO_PEDIDO = agora
+
+
+def esperar(inicio):
+    with PEDIDO:
+        agora = time.monotonic()
+        intervalo = INTERVALO if agora - ULTIMO_PEDIDO <= PLATEIA_S else INTERVALO_SEM_PLATEIA
+        PEDIDO.wait(max(0.2, intervalo - (agora - inicio)))
+
+
 def amostrar_recursos():
     # Consulta de agentes pode demorar: não atrasa os deltas de CPU.
     while True:
@@ -141,7 +163,7 @@ def amostrar_recursos():
             MAQUINAS.amostrar()
         except (OSError, ValueError) as exc:
             print(f"Coleta dos scopes: {exc}", flush=True)
-        time.sleep(max(0.2, INTERVALO - (time.monotonic() - inicio)))
+        esperar(inicio)
 
 
 def coletar():
@@ -169,7 +191,7 @@ def coletar():
             agentes.append(e)
         with TRAVA:
             FOTO.update(maquina=campos, agentes=agentes, atualizado=time.time(), erro=erro)
-        time.sleep(max(0.2, INTERVALO - (time.monotonic() - inicio)))
+        esperar(inicio)
 
 
 class Servidor(ThreadingHTTPServer):
@@ -244,6 +266,7 @@ class H(BaseHTTPRequestHandler):
     def do_GET(self):
         if not self.host_valido():
             return self.responder(403, {"mensagem": "Host recusado. Use o IP Tailscale e a porta do painel."})
+        alguem_olhou()
         if self.path in {"/api/maquina/resumo", "/api/maquina/abertos", "/api/maquina/conta"}:
             return self.maquina_api()
         if self.path == "/":
