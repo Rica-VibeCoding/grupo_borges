@@ -662,7 +662,7 @@ def preparar_largada(a, env, flags):
             ANTHROPIC_API_KEY=chave,
             ANTHROPIC_DEFAULT_OPUS_MODEL_NAME="DeepSeek V4.1-Flash (OpenCode Go)",
             ANTHROPIC_DEFAULT_OPUS_MODEL_DESCRIPTION=f"Motor {modelo}",
-            ENABLE_TOOL_SEARCH="false",
+            ENABLE_TOOL_SEARCH="true",
             CLAUDE_CODE_AUTO_COMPACT_WINDOW="1048576",
         )
     elif familia == "codex-proxy":

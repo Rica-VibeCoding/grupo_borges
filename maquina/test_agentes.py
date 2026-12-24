@@ -257,7 +257,7 @@ def test_largada_opencode(g, monkeypatch, largada, executar_largada, modelo, esf
     assert all(env.get(nome) == esperado for nome in g.MOTOR_MODELO_VARS)
     assert env["ANTHROPIC_DEFAULT_OPUS_MODEL_NAME"] == "DeepSeek V4.1-Flash (OpenCode Go)"
     assert env["ANTHROPIC_DEFAULT_OPUS_MODEL_DESCRIPTION"] == f"Motor {esperado}"
-    assert env["ENABLE_TOOL_SEARCH"] == "false"
+    assert env["ENABLE_TOOL_SEARCH"] == "true"
     assert env["CLAUDE_CODE_AUTO_COMPACT_WINDOW"] == "1048576"
     assert "--effort=low" not in argv and "opus" not in argv
     assert argv[argv.index("--model") + 1] == esperado
