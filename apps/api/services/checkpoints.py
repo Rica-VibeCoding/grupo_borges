@@ -71,7 +71,9 @@ def quantos(session_id: str | None) -> int:
 # `limpo` ainda não é feito: a conversa trocou, mas a nota não entrou nela.
 # Sem prazo, um agente morto no meio da nota diria "guardando" para sempre.
 _ANDAMENTO = {
-    **dict.fromkeys(("preparando", "nota_ok", "recusada", "limpando", "limpo"), ("guardando", 5 * 60)),
+    # Escrever a nota pode demorar; o resto é questão de segundos.
+    **dict.fromkeys(("preparando", "recusada"), ("guardando", 15 * 60)),
+    **dict.fromkeys(("nota_ok", "limpando", "limpo"), ("guardando", 5 * 60)),
     "adiado": ("esperando", 2 * 3600),
     "entregue": ("feito", 30),
     **dict.fromkeys(("reprovada", "pausa", "vazia"), ("falhou", 3 * 60)),
