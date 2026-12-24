@@ -325,9 +325,6 @@ def trocar_conta(pedido: TrocaPedido) -> TrocaResposta:
         atual = json.loads(_CREDENTIALS_PATH.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         atual = {}
-    _CREDENTIALS_PATH.with_name(f".credentials.json.bak-{agora}").write_text(
-        json.dumps(atual), encoding="utf-8"
-    )
 
     # A chave do `setup-token` vale um ano e não vem com par de renovação: sem
     # `refreshToken`, o prazo é o do próprio token.

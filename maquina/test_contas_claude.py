@@ -245,7 +245,7 @@ def test_chave_vazia_nao_chama_rede(monkeypatch):
 
 @pytest.mark.parametrize("config_existe", [True, False])
 @pytest.mark.parametrize("status", [200, 429])
-def test_troca_valida_escreve_atomicamente_duas_fontes_e_backup(monkeypatch, config_existe, status):
+def test_troca_valida_escreve_atomicamente_duas_fontes_sem_copia(monkeypatch, config_existe, status):
     chave()
     anterior = {"claudeAiOauth": {"accessToken": "antiga", "subscriptionType": "pro"}}
     contas._CREDENTIALS_PATH.write_text(json.dumps(anterior))
@@ -263,10 +263,9 @@ def test_troca_valida_escreve_atomicamente_duas_fontes_e_backup(monkeypatch, con
     assert config["oauthAccount"]["emailAddress"] == resposta["ativa"]["email"] == "woodpromais@gmail.com"
     if config_existe:
         assert config["outro"] == 42 and config["oauthAccount"]["org"] == "preservar"
-    backup, = contas._CREDENTIALS_PATH.parent.glob(".credentials.json.bak-*")
-    assert json.loads(backup.read_text()) == anterior
-    assert renomear.call_count == 3
-    for arquivo in (backup, contas._CREDENTIALS_PATH, contas._CLAUDE_CONFIG_PATH):
+    assert not list(contas._CREDENTIALS_PATH.parent.glob("*.bak-*"))
+    assert renomear.call_count == 2
+    for arquivo in (contas._CREDENTIALS_PATH, contas._CLAUDE_CONFIG_PATH):
         assert arquivo.stat().st_mode & 0o777 == 0o600
     assert not list(contas._CREDENTIALS_PATH.parent.glob("*.tmp"))
     assert resposta["contas"][0]["cota_7d"] == 0.3

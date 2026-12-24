@@ -54,9 +54,8 @@ def test_troca_escreve_nas_duas_fontes_e_guarda_o_backup(
     assert json.loads(config.read_text())["oauthAccount"]["emailAddress"] == "woodpromais@gmail.com"
     assert resultado.ativa.email == "woodpromais@gmail.com"
 
-    backups = list(tmp_path.glob(".credentials.json.bak-*"))
-    assert len(backups) == 1
-    assert json.loads(backups[0].read_text())["claudeAiOauth"]["accessToken"] == "sk-ant-oat01-velha"
+    # Sem cópia do login antigo: o Rica mandou parar de guardar (24/12/2026).
+    assert not list(tmp_path.glob("*.bak-*"))
 
 
 def test_chave_morta_nao_encosta_na_credencial_da_frota(

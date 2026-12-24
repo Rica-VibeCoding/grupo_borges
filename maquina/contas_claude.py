@@ -229,7 +229,6 @@ def _trocar_conta(conta_id: str) -> None:
         "subscriptionType": anterior.get("subscriptionType", "max") if isinstance(anterior, dict) else "max",
     }}
     try:
-        _escrever_atomico(_CREDENTIALS_PATH.with_name(f".credentials.json.bak-{agora}"), json.dumps(atual))
         _escrever_atomico(_CREDENTIALS_PATH, json.dumps(credencial))
         _escrever_atomico(_CLAUDE_CONFIG_PATH, json.dumps(config))
     except OSError as erro:
