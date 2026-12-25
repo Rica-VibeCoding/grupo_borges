@@ -156,13 +156,9 @@ na memória realmente usada por Fluyt Pós e demais agentes com `--settings`.
 `SessionStart`, matcher `resume`, executa `briefing-retorno.sh`, timeout 5;
 `env.COCKPIT_API_URL=http://127.0.0.1:8002` é a base desse hook, **sem `/api`**.
 
-Copie `pyproject.toml`, `uv.lock` e `src/` do MCP ask-user para
-`~/.local/share/cockpit-notebook/ask-user/` e rode `uv sync --frozen` nesse diretório.
-O MCP próprio usa `.venv/bin/ask-user-server`, `AGENT_SLUG` igual ao slug da API
-(`canarinho` para o ID tmux `canario`) e
-`COCKPIT_API_URL=http://127.0.0.1:8002/api`. Ele chama `/ask_user/wait`;
-`/api/ask_user/answer/<UUID>`, `/pending` e o evento SSE `ask_user` já existem.
-`permissions.deny` inclui `AskUserQuestion` para as perguntas usarem o card.
+O MCP ask-user foi aposentado em 25/12/2026: não instalar. Pergunta ao Rica vai em
+texto, no canal da conversa; `permissions.deny` mantém `AskUserQuestion`, que não
+aparece no cockpit.
 Context7 herdado com `--api-key` recebe override no MCP próprio por
 `env.CONTEXT7_API_KEY`, sem alterar o cadastro global ou expor valor em argv.
 
