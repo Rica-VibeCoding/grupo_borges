@@ -3191,6 +3191,44 @@ def _public_subagent_status(event: dict[str, Any]) -> dict[str, Any]:
     return {key: value for key, value in event.items() if key != "seq"}
 
 
+async def _partes_de_antes(app, agent: dict[str, Any], session_id: str | None) -> list[str]:
+    """As sessões que o Checkpoint deixou para trás nesta mesma conversa."""
+    from routers.conversas import _pasta_no_app
+    from services import conversas
+
+    pasta = _pasta_no_app(app, agent) if session_id else None
+    if pasta is None:
+        return []
+    return await asyncio.to_thread(conversas.partes_de_antes, pasta, session_id)
+
+
+async def _cauda_da_conversa(
+    app, agent: dict[str, Any], session_id: str | None, limit: int
+) -> list[dict[str, Any]]:
+    """Os `limit` eventos mais recentes, subindo para antes do Checkpoint se a parte de agora é curta.
+
+    Saem com a sessão de agora: a tela descarta o que é de outra, e é tudo a mesma conversa.
+    """
+    db: GrupoBorgesDB = app.state.db
+    slug = agent["slug"]
+    eventos = await db.list_jsonl_message_events(
+        slug, session_id=session_id, since_id=0, limit=limit, newest_first=True,
+    )
+    if len(eventos) >= limit:
+        return eventos
+    for parte in await _partes_de_antes(app, agent, session_id):
+        antes = await db.list_jsonl_message_events(
+            slug, session_id=parte, since_id=0, limit=limit - len(eventos), newest_first=True,
+        )
+        for evento in antes:
+            if isinstance(evento.get("payload"), dict):
+                evento["payload"]["sessionId"] = session_id
+        eventos[:0] = antes
+        if len(eventos) >= limit:
+            break
+    return eventos
+
+
 @router.get("/{slug}/messages")
 async def messages_before(
     slug: str,
@@ -3202,25 +3240,36 @@ async def messages_before(
     enxuto: bool = False,
 ) -> dict[str, Any]:
     """Página anterior à borda do replay, na mesma ordem e sem mover o SSE."""
-    await _get_agent_or_404(request, slug)
+    agent = await _get_agent_or_404(request, slug)
     db: GrupoBorgesDB = request.app.state.db
     messages: list[dict[str, Any]] = []
+    # O Checkpoint troca a sessão no meio da conversa: acabou uma parte, sobe para a de antes.
+    partes = [session_id, *await _partes_de_antes(request.app, agent, session_id)]
+    borda = await db.sessao_do_evento(slug, before_id)
+    if borda in partes:
+        partes = partes[partes.index(borda):]
+    parte: int | None = before_id
     # Contar uma mensagem canônica a mais distingue uma última página cheia.
     # Resíduos de /clear e /rename podem sumir na canonização.
     while len(messages) <= limit:
         eventos = await db.list_jsonl_message_events(
-            slug, session_id=session_id, since_id=0, newest_first=True,
-            before_id=before_id, limit=limit + 1,
+            slug, session_id=partes[0], since_id=0, newest_first=True,
+            before_id=parte, limit=limit + 1,
         )
         messages[:0] = [m for e in eventos if (m := _canonical_jsonl_message_event(e)) is not None]
-        if len(eventos) <= limit:
+        if len(eventos) > limit:
+            parte = eventos[0]["id"]
+        elif len(partes) > 1:
+            partes, parte = partes[1:], None
+        else:
             break
-        before_id = eventos[0]["id"]
 
     pagina = messages[-limit:]
     marca = _MarcaDoCockpit()
     for mensagem in pagina:
         marca.preparar(mensagem, max_result_chars, enxuto)
+        # A tela descarta o que não é da sessão que pediu, e aqui é tudo a mesma conversa.
+        mensagem["session_id"] = session_id
     return {"messages": pagina, "has_more": len(messages) > limit}
 
 
@@ -3308,13 +3357,17 @@ async def stream_agent_messages(
                 # Depois de assinar os resets e antes de ler a cauda, para não
                 # atribuir a um replay antigo a revisão de um rewind concorrente.
                 rewind_id = await db.latest_rewind_id(slug, resolved_session_id)
-                replay_events = await db.list_jsonl_message_events(
-                    slug,
-                    session_id=resolved_session_id,
-                    since_id=since_id,
-                    limit=capped_limit,
-                    newest_first=replay_newest_first,
-                )
+                if replay_newest_first:
+                    replay_events = await _cauda_da_conversa(
+                        request.app, agent, resolved_session_id, capped_limit
+                    )
+                else:
+                    replay_events = await db.list_jsonl_message_events(
+                        slug,
+                        session_id=resolved_session_id,
+                        since_id=since_id,
+                        limit=capped_limit,
+                    )
             except sqlite3.OperationalError as e:
                 log.warning("Erro SQLite recuperável no replay de %s: %s", slug, e)
                 replay_events = []
@@ -3400,12 +3453,9 @@ async def stream_agent_messages(
                     marca = _MarcaDoCockpit()
                     yield _sse_json("conversa-trocada", troca)
                     rewind_id = await db.latest_rewind_id(slug, resolved_session_id)
-                    replay_da_nova = await db.list_jsonl_message_events(
-                        slug,
-                        session_id=resolved_session_id,
-                        since_id=0,
-                        limit=min(limit, _MESSAGES_STREAM_REPLAY_LIMIT_MAX),
-                        newest_first=True,
+                    replay_da_nova = await _cauda_da_conversa(
+                        request.app, agent, resolved_session_id,
+                        min(limit, _MESSAGES_STREAM_REPLAY_LIMIT_MAX),
                     )
                     yield _inicio_replay(len(replay_da_nova), rewind_id)
                     # Os ids da conversa retomada são mais velhos que o cursor

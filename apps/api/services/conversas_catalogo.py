@@ -12,7 +12,7 @@ from collections import deque
 from dataclasses import asdict
 from pathlib import Path
 
-from services import briefing_retorno, conversas
+from services import briefing_retorno, checkpoints, conversas
 from services.conversas_cursor import CursorDesatualizado, codificar, decodificar, marca_arquivo
 
 logger = logging.getLogger(__name__)
@@ -88,6 +88,7 @@ class CatalogoConversas:
 
     def _inventario(self, slug: str, pasta: Path):
         metas = self.db._conversa_meta_do_agente(slug)
+        self._herdar_do_checkpoint(slug, pasta, metas)
         agora = time.time()
         arquivos = [
             (sid, caminho, st)
@@ -126,6 +127,37 @@ class CatalogoConversas:
                 )
             }
         return [(sid, caminho, checkpoints.get(sid)) for sid, caminho in pendentes]
+
+    def _herdar_do_checkpoint(self, slug, pasta, metas) -> None:
+        """A conversa segue depois do Checkpoint: nome do Rica, ⭐ e concluída seguem junto.
+
+        Uma vez só (`herdou`): tirar a ⭐ depois vale.
+        """
+        novas = [
+            sid for sid, _, _ in conversas._arquivos(pasta)
+            if checkpoints.quantos(sid) and not metas.get(sid, {}).get("herdou")
+        ]
+        for sid in sorted(novas, key=checkpoints.quantos):
+            de = next(iter(conversas.partes_de_antes(pasta, sid)), None)
+            antes = metas.get(de, {})
+            if any(antes.get(campo) for campo in ("renomeada", "estrela", "concluida")):
+                self.db._herdar_conversa_meta(slug, de, sid)
+                metas.update(self.db._conversa_meta_do_agente(slug))
+
+    @staticmethod
+    def _somar_partes(conn, slug, pasta, sid, resumo) -> None:
+        """Turnos e começo da conversa inteira, como na lista."""
+        antes = conn.execute(
+            """SELECT SUM(json_extract(resumo, '$.turnos')) AS turnos,
+                MIN(json_extract(resumo, '$.iniciada_em')) AS iniciada_em
+            FROM conversa_catalogo WHERE slug=? AND pasta=? AND pronto=1
+            AND session_id IN (SELECT value FROM json_each(?))""",
+            (slug, str(pasta), json.dumps(conversas.partes_de_antes(pasta, sid))),
+        ).fetchone()
+        resumo.turnos += antes["turnos"] or 0
+        resumo.iniciada_em = min(
+            (i for i in (resumo.iniciada_em, antes["iniciada_em"]) if i is not None), default=None
+        )
 
     async def reconciliar(self, slug: str, pasta: Path) -> None:
         await self._reconciliar_varios([(slug, pasta)])
@@ -278,6 +310,8 @@ class CatalogoConversas:
             and (st.st_size > row["tamanho"] or _identidade(st) == _identidade_row(row))
         )
         resumo = _resumo(row) if valido else conversas._Resumo()
+        with self.db._connect() as conn:
+            self._somar_partes(conn, slug, pasta, session_id, resumo)
         pronto = valido and row["pronto"] and _identidade(st) == _identidade_row(row)
         titulo, origem = conversas._titulo(session_id, resumo, meta, nomes)
         return dict(
@@ -324,9 +358,20 @@ class CatalogoConversas:
                 WHERE slug=? AND pasta=? AND pronto=1 ORDER BY atualizada_em DESC, session_id DESC""",
                 (slug, str(pasta)),
             ).fetchall()
+            por_sid = {row["session_id"]: row for row in rows}
+            partes = {
+                sid: checkpoints.partes_de_antes(
+                    sid, lambda s, quando: s in por_sid and conversas.parou_no_checkpoint(pasta, s, quando)
+                )
+                for sid in por_sid
+            }
+            # Retomada agora, a parte antiga é a conversa em uso: aparece mesmo tendo seguido em outra.
+            continuadas = {antiga for antigas in partes.values() for antiga in antigas} - {atual}
             itens = []
             for row in rows:
                 sid = row["session_id"]
+                if sid in continuadas:
+                    continue
                 meta = metas.get(sid, {})
                 if (
                     not meta.get("estrela")
@@ -338,8 +383,11 @@ class CatalogoConversas:
                     ai=row["ai"],
                     prompt=row["prompt"],
                     primeira=row["primeira"],
-                    iniciada_em=row["iniciada_em"],
-                    turnos=row["turnos"],
+                    iniciada_em=min(
+                        (i for s in (sid, *partes[sid]) if (i := por_sid[s]["iniciada_em"]) is not None),
+                        default=None,
+                    ),
+                    turnos=sum(por_sid[s]["turnos"] for s in (sid, *partes[sid])),
                 )
                 titulo, origem = conversas._titulo(sid, resumo, meta, nomes)
                 itens.append(
@@ -446,6 +494,8 @@ class CatalogoConversas:
             and (st.st_size > row["tamanho"] or _identidade(st) == _identidade_row(row))
         )
         resumo = _resumo(row) if valido else conversas._Resumo()
+        with self.db._connect() as conn:
+            self._somar_partes(conn, slug, pasta, session_id, resumo)
         titulo, origem = conversas._titulo(session_id, resumo, meta, nomes)
         pendencia = None
         if valido and row["pronto"]:

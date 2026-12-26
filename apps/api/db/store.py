@@ -412,6 +412,9 @@ class GrupoBorgesDB:
             # F14 das conversas: renomear e concluída.
             self._add_column_if_missing(conn, "conversa_meta", "renomeada", "TEXT")
             self._add_column_if_missing(
+                conn, "conversa_meta", "herdou", "INTEGER NOT NULL DEFAULT 0"
+            )
+            self._add_column_if_missing(
                 conn, "conversa_meta", "concluida", "INTEGER NOT NULL DEFAULT 0"
             )
             self._add_column_if_missing(conn, "agents", "model_family", "TEXT")
@@ -1938,6 +1941,42 @@ class GrupoBorgesDB:
                 "SELECT * FROM conversa_meta WHERE slug = ?", (agent_slug,)
             ).fetchall()
             return {row["session_id"]: dict(row) for row in rows}
+
+    def _herdar_conversa_meta(self, agent_slug: str, de: str, para: str) -> None:
+        """Passa nome, ⭐ e concluída para a parte que o Checkpoint abriu.
+
+        A ⭐ sai da antiga: ela a seguraria na lista depois dos 30 dias.
+        """
+        with self._connect() as conn, conn:
+            conn.execute(
+                """
+                INSERT INTO conversa_meta (slug, session_id, renomeada, estrela, concluida, herdou)
+                SELECT slug, ?, renomeada, estrela, concluida, 1 FROM conversa_meta
+                WHERE slug = ? AND session_id = ?
+                ON CONFLICT(slug, session_id) DO UPDATE SET
+                    renomeada = COALESCE(renomeada, excluded.renomeada),
+                    estrela = MAX(estrela, excluded.estrela),
+                    concluida = MAX(concluida, excluded.concluida),
+                    herdou = 1
+                """,
+                (para, agent_slug, de),
+            )
+            conn.execute(
+                "UPDATE conversa_meta SET estrela = 0 WHERE slug = ? AND session_id = ?",
+                (agent_slug, de),
+            )
+
+    async def sessao_do_evento(self, agent_slug: str, evento_id: int) -> str | None:
+        return await asyncio.to_thread(self._sessao_do_evento, agent_slug, evento_id)
+
+    def _sessao_do_evento(self, agent_slug: str, evento_id: int) -> str | None:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT json_extract(payload, '$.sessionId') FROM task_events "
+                "WHERE id = ? AND agent_slug = ? AND json_valid(payload) = 1",
+                (evento_id, agent_slug),
+            ).fetchone()
+            return row[0] if row is not None else None
 
     async def marcar_estrela(self, agent_slug: str, session_id: str, valor: bool) -> None:
         await asyncio.to_thread(self._marcar_estrela, agent_slug, session_id, valor)

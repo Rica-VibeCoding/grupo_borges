@@ -19,6 +19,16 @@ Desenho completo e histórico das fases: `docs/conversas/PLANO.md` (ler só quan
 2. **Retomar:** para tarefas em segundo plano da conversa que sai (regra do Rica: morrem na troca) e manda `/resume <id>` na sessão viva — MCPs e bot do Telegram não reiniciam. Medido: 8 s no Fluyt Pós. Falha técnica do `/resume` ou tarefa que não dá pra parar com segurança → caminho antigo (derruba e sobe com `--resume <id>`).
 3. Agente ocupado sem `forcar` → 409 `ocupado`, nunca derruba. Relaunch recusa 409 `operacao_em_curso` durante uma troca.
 
+## Checkpoint: várias sessões, uma conversa só (Rica, 26/12/2026)
+
+O Checkpoint dá `/clear`, e o CC abre outro arquivo. Para o Rica é a mesma conversa; só o botão Nova conversa cria outra. `services/checkpoints.py` segue a corrente gravada em `~/.local/state/checkpoint/medicao.jsonl`:
+
+- **Lista:** só a ponta aparece, com os turnos somados. Parte antiga volta à lista se virar a conversa em uso ou for escrita mais de 2 min depois do Checkpoint.
+- **Nome:** nome dado pelo Rica > estacionada > `/rename` > título da nota do Checkpoint > automático do CC. Nome do Rica e ⭐ passam para a parte nova uma vez só, no inventário do catálogo.
+- **Leitura e chat:** acabou uma parte, continuam na de antes (cursor `<parte>~<cursor>`; no chat, os eventos saem com o id da sessão pedida).
+- **Excluir** manda todas as partes para a lixeira.
+- Aviso de máquina (tarefa que acabou, plugin, cabeçalho de recado) não dá nome a conversa nenhuma.
+
 ## Armadilhas
 
 - **"Continuar esta" sumiu / "Em uso em outro lugar":** conversa escrita há menos de 120 s (`ESCRITA_RECENTE_SEGUNDOS`) que não é a atual fica 🔒. Religar o agente escreve no JSONL e trava a conversa por 2 min. Esperar e reabrir.

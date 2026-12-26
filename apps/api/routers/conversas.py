@@ -374,12 +374,23 @@ async def get_leitura(
     db: GrupoBorgesDB = request.app.state.db
     meta = (await db.conversa_meta_do_agente(slug)).get(session_id) or {}
     catalogo = request.app.state.conversas_catalogo
+    # Acabou a parte de agora: a leitura segue na de antes do Checkpoint, com o cursor dizendo qual.
+    partes = [session_id, *await asyncio.to_thread(conversas.partes_de_antes, pasta, session_id)]
+    parte, _, resto = (cursor or "").rpartition("~")
+    parte = parte or session_id
+    achada = conversas.localizar(pasta, parte) if parte in partes else None
+    if achada is None:
+        raise HTTPException(status_code=409, detail="Conversa indisponível; reinicie a leitura")
     try:
         ficha, (mensagens, proximo) = await asyncio.gather(
             asyncio.to_thread(catalogo.ficha, slug, pasta, session_id, meta, conversas.nomes_do_agente(agent), caminho, st),
-            asyncio.to_thread(conversas_leitura.ler_pagina, caminho, st, limite,
-                              slug=slug, session_id=session_id, cursor=cursor),
+            asyncio.to_thread(conversas_leitura.ler_pagina, *achada, limite,
+                              slug=slug, session_id=parte, cursor=resto or None),
         )
+        if proximo is not None:
+            proximo = f"{parte}~{proximo}" if parte != session_id else proximo
+        elif parte != partes[-1]:
+            proximo = f"{partes[partes.index(parte) + 1]}~"
     except CursorInvalido as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except CursorDesatualizado as exc:
@@ -429,15 +440,34 @@ async def _livre_ou_409(app, agent: dict, session_id: str, st: os.stat_result) -
 
 @router.delete("/{slug}/conversas/{session_id}", response_model=ExcluirResposta)
 async def delete_conversa(request: Request, slug: str, session_id: str) -> ExcluirResposta:
-    """Manda a conversa para a lixeira (`gio trash`). 409 se for a atual ou estiver 🔒."""
+    """Manda a conversa para a lixeira (`gio trash`). 409 se for a atual ou estiver 🔒.
+
+    As partes de antes do Checkpoint vão junto: sozinhas, voltariam à lista como outra conversa.
+    """
     agent, pasta, caminho, st = await _conversa_ou_404(request, slug, session_id)
     await _livre_ou_409(request.app, agent, session_id, st)
+    antes = [
+        (sid, *achada) for sid in await asyncio.to_thread(conversas.partes_de_antes, pasta, session_id)
+        if (achada := conversas.localizar(pasta, sid)) is not None
+    ]
+    for sid, _, st_antes in antes:
+        await _livre_ou_409(request.app, agent, sid, st_antes)
+    foram = 0
     try:
+        # A ponta por último: falhou no meio, a conversa ainda está na lista.
+        for sid, caminho_antes, _ in reversed(antes):
+            await asyncio.to_thread(conversas.mandar_para_lixeira, pasta, sid, caminho_antes)
+            foram += 1
+            await request.app.state.db.apagar_conversa_meta(slug, sid)
         feito = await asyncio.to_thread(conversas.mandar_para_lixeira, pasta, session_id, caminho)
     except conversas.LixeiraIndisponivel as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     except conversas.LixeiraFalhou as exc:
-        raise HTTPException(status_code=500, detail=str(exc)) from exc
+        detalhe = "O começo da conversa já foi para a lixeira; o resto falhou, tente de novo" if foram else str(exc)
+        raise HTTPException(status_code=500, detail=detalhe) from exc
+    finally:
+        if foram:
+            request.app.state.conversas_catalogo.notificar(slug, pasta)
     await request.app.state.db.apagar_conversa_meta(slug, session_id)
     request.app.state.conversas_catalogo.notificar(slug, pasta)
     return ExcluirResposta(**feito)

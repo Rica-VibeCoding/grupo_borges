@@ -38,7 +38,7 @@ from pathlib import Path
 from typing import Any, Collection, Iterable, Iterator
 
 from orchestrator.lifecycle_ruido import eh_interrupcao, eh_ruido_de_lifecycle
-from services import briefing_retorno
+from services import briefing_retorno, checkpoints
 from services.operacao_conversa import PREFIXO_DO_PEDIDO
 from services.residuo_de_troca import eh_residuo_de_troca
 from services.tmux_driver import _SESSION_ID_PATTERN
@@ -167,9 +167,22 @@ def eh_pedido_do_cockpit(texto: str) -> bool:
     return texto.lstrip().startswith(PREFIXO_DO_PEDIDO)
 
 
+#: Cabeçalho de recado entre agentes e o invólucro de texto colado: o assunto vem depois.
+_CABECALHO_RE = re.compile(r"^\s*(?:<pasted_content\b[^>]*>\s*|\[(?:recado|volta:?)\b[^\]]*(?:\]\s*|$))+")
+_AVISO_DE_MAQUINA_RE = re.compile(r"^\s*(?:<task-notification\b|The \S+ plugin sent a message:)")
+
+
+def _fala_que_da_nome(texto: str | None) -> str | None:
+    """A fala sem o cabeçalho de máquina; `None` se ela é só aviso (Checkpoint, tarefa que acabou)."""
+    if not isinstance(texto, str):
+        return None
+    limpo = _CABECALHO_RE.sub("", _SYSTEM_REMINDER_RE.sub(" ", texto))
+    return None if _AVISO_DE_MAQUINA_RE.match(limpo) else _linha_curta(limpo)
+
+
 def _prompt_aproveitavel(texto: str | None) -> str | None:
     """`last-prompt` que é comando (`/clear`, `/rename`) não serve de título."""
-    curto = _linha_curta(texto)
+    curto = _fala_que_da_nome(texto)
     if curto is None or curto.startswith("/"):
         return None
     return curto
@@ -219,7 +232,7 @@ def _absorver(resumo: _Resumo, linha: bytes) -> None:
         return
     resumo.turnos += 1
     if resumo.primeira is None:
-        resumo.primeira = _linha_curta(texto)
+        resumo.primeira = _fala_que_da_nome(texto)
 
 
 def _absorver_snapshot(resumo: _Resumo, payload: dict[str, Any]) -> None:
@@ -319,12 +332,15 @@ def _titulo(
         return estacionado, "estacionada"
     if resumo.custom and _normalizar(resumo.custom) not in nomes:
         return resumo.custom, "custom"
-    if resumo.ai:
-        return resumo.ai, "ai"
-    if resumo.prompt:
-        return resumo.prompt, "prompt"
-    if resumo.primeira:
-        return resumo.primeira, "primeira"
+    # O nome do Checkpoint também é automático: para a tela, a origem é a mesma.
+    automatico = checkpoints.titulo(session_id) or resumo.ai
+    if automatico:
+        return automatico, "ai"
+    # O catálogo ainda guarda resumos de antes desta régua: limpa também aqui.
+    if prompt := _fala_que_da_nome(resumo.prompt):
+        return prompt, "prompt"
+    if primeira := _fala_que_da_nome(resumo.primeira):
+        return primeira, "primeira"
     return f"Conversa {session_id[:8]}", "primeira"
 
 
@@ -426,6 +442,49 @@ def trava(
     ):
         return True, None
     return False, None
+
+
+#: Fala na parte antiga depois deste prazo é gente que voltou a ela.
+_FOLGA_DO_CHECKPOINT_S = 120
+
+
+def _ultima_fala(caminho: Path) -> float | None:
+    """Epoch s do último turno no fim do arquivo; `None` se não achou nenhum com hora."""
+    with caminho.open("rb") as arquivo:
+        arquivo.seek(max(0, os.fstat(arquivo.fileno()).st_size - LEITURA_MAX_BYTES))
+        linhas = arquivo.read().splitlines()
+    for linha in reversed(linhas):
+        if not _MARCA_USER.search(linha) or _MARCA_TOOL_RESULT.search(linha):
+            continue
+        try:
+            payload = json.loads(linha)
+            if isinstance(payload, dict) and _eh_turno(payload):
+                return datetime.fromisoformat(payload["timestamp"].replace("Z", "+00:00")).timestamp()
+        except (ValueError, KeyError, AttributeError):
+            continue
+    return None
+
+
+def parou_no_checkpoint(pasta: Path, session_id: str, quando: float) -> bool:
+    """A parte existe e ninguém falou nela depois. Só abrir (`--resume`) mexe no arquivo, e não conta."""
+    achada = localizar(pasta, session_id)
+    if achada is None:
+        return False
+    limite = quando + _FOLGA_DO_CHECKPOINT_S
+    if not quando or achada[1].st_mtime <= limite:
+        return True
+    try:
+        fala = _ultima_fala(achada[0])
+    except OSError:
+        return False
+    return fala is not None and fala <= limite
+
+
+def partes_de_antes(pasta: Path, session_id: str) -> list[str]:
+    """As partes que o Checkpoint deixou para trás nesta conversa, com arquivo na pasta."""
+    return checkpoints.partes_de_antes(
+        session_id, lambda sid, quando: parou_no_checkpoint(pasta, sid, quando)
+    )
 
 
 def localizar(pasta: Path, session_id: str) -> tuple[Path, os.stat_result] | None:
