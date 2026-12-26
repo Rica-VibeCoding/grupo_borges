@@ -145,7 +145,7 @@ export function LeituraDoHistorico({
           </p>
         ) : null}
 
-        <div className="grid" style={{ padding: '0 var(--ck-space-1)' }}>
+        <div className="grid grid-cols-[minmax(0,1fr)]" style={{ padding: '0 var(--ck-space-1)' }}>
           <AnimatePresence initial={false}>
             <motion.div
               key={fase}
