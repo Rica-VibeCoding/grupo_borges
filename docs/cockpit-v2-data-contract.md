@@ -24,7 +24,6 @@ buildRenderItems(messages: MessagePayload[]): RenderItem[]
 buildToolResultLookup(messages: MessagePayload[]): ToolResultLookup   // Map<tool_use_id, {content, isError, rich?}>
 buildSidechainRoots(messages: MessagePayload[]): Map<string, string>
 coalesceSidechainGroups(items: RenderItem[]): RenderItem[]
-mergeAskUserItems(items: RenderItem[], askUserByRequestId: Map<string, AskUserEntry> | undefined): RenderItem[]
 deriveSubagentStatusesFromMessages(messages: MessagePayload[]): Map<string, SubagentStatusEntry>
 ```
 
@@ -52,22 +51,7 @@ quebra em duas. `coalesceSidechainGroups` colapsa **runs consecutivos**: um grup
 isolado fica como está, dois ou mais viram um `sidechain-cluster` com contagem
 agregada.
 
-`mergeAskUserItems` e `deriveSubagentStatusesFromMessages` existem no core, mas
-o v2 **não os chama**: `ask-user` não chega ao feed v2, e o `case 'ask-user'` de
-`corpo-do-item.tsx` está morto. A seção abaixo vale para quem religar.
-
-### ⚠️ Discrepância entre comentário e código, já verificada
-
-O comentário no tipo `RenderItem` diz que o `ask-user` é *"ordenado por
-`created_at_ms` **entre os items do feed**"*. **A implementação não faz isso** —
-ela faz `[...items, ...askItems]`: os `ask-user` pendentes são ordenados só **entre
-si** e anexados **no fim** da lista.
-
-Quem reimplementar seguindo o comentário vai intercalar por timestamp, produzir uma
-ordem diferente da atual e falhar o checklist de equivalência achando que o
-checklist está errado. **O código vale, o comentário não.**
-
----
+`deriveSubagentStatusesFromMessages` existe no core, mas o v2 **não o chama**.
 
 ## 2. `RenderItem` — os onze tipos do core
 
@@ -86,7 +70,6 @@ sem passar pelo contrato (o que nasce no app vai na §2.1):
 | `sidechain-group` | um subagente | `rootUuid`, `count`, `durMs`, `parentUuids` |
 | `sidechain-cluster` | 2+ subagentes consecutivos | `groups[]`, `subagentCount`, `totalDurMs` |
 | `compact-summary` | resumo do `/compact`, cartão fechado | `text`, `compactMeta?` |
-| `ask-user` | pergunta do MCP `ask-user` | `entry` — **não vem do JSONL**, vem do evento SSE `ask_user` (o v2 não o escuta, §1) |
 
 ### 2.1 `ItemDoFeed` — o que nasce no app
 
@@ -286,8 +269,8 @@ Eventos que o v2 escuta, em `lib/spike/canario-stream-controller.ts`:
 replay-start  →  N × message  →  replay-end  →  live: message | heartbeat | session-reset | conversa-trocada
 ```
 
-- O back também emite `ask_user`, `subagent_status` e `error`. O v2 **não escuta**
-  os dois primeiros; `error` cai no `onerror`, que reconecta.
+- O back também emite `subagent_status` e `error`. O v2 **não escuta**
+  o primeiro; `error` cai no `onerror`, que reconecta.
 - Cursor de reconexão é o `id` do payload: reabre com `since_id=<último id>`. As
   mensagens não levam `id:` de SSE — `Last-Event-ID` só vale em `/api/stream`.
 - Estados: `connecting | replaying | live | reconnecting`.
@@ -390,17 +373,6 @@ terceiro, e o desenho fica com renderer nosso:
 | `chip` de tool | `{ type: 'tool-call', toolName, args, result, isError }` |
 | `synthetic`, `channel`, `meta-decision`, `chip` não-tool | `data-*` (`data-synthetic`, `data-channel`, `data-meta`, `data-chip`) |
 | `sidechain-group`, `sidechain-cluster` | `data-sidechain` |
-| `ask-user` | `data-ask-user`, com `id = entry.request_id` |
-
-⚠️ **A tabela nasceu com nove `kind` e o union tem dez.** O décimo é `ask-user`, e a
-falha é deste contrato, não de quem implementou: o Daniel achou a lacuna ao escrever
-a ponte e **parou para pedir ratificação** em vez de decidir sozinho, que é
-exatamente o comportamento que a mitigação do ownership §5.3 pede. Ratificado —
-`data-ask-user` é a aplicação correta da regra declarada.
-
-Ele não sai de `buildRenderItems`; entra por `mergeAskUserItems`, a partir do evento
-SSE `ask_user`. Logo **não aparece no caminho que o gate mede** — mas o `switch` é
-exaustivo, e deixá-lo de fora quebraria a build.
 
 Duas razões para isso não ser preferência de estilo:
 

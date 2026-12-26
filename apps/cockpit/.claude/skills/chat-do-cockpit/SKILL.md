@@ -1,6 +1,6 @@
 ---
 name: chat-do-cockpit
-description: Mexer, consertar, testar e publicar o chat do Cockpit v2 — feed da conversa, stream SSE por agente, eco otimista do envio, fila, composer com voz/ditado, cartão de pergunta (ask_user) e o stream da frota. Usar quando o assunto for "o chat do cockpit", mensagem que some/duplica/demora, abrir conversa lenta, 4G, rolagem que pula, microfone/ditado, ou ao pegar o próximo item da varredura de 12/12.
+description: Mexer, consertar, testar e publicar o chat do Cockpit v2 — feed da conversa, stream SSE por agente, eco otimista do envio, fila, composer com voz/ditado e o stream da frota. Usar quando o assunto for "o chat do cockpit", mensagem que some/duplica/demora, abrir conversa lenta, 4G, rolagem que pula, microfone/ditado, ou ao pegar o próximo item da varredura de 12/12.
 ---
 
 # chat-do-cockpit

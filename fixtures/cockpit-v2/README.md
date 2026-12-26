@@ -58,7 +58,7 @@ marcadores redigidos, sem gravar o raciocínio real.
 `GET /api/agents/{slug}/messages/stream?sessionId=&limit=&since_id=`
 
 Protocolo: `replay-start` → N × `message` → `replay-end` → live, com `heartbeat` a
-cada 15 s, mais `subagent`, `ask_user` e `error`. Cursor público é `task_events.id`
+cada 15 s, mais `subagent` e `error`. Cursor público é `task_events.id`
 (`replay-end.last_id`), e o `Last-Event-ID` do `EventSource` é honrado no reconnect.
 
 Forma canônica de um `message`:

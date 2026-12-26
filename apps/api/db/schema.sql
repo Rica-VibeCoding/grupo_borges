@@ -250,20 +250,6 @@ CREATE TABLE IF NOT EXISTS message_origins (
 );
 
 -- ============================================================
--- ask_user_pending — perguntas MCP ask-user aguardando resposta humana
--- ============================================================
-CREATE TABLE IF NOT EXISTS ask_user_pending (
-    id             INTEGER PRIMARY KEY AUTOINCREMENT,
-    request_id     TEXT UNIQUE NOT NULL,
-    agent_slug     TEXT NOT NULL,
-    questions_json TEXT NOT NULL,
-    answers_json   TEXT,
-    status         TEXT NOT NULL DEFAULT 'pending',
-    created_at     INTEGER NOT NULL,
-    answered_at    INTEGER
-);
-
--- ============================================================
 -- Indexes pra queries rápidas (kanban, dashboard, debug)
 -- ============================================================
 CREATE INDEX IF NOT EXISTS idx_tasks_assignee_status ON tasks(assignee, status);
@@ -284,8 +270,6 @@ CREATE INDEX IF NOT EXISTS idx_message_origins_pending
 CREATE UNIQUE INDEX IF NOT EXISTS idx_message_origins_message
     ON message_origins(agent_slug, executor_kind, message_key)
     WHERE message_key IS NOT NULL;
-CREATE INDEX IF NOT EXISTS idx_ask_user_request      ON ask_user_pending(request_id);
-CREATE INDEX IF NOT EXISTS idx_ask_user_agent        ON ask_user_pending(agent_slug, created_at);
 
 -- Indexes JSON1 pro replay do chat (/api/agents/{slug}/messages/stream).
 -- WHERE textual precisa BATER exato com a expressão do índice (sqlite.org/expridx.html).

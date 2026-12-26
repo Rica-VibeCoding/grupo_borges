@@ -69,11 +69,6 @@ from orchestrator.synthetic_message import (
     detect_synthetic_kind,
     explicit_synthetic_meta,
 )
-from routers.ask_user import (
-    ask_user_active_snapshot,
-    ask_user_events_since,
-    _public_event as _public_ask_user,
-)
 from routers.fleet import pct_do_contexto
 from services import (
     claude_runtime,
@@ -3192,13 +3187,6 @@ def _subagent_sse(data: dict[str, Any]) -> ServerSentEvent:
     )
 
 
-def _ask_user_sse(data: dict[str, Any]) -> ServerSentEvent:
-    return ServerSentEvent(
-        event="ask_user",
-        data=json.dumps(data, ensure_ascii=False),
-    )
-
-
 def _public_subagent_status(event: dict[str, Any]) -> dict[str, Any]:
     return {key: value for key, value in event.items() if key != "seq"}
 
@@ -3310,7 +3298,6 @@ async def stream_agent_messages(
         last_id = since_id
         last_heartbeat = time.monotonic()
         last_subagent_seq = 0
-        last_ask_user_seq = 0
         _, last_session_reset_seq = session_reset_events_since(slug, 0)
         last_stall_scan = time.monotonic()
         last_session_scan = time.monotonic()
@@ -3369,21 +3356,6 @@ async def stream_agent_messages(
             for status_event in subagent_active_snapshot(slug):
                 if status_event["parent_uuid"] not in active_status_seen:
                     yield _subagent_sse(status_event)
-
-            # ask_user — drena fila in-memory pra novos clientes verem requests
-            # ainda pendentes (e o histórico answered/timeout recente). Avança
-            # cursor pra não re-emitir no loop live.
-            initial_ask_user_events, last_ask_user_seq = ask_user_events_since(
-                slug,
-                last_ask_user_seq,
-            )
-            seen_request_ids: set[str] = set()
-            for event_payload in initial_ask_user_events:
-                seen_request_ids.add(event_payload.get("request_id", ""))
-                yield _ask_user_sse(_public_ask_user(event_payload))
-            for snapshot in ask_user_active_snapshot(slug):
-                if snapshot.get("request_id") not in seen_request_ids:
-                    yield _ask_user_sse(_public_ask_user(snapshot))
 
             while True:
                 if await request.is_disconnected():
@@ -3491,13 +3463,6 @@ async def stream_agent_messages(
                 )
                 for status_event in status_events:
                     yield _subagent_sse(_public_subagent_status(status_event))
-
-                ask_user_events, last_ask_user_seq = ask_user_events_since(
-                    slug,
-                    last_ask_user_seq,
-                )
-                for event_payload in ask_user_events:
-                    yield _ask_user_sse(_public_ask_user(event_payload))
 
                 session_reset_events, last_session_reset_seq = session_reset_events_since(
                     slug,

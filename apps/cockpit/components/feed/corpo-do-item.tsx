@@ -273,16 +273,6 @@ function CorpoDoItem({ item, lookup, agentSlug, estaRodando = false }: Props) {
           corpo={`${item.subagentCount} em paralelo`}
         />
       );
-
-    case 'ask-user':
-      return (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--ck-space-1)' }}>
-          <LinhaSeca rotulo="pergunta" corpo={item.entry.status} />
-          {item.entry.questions.map((questao, indice) => (
-            <Fala key={indice} texto={typeof questao === 'string' ? questao : JSON.stringify(questao)} />
-          ))}
-        </div>
-      );
   }
 }
 

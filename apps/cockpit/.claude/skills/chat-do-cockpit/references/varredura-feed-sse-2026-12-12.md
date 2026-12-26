@@ -54,17 +54,9 @@ Na partida, recuperar o intervalo em lotes idempotentes, sem reexecutar efeitos 
 Registrar os caminhos ainda pendentes do lote antes de processá-lo e retirá-los só após sucesso.  
 Ao religar, drenar a lista mesmo sem nova modificação. Testar uma única falha na última linha, sem escrita de estímulo.
 
-## 5. Pergunta do MCP pode ficar sem resposta no chat · bug · alta
+## 5. Pergunta do MCP pode ficar sem resposta no chat · resolvido
 
-**Cena** — O agente pede uma escolha via `ask_user`. Rica pode ver “Esperando você” e o nome da pergunta, mas não consegue responder ao pedido identificado pelo servidor pelo próprio feed. A espera pode durar 25 minutos.
-
-**Prova** — A API emite `ask_user` na abertura e ao vivo, depois aguarda `event.wait()` com `timeout=1500`. O controlador não assina esse evento. O item `ask-user` existente só mostra estado e perguntas. O backend espera respostas por `request_id`.
-
-`apps/api/routers/ask_user.py:146-163,169-183` · `apps/cockpit/components/feed/execucao-do-item.ts:43-58` · `apps/api/routers/agents.py:3133-3143,3254-3259` · `apps/cockpit/lib/spike/canario-stream-controller.ts:178-242` · `apps/cockpit/components/feed/linha-do-agora.tsx:72-82` · `apps/cockpit/components/feed/corpo-do-item.tsx:262-269` · `apps/cockpit/components/renderers/alvo-da-execucao.ts:48-60`
-
-**Correção · M**  
-Consumir os eventos por `request_id` e reconciliar a lista pendente com as atualizações de resposta e expiração.  
-Exibir as opções uma vez, enviar ao endpoint de resposta e desativar a interação se o outro dispositivo já respondeu.
+O painel `ask_user` foi aposentado em 25/12/2026; cartão, rota e evento saíram do código.
 
 ## 6. Primeira mensagem espera o replay inteiro · performance · alta
 

@@ -16,8 +16,6 @@ export function chaveDe(item: ItemDoFeed): string {
       return `sg-${item.rootUuid}`;
     case 'sidechain-cluster':
       return `sc-${item.groups[0]?.rootUuid ?? 'sem-raiz'}`;
-    case 'ask-user':
-      return `ask-${item.entry.request_id}`;
     case 'grupo-ferramentas':
       return `gf-${item.itens[0]?.payload.uuid ?? 'sem-raiz'}`;
     case 'linha-viva':

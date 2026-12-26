@@ -19,7 +19,6 @@ import { PainelLateral } from './painel-lateral';
 import { BlocoDaFila } from './bloco-da-fila';
 import { type Motor } from './motor';
 import { BarraPerguntaMotor } from './barra-pergunta-motor';
-import { PerguntasDoAgente } from '../feed/cartao-pergunta';
 import { usaPesquisaAtiva } from './usa-pesquisa';
 import { emCaptura } from './modo-da-fala';
 import { MotionConfig } from 'motion/react';
@@ -218,7 +217,6 @@ export function Composer({
       {/* O "trocar mesmo?" do Claude Code, se aparecer apesar do chip esperar o
           ocioso e o back responder sozinho — ver `barra-pergunta-motor.tsx`. */}
       <BarraPerguntaMotor agentSlug={agentSlug} />
-      <PerguntasDoAgente agentSlug={agentSlug} />
       {/* A FILA DA ESPERA — entre o indicador de trabalho e a caixa, nunca
           dentro dela: o campo é o que está sendo escrito agora, a fila é o que
           já saiu das mãos. */}

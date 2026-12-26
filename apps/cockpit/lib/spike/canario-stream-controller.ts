@@ -2,7 +2,6 @@ import type { MessagePayload } from '@grupo_borges/cockpit-core/messages-types';
 import { createStreamCoalescer } from '@grupo_borges/cockpit-core/stream-coalescer';
 
 import { leConversaTrocada } from '../conversa-trocada.ts';
-import { aplicaEventoDePergunta } from '../perguntas-do-agente.ts';
 import { corridaEmVoo } from './corrida-em-voo.ts';
 import { criaHistorico, hora } from './historico-do-stream.ts';
 import { buildStreamUrl, ouveAVoltaDaPagina } from './url-e-volta-do-stream.ts';
@@ -26,7 +25,6 @@ export const INITIAL_CANARIO_STREAM_STATE: CanarioStreamState = {
   isLoading: false,
   status: 'connecting',
   descartados: 0,
-  perguntas: [],
 };
 
 export function createCanarioStream(
@@ -166,9 +164,7 @@ export function createCanarioStream(
       rewindId = revisao;
       coalescer.beginReplay();
       if (options.recentes && ultimoId() === undefined) cauda = new Map();
-      // Perguntas zeram: o servidor reenvia logo depois o que segue pendente, e
-      // a que morreu num restart da API não volta (o long-poll dela morreu junto).
-      publish({ ...state, sessaoResolvida, isLoading: true, status: 'replaying', perguntas: [] });
+      publish({ ...state, sessaoResolvida, isLoading: true, status: 'replaying' });
       armWatchdog();
     });
 
@@ -234,16 +230,6 @@ export function createCanarioStream(
       // Só o replay da sessão anunciada devolve a vigilância ao heartbeat.
       clearWatchdog();
       watchdogTimer = schedule(connect, PRAZO_REPLAY_TROCA_MS);
-    });
-
-    nextSource.addEventListener('ask_user', (event) => {
-      if (!aceitaDados()) return;
-      let dado: unknown = null;
-      try {
-        dado = JSON.parse(event.data);
-      } catch { /* Evento ilegível não muda a lista. */ }
-      const perguntas = aplicaEventoDePergunta(state.perguntas, dado);
-      if (perguntas !== state.perguntas) publish({ ...state, perguntas });
     });
 
     nextSource.addEventListener('heartbeat', () => {
